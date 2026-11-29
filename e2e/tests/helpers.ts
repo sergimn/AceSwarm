@@ -503,15 +503,20 @@ export function tryGatewayAssignments(): PathAssignment[] | undefined {
   }
 }
 
-/** A compose service's address on the engines network. */
-export function engineNetworkIp(service: string): string {
+/** A compose service's address on one of the stack's networks, by the network's name in compose.yaml. */
+export function serviceNetworkIp(service: string, network: string): string {
   const [container] = compose("ps", "-q", service).split("\n", 1);
   return docker(
     "inspect",
     "-f",
-    `{{(index .NetworkSettings.Networks "${PROJECT}_engines").IPAddress}}`,
+    `{{(index .NetworkSettings.Networks "${PROJECT}_${network}").IPAddress}}`,
     container ?? service,
   ).trim();
+}
+
+/** A compose service's address on the engines network. */
+export function engineNetworkIp(service: string): string {
+  return serviceNetworkIp(service, "engines");
 }
 
 /** Fetches a URL from inside an engine container, as the engine's own user. */
