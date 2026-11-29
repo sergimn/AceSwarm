@@ -57,7 +57,7 @@ class Flow:
         # Data is missing. Video is found again at its next chunk line; anything else (the stat
         # answers of a connection that stays open) at its next answer.
         video = s.state in ('csize', 'cdata', 'ccrlf', 'rawts')
-        s.hb = bytearray(); s.tsbuf = bytearray(); s.synced = False; s.tail = b''
+        s.hb = bytearray(); s.tsbuf = bytearray(); s.synced = False; s.tail = b''; s.vd = s.ap = None; s.gap = None
         s.state = 'rawts' if video else 'resync'; s.raw = video
     def flush(s):
         if s.sec is not None and s.c[0]:

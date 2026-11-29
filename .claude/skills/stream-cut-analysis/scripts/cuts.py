@@ -25,14 +25,14 @@ def epoch(iso):
 
 
 def category(reason):
-    if "late" in reason or "behind" in reason:
-        return "the engine serves the broadcast too far behind"
     if "no new data from the broadcast" in reason:
         return "the broadcast sent nothing new"
     if "no data from the engine" in reason:
         return "the engine delivered nothing"
     if "no new video" in reason or "no video after" in reason:
         return "video stalled"
+    if "serves the broadcast" in reason or "too far behind" in reason:
+        return "the engine serves the broadcast too far behind"
     return "other: " + reason[:40]
 
 

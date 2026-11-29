@@ -6,7 +6,7 @@
 #   - which engine has which address,
 #   - the logs of the controller, the transcoder and the gateway.
 #
-# Usage: capture.sh <output directory> <seconds>
+# Usage: capture.sh <output directory> <seconds>, with a new directory for each capture
 # To end it early, create a file named `stop` in the output directory.
 #
 # STACK   compose project name (default: aceswarm)
@@ -25,6 +25,10 @@ if [ -z "${NSENTER:-}" ]; then
 fi
 read -r -a nsenter <<<"$NSENTER"
 
+if [ -e "$OUT/started" ]; then
+  echo "$OUT already holds a capture: give each capture a new directory" >&2
+  exit 1
+fi
 mkdir -p "$OUT/dumps"
 END=$(($(date +%s) + DUR))
 date -u +%FT%TZ >"$OUT/started"
@@ -93,8 +97,12 @@ stop=(pkill -INT -f "tcpdump -i .* -w - $FILTER")
 if [ "${nsenter[0]}" = sudo ]; then stop=(sudo -n "${stop[@]}"); fi
 (
   while [ "$(date +%s)" -lt $((END + 5)) ] && [ ! -e "$OUT/stop" ]; do sleep 2; done
-  "${stop[@]}"
-  [ -e "$OUT/pids" ] && xargs -r kill <"$OUT/pids" 2>/dev/null
+  # A few times: a tcpdump or a log follower may just be starting.
+  for _ in 1 2 3 4 5; do
+    "${stop[@]}"
+    [ -e "$OUT/pids" ] && xargs -r kill <"$OUT/pids" 2>/dev/null
+    sleep 2
+  done
 ) &
 while running; do
   engine=$(engines | awk 'NR==1 {print $2}')
