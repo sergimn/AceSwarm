@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Shows one stream over a stretch of a capture: every engine side by side, then the logs.
+
+Usage: incident.py <capture directory> <stream id> <HH:MM:SS> <HH:MM:SS> [step in seconds, default 5] [logs]
+
+Times are UTC, on the day the capture started. One row per step, one column per engine:
+  role        PLAY <path>, hot/warm/star(ting) <path> for a standby
+  data        kB that reached the transcoder, seconds of video in them (how far the video's time
+              stamps moved), frames, and ! for continuity errors
+  engine      its own status (dl, prebuf), peers, download kB/s,
+              lag = live edge - play position in seconds, age = our clock - live edge
+"""
+import collections
+import datetime
+import json
+import sys
+
+out, sid = sys.argv[1], sys.argv[2]
+step = int(sys.argv[5]) if len(sys.argv) > 5 else 5
+with_logs = len(sys.argv) > 6
+day = datetime.datetime.fromisoformat(open(f"{out}/started").read().strip().replace("Z", "+00:00")).date()
+
+
+def hms(t):
+    return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%H:%M:%S")
+
+
+def epoch(clock):
+    h, m, s = map(int, clock.split(":"))
+    return datetime.datetime(day.year, day.month, day.day, h, m, s, tzinfo=datetime.timezone.utc).timestamp()
+
+
+start, end = epoch(sys.argv[3]), epoch(sys.argv[4])
+
+engine_of = {}
+for line in open(f"{out}/ipmap.log"):
+    _, name, ip, stream = line.split()
+    if stream == sid:
+        engine_of[ip] = name.split("-")[-1]
+
+roles = collections.defaultdict(dict)
+state = {}
+for line in open(f"{out}/streams.jsonl"):
+    row = json.loads(line)
+    if not start - step <= row["t"] <= end:
+        continue
+    for s in row["s"]:
+        if s["id"] != sid:
+            continue
+        k = int(row["t"] // step)
+        state[k] = s["st"][:7]
+        if s["eng"]:
+            roles[k][s["eng"].split("-")[-1]] = "PLAY " + s["path"]
+        for path, standby_state, engine, why in s["sb"]:
+            if engine:
+                roles[k][engine.split("-")[-1]] = standby_state[:4] + " " + path
+            elif why:
+                roles[k]["_" + path] = f"no standby on {path}: {why}"
+
+data = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, None, 0, 0]))
+for line in open(f"{out}/persec.jsonl"):
+    f = line.split()
+    t = int(f[0])
+    # A few hundred bytes a second are the engine's stat answers, not video.
+    if not start <= t <= end or f[1] not in engine_of or int(f[3]) < 3000:
+        continue
+    cell = data[int(t // step)][engine_of[f[1]]]
+    cell[0] += int(f[3])
+    cell[2] += int(f[6])
+    cell[3] += int(f[8]) + int(f[9])
+    if f[4] != "-":
+        cell[1] = float(f[4])
+
+stats = collections.defaultdict(dict)
+for line in open(f"{out}/stat.jsonl"):
+    row = json.loads(line)
+    if start <= row[0] <= end and row[1] in engine_of:
+        stats[int(row[0] // step)][engine_of[row[1]]] = row
+
+engines = sorted({e for k in data for e in data[k]} | {e for k in stats for e in stats[k]}, key=int)
+previous = {}
+for k in range(int(start // step), int(end // step) + 1):
+    line = f"{hms(k * step)} {state.get(k, ''):7}"
+    for engine in engines:
+        cell = data[k].get(engine)
+        stat = stats[k].get(engine)
+        text = f"{roles.get(k, {}).get(engine, '')[:20]:20}"
+        if cell:
+            moved = cell[1] - previous[engine] if cell[1] is not None and engine in previous else None
+            if cell[1] is not None:
+                previous[engine] = cell[1]
+            text += f" {cell[0] // 1000:5}k {('%+6.1f' % moved) if moved is not None else '     ?'}s {cell[2]:4}f{'!' if cell[3] else ' '}"
+        else:
+            text += " " * 22
+        if stat:
+            lag = int(stat[9]) - int(stat[8]) if stat[8] and stat[9] else "?"
+            age = int(stat[0] - int(stat[9])) if stat[9] else "?"
+            text += f" {str(stat[2])[:6]:6} p{stat[3] if stat[3] is not None else '?':<3}{stat[4] if stat[4] is not None else '?':>5} lag{lag:>4} age{age:>4}"
+        else:
+            text += " " * 32
+        line += f" | {engine} {text}"
+    notes = [v for key, v in roles.get(k, {}).items() if key.startswith("_")]
+    print(line + ("  " + "; ".join(notes) if notes else ""))
+
+if with_logs:
+    keep = ("reason", "action", "from", "to", "path", "engine", "detail", "kind", "unfit", "error", "failures", "generation", "mode", "code")
+    for name in ("controller.log", "transcoder.log"):
+        for line in open(f"{out}/{name}"):
+            if sid not in line:
+                continue
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            t = datetime.datetime.fromisoformat(row["time"].replace("Z", "+00:00")).timestamp()
+            if start <= t <= end:
+                extra = {key: value for key, value in row.items() if key in keep}
+                print(f"  {row['time'][11:19]} {name[:5]} {row['msg'][:90]} {json.dumps(extra)[:260]}")

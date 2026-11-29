@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Records what every stream does for a while, without touching playback:
+#   - the engines' answers to the transcoder, followed live by analyse-live.py (no video is kept),
+#   - the controller's streams and paths and the transcoder's pipelines, every 2 s,
+#   - which engine has which address,
+#   - the logs of the controller, the transcoder and the gateway.
+#
+# Usage: capture.sh <output directory> <seconds>
+#
+# STACK   compose project name (default: aceswarm)
+# API     the controller's address (default: http://localhost:8080)
+# NSENTER how to enter a container's network namespace (default: "podman unshare nsenter" with
+#         rootless Podman, "sudo nsenter" with Docker)
+set -u
+
+OUT=${1:?usage: capture.sh <output directory> <seconds>}
+DUR=${2:?usage: capture.sh <output directory> <seconds>}
+STACK=${STACK:-aceswarm}
+API=${API:-http://localhost:8080}
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ -z "${NSENTER:-}" ]; then
+  if docker --version 2>/dev/null | grep -qi podman; then NSENTER="podman unshare nsenter"; else NSENTER="sudo nsenter"; fi
+fi
+read -r -a nsenter <<<"$NSENTER"
+
+mkdir -p "$OUT/dumps"
+END=$(($(date +%s) + DUR))
+date -u +%FT%TZ >"$OUT/started"
+
+engines() {
+  local ids
+  mapfile -t ids < <(docker ps -q --filter label=aceswarm.role=engine)
+  [ "${#ids[@]}" -eq 0 ] && return
+  docker inspect "${ids[@]}" --format \
+    '{{.Name}} {{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}} {{index .Config.Labels "aceswarm.stream"}}' |
+    sed 's|^/||' | sort
+}
+
+poll() {
+  local i=0 last="" now map line
+  while [ "$(date +%s)" -lt "$END" ]; do
+    if [ $((i % 5)) -eq 0 ]; then
+      map=$(engines)
+      if [ "$map" != "$last" ]; then
+        last=$map
+        now=$(date +%s)
+        echo "$map" >"$OUT/ipmap.txt.new" && mv "$OUT/ipmap.txt.new" "$OUT/ipmap.txt"
+        while read -r line; do echo "$now $line"; done <<<"$map" >>"$OUT/ipmap.log"
+      fi
+    fi
+    curl -s -m 3 "$API/api/streams" | jq -c '{t:(now|floor), s:[.[]|select(.enabled)|{id,st:.state,path,lf:.lastFrameAt,v:.viewers,rec:.recoveries,msg:.message,eng:.engine.name,edge:.liveEdge.state,behind:.liveEdge.behindSeconds,pa:.peers.active,pc:.peers.connected,dl:.downloadKBps,sb:[.standbys[]|[.path,.state,.engine.name,.reason]]}]}' >>"$OUT/streams.jsonl" 2>/dev/null
+    docker exec "$STACK-transcoder-1" wget -qO- -T 3 http://127.0.0.1:8081/pipelines 2>/dev/null |
+      jq -c '{t:(now|floor), p:[.[]|{id,st:.state,src:(.source|split("/")[2]),pend:(.pendingSource|if . then split("/")[2] else null end),start:.startedAt,lf:.lastFrameAt,fr:.frames,fps,codec:.videoCodec,mode,layout,lch:.layoutChangedAt,edge:.liveEdge.state,behind:.liveEdge.behindSeconds,err:.error,rst:.restartedAt}]}' >>"$OUT/pipelines.jsonl" 2>/dev/null
+    if [ $((i % 3)) -eq 0 ]; then
+      curl -s -m 3 "$API/api/paths" | jq -c '{t:(now|floor), p:.}' >>"$OUT/paths.jsonl" 2>/dev/null
+    fi
+    i=$((i + 1))
+    sleep 1.6
+  done
+}
+
+for service in controller transcoder netgw; do
+  timeout "$DUR" docker logs -f --since 5m "$STACK-$service-1" >"$OUT/$service.log" 2>&1 &
+done
+poll &
+
+# The transcoder reads every engine over the engines' network. Its interface there is the one a
+# route to an engine leaves by.
+while [ "$(date +%s)" -lt "$END" ]; do
+  pid=$(docker inspect "$STACK-transcoder-1" --format '{{.State.Pid}}')
+  engine=$(engines | awk 'NR==1 {print $2}')
+  iface=$("${nsenter[@]}" -t "$pid" -n ip -o route get "${engine:-192.0.2.1}" | grep -o 'dev [^ ]*' | cut -d' ' -f2)
+  # The analyser ends the capture: when it exits, tcpdump's next write fails. A `timeout` around
+  # tcpdump inside the namespace does not stop it.
+  "${nsenter[@]}" -t "$pid" -n tcpdump -i "$iface" -s 0 -B 65536 -U -w - "tcp src port 6878" 2>>"$OUT/tcpdump.err" |
+    python3 "$HERE/analyse-live.py" "$OUT" $((END - $(date +%s))) 2>>"$OUT/live.err"
+  echo "$(date -u +%T) the analyser ended; starting again if time is left" >>"$OUT/live.err"
+  sleep 3
+done
+wait
+date -u +%FT%TZ >"$OUT/finished"
