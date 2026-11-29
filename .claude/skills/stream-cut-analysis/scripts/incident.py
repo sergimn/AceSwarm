@@ -8,7 +8,8 @@ streams with engines of their own: a shared engine has no stream label, so its d
 One row per step, one column per engine:
   role        PLAY <path>, hot/warm/star(ting) <path> for a standby
   data        kB that reached the transcoder, seconds of video in them (how far the video's time
-              stamps moved), frames, and ! for continuity errors
+              stamps moved; ~ when it spans several steps, after steps without data), frames,
+              and ! for continuity errors
   engine      its own status (dl, prebuf), peers, download kB/s,
               lag = live edge - play position in seconds, age = our clock - live edge
 """
@@ -113,10 +114,11 @@ for k in range(int(start // step), int(end // step) + 1):
         stat = stats[k].get(engine)
         text = f"{roles.get(k, {}).get(engine, '')[:20]:20}"
         if cell:
-            moved = cell[1] - previous[engine] if cell[1] is not None and engine in previous else None
+            moved = cell[1] - previous[engine][0] if cell[1] is not None and engine in previous else None
+            spans = moved is not None and previous[engine][1] != k - 1
             if cell[1] is not None:
-                previous[engine] = cell[1]
-            text += f" {cell[0] // 1000:5}k {('%+6.1f' % moved) if moved is not None else '     ?'}s {cell[2]:4}f{'!' if cell[3] else ' '}"
+                previous[engine] = (cell[1], k)
+            text += f" {cell[0] // 1000:5}k {('%+6.1f' % moved) if moved is not None else '     ?'}{'~' if spans else 's'} {cell[2]:4}f{'!' if cell[3] else ' '}"
         else:
             text += " " * 22
         if stat:

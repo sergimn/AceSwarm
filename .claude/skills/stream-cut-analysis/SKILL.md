@@ -83,7 +83,7 @@ What the numbers mean:
 
 - **lag** (`incident.py`) is the engine's live edge minus its play position, in seconds of the broadcast. It is real: two engines of one stream with lags 60 s apart deliver video 60 s apart. Past `STALE_SOURCE_SECONDS` the transcoder stops reading that session, even if it delivers.
 - **age** is our clock minus the live edge, by the broadcaster's clock, which can be off. Compare it with itself over time, and between engines of one stream.
-- **Seconds of video per step** is how far the video's time stamps moved. At real time it equals the step. A much larger value is a hole or a catch-up; a negative one is a session that started over on an older window.
+- **Seconds of video per step** is how far the video's time stamps moved. At real time it equals the step. A `~` after it means it spans several steps, since the last step with data. A much larger value is a hole or a catch-up; a negative one is a session that started over on an older window.
 - **A cut in `cuts.py`** is the controller seeing no new frame for more than 6 s. An engine hands the transcoder its data in chunks of about 512 KiB, every 1 to 3 s as a rule and now and then after 5 to 10 s, so many 6 to 9 s "cuts" with no recovery action are only that.
 
 ## 6. A path that fails streams

@@ -75,8 +75,10 @@ follow() {
   local since=5m
   while running; do
     docker logs -f --since "$since" "$STACK-$1-1" >>"$OUT/$1.log" 2>&1 &
-    echo $! >>"$OUT/pids"
+    # Only the follower that runs now: an old process id may belong to another process by the end.
+    echo $! >"$OUT/pid.$1"
     wait $!
+    rm -f "$OUT/pid.$1"
     since=$(date -u +%FT%TZ)
     sleep 2
   done
@@ -100,7 +102,7 @@ if [ "${nsenter[0]}" = sudo ]; then stop=(sudo -n "${stop[@]}"); fi
   # A few times: a tcpdump or a log follower may just be starting.
   for _ in 1 2 3 4 5; do
     "${stop[@]}"
-    [ -e "$OUT/pids" ] && xargs -r kill <"$OUT/pids" 2>/dev/null
+    cat "$OUT"/pid.* 2>/dev/null | xargs -r kill 2>/dev/null
     sleep 2
   done
 ) &

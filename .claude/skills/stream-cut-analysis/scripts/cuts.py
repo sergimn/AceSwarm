@@ -38,6 +38,7 @@ def category(reason):
 
 per = collections.defaultdict(list)
 first = last = None
+rows = 0
 for line in open(f"{out}/streams.jsonl"):
     try:
         row = json.loads(line)
@@ -46,7 +47,8 @@ for line in open(f"{out}/streams.jsonl"):
     first = first or row["t"]
     last = row["t"]
     for stream in row["s"]:
-        per[stream["id"]].append((row["t"], stream))
+        per[stream["id"]].append((rows, row["t"], stream))
+    rows += 1
 
 actions = collections.defaultdict(list)
 for line in open(f"{out}/controller.log"):
@@ -66,10 +68,12 @@ for sid, samples in per.items():
     states = collections.Counter()
     hot = collections.Counter()
     seen = None
-    for t, s in samples:
-        # Only enabled streams are recorded: a long silence means it was disabled meanwhile.
-        back = seen is not None and t - seen > 30
-        seen = t
+    for row, t, s in samples:
+        # Only enabled streams are recorded, so a stream missing from rows that were recorded was
+        # disabled meanwhile. Rows missing altogether (the controller restarted, or did not answer)
+        # are an outage of the record, not of the stream: a cut goes on through them.
+        back = seen is not None and row - seen > 1
+        seen = row
         if back and cur is not None:
             found.append(cur)
             cur = None
@@ -86,7 +90,7 @@ for sid, samples in per.items():
             if cur is None:
                 # Its last frame, unless that was before the capture or before it was disabled.
                 cur = {"start": max(frame, first) if frame and age < 600 and not back else t, "states": [], "path": s["path"],
-                       "hot": [b[0] for b in s["sb"] if b[1] == "hot"]}
+                       "hot": [b[0] for b in s["sb"] if b[1] == "hot"], "never": frame is None}
             cur["end"] = t
             cur["to"] = s["path"]
             if not cur["states"] or cur["states"][-1] != s["st"]:
@@ -100,14 +104,21 @@ for sid, samples in per.items():
     for cut in found:
         length = cut["end"] - cut["start"]
         reasons = [r for t, r in actions[sid] if cut["start"] - 30 <= t <= cut["end"] + 2]
-        cut["trigger"] = category(reasons[0]) if reasons else "no recovery action (delivery in bursts, or too short)"
+        if reasons:
+            cut["trigger"] = category(reasons[0])
+        elif cut["never"]:
+            cut["trigger"] = "had not played yet, no recovery action"
+        elif length < 15:
+            cut["trigger"] = "no recovery action (delivery in bursts, or too short)"
+        else:
+            cut["trigger"] = "no recovery action, while " + ">".join(cut["states"])
         totals[cut["trigger"]] += length
         counts[cut["trigger"]] += 1
     cuts[sid] = found
     total = sum(c["end"] - c["start"] for c in found)
     span = max(last - first, 1)
     print(f"\n== {sid}: {len(found)} cuts, {total:.0f} s ({100 * total / span:.1f} %), recoveries "
-          f"{samples[0][1]['rec']} -> {samples[-1][1]['rec']}, states {dict(states)}, hot standbys {dict(hot)}")
+          f"{samples[0][2]['rec']} -> {samples[-1][2]['rec']}, states {dict(states)}, hot standbys {dict(hot)}")
     for cut in found:
         print(f"   {hms(cut['start'])} {cut['end'] - cut['start']:5.0f} s  {'>'.join(cut['states'])}  "
               f"{cut['path']} -> {cut['to']}  hot at start: {cut['hot']}  [{cut['trigger']}]")
