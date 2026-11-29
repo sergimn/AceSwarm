@@ -22,4 +22,4 @@ docker compose ps -a --format '{{.Name}} {{.State}} {{.Health}}'
 curl -s localhost:8080/api/streams | jq -r '.[] | "\(.id) \(.state) \(.message // "")"'
 ```
 
-The port is `ACESWARM_HTTP_PORT` (8080 by default). `controller`, `transcoder` and `netgw` are `healthy` within about a minute. A stream not `playing` after 90 s is being recovered, and its message says why: see the `stream-cut-analysis` skill.
+The port is `ACESWARM_HTTP_PORT` (8080 by default). `controller`, `transcoder` and `netgw` are `healthy` within about a minute. `stopped` means disabled. An enabled stream not `playing` 90 s (`STARTUP_GRACE_SECONDS`) after it started is stalled, waiting or being recovered, and its message says why: see the `stream-cut-analysis` skill.
