@@ -35,6 +35,11 @@ function previewOutput(args: string[]): string[] {
   return maps.length === 4 ? args.slice(maps[2], maps[3]) : [];
 }
 
+/** What each `-map` takes from the input, in order. */
+function mapped(args: string[]): string[] {
+  return args.filter((_, index) => args[index - 1] === "-map");
+}
+
 /** The format of each output, in order. */
 function formats(args: string[]): string[] {
   return args.filter((_, index) => args[index - 1] === "-f");
@@ -87,6 +92,60 @@ describe("buildFfmpegArgs", () => {
     expect(hlsOptions(buildFfmpegArgs({ ...PLAN, playlistSize: 18 }), "/hls/s1/3/full")).toEqual(["18", "4"]);
     expect(fullFilesKept(18, 2)).toBe(22);
     expect(fullFilesKept(6, 6)).toBe(10);
+  });
+
+  it("puts the broadcast's audio tracks as they are behind the AAC stereo track, when asked to", () => {
+    const args = buildFfmpegArgs({ ...PLAN, originalAudio: true });
+    const full = args.slice(0, args.indexOf("/hls/s1/3/full/index.m3u8"));
+    // The first track twice: as AAC for browsers, which play the first one they find, and as it is
+    // with the others. Only tracks ffmpeg found the settings of: one it didn't would end the run.
+    expect(mapped(full)).toEqual(["0:v:0", "0:a:0?", "0:a:u:?"]);
+    // Every audio track is copied but the first: ffmpeg goes by the last option that matches a track.
+    // A track that sends nothing holds the others back for 2 seconds of the stream, not ffmpeg's 10.
+    expect(full.join(" ")).toContain(
+      "-c:v copy -c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -max_interleave_delta 2000000 -f hls",
+    );
+    // For 4 where the video is re-encoded: x264 gives its frames that much later than the copies come.
+    const encoded = buildFfmpegArgs({ ...PLAN, fullMode: "transcode", originalAudio: true });
+    expect(encoded.slice(0, encoded.indexOf("/hls/s1/3/full/index.m3u8")).join(" ")).toContain(
+      "-c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -max_interleave_delta 4000000 -f hls",
+    );
+    // The previews and the thumbnail get no sound, as before.
+    expect(mapped(args.slice(full.length))).toEqual(["0:v:0", "0:v:0"]);
+
+    // Without it, the one AAC track there always was.
+    const plain = buildFfmpegArgs({ ...PLAN, originalAudio: false });
+    expect(plain).toEqual(buildFfmpegArgs(PLAN));
+    expect(mapped(plain)).toEqual(["0:v:0", "0:a:0?", "0:v:0", "0:v:0"]);
+    expect(plain.join(" ")).toContain("-c:v copy -c:a aac -b:a 128k -ac 2 -f hls");
+    expect(plain).not.toContain("-max_interleave_delta");
+  });
+
+  it("writes the broadcast's own video and audio tracks to an output of their own, when asked to", () => {
+    const args = buildFfmpegArgs({ ...PLAN, fullMode: "transcode", original: true });
+    // Behind the full output, which is re-encoded as without it, and before the preview.
+    const directories = args.filter((arg) => arg.endsWith("/index.m3u8"));
+    expect(directories).toEqual([
+      "/hls/s1/3/full/index.m3u8",
+      "/hls/s1/3/original/index.m3u8",
+      "/hls/s1/3/preview/index.m3u8",
+    ]);
+    const from = args.indexOf("/hls/s1/3/full/index.m3u8") + 1;
+    const to = args.indexOf("/hls/s1/3/original/index.m3u8") + 1;
+    const original = args.slice(from, to);
+    expect(original.slice(0, 6)).toEqual(["-map", "0:v:0", "-map", "0:a:u:?", "-c", "copy"]);
+    // It copies the audio tracks too, so it waits no longer for one that sends nothing: 2 seconds,
+    // as all of it is copied, beside a full output that waits for 4.
+    expect(original.slice(6, 9)).toEqual(["-max_interleave_delta", "2000000", "-f"]);
+    const both = buildFfmpegArgs({ ...PLAN, fullMode: "transcode", original: true, originalAudio: true });
+    expect(both.filter((_arg, index) => both[index - 1] === "-max_interleave_delta")).toEqual(["4000000", "2000000"]);
+    expect(valueAfter(original, "-hls_segment_filename")).toBe("/hls/s1/3/original/seg_%06d.ts");
+    // Its players are the full output's: it keeps as many files.
+    expect(hlsOptions(args, "/hls/s1/3/original")).toEqual(hlsOptions(args, "/hls/s1/3/full"));
+    expect(hlsOptions(args, "/hls/s1/3/original")).toEqual(["16", "4"]);
+    // The other outputs are what they are without it.
+    expect([...args.slice(0, from), ...args.slice(to)]).toEqual(buildFfmpegArgs({ ...PLAN, fullMode: "transcode" }));
+    expect(buildFfmpegArgs({ ...PLAN, original: false }).join(" ")).not.toContain("/original/");
   });
 
   it("leaves the input timeout to the source's reader: ffmpeg's own does not apply to a pipe", () => {

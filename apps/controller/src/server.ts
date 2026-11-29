@@ -348,10 +348,11 @@ export async function registerRoutes(
     if (!target.pathname.startsWith("/hls/")) {
       return reply.code(404).send({ error: "not found" });
     }
-    // The transcoder has a playlist for players outside the page for any stream it is asked about,
-    // with the slate until the stream has video (a player may ask before the stream's pipeline is
-    // there). Which streams there are is known here: only an enabled one has that playlist. The
-    // address is read as the transcoder will read it, so that it can't be written past this.
+    // The transcoder has its two playlists for players outside the page (`external` and `original`,
+    // see `hlsUrls`) for any stream it is asked about, with the slate until the stream has video (a
+    // player may ask before the stream's pipeline is there). Which streams there are is known here:
+    // only an enabled one has those playlists. The address is read as the transcoder will read it,
+    // so that it can't be written past this.
     const external = externalPlaylistStream(target.pathname);
     if (external !== undefined && !orchestrator.hasExternalPlaylist(external)) {
       return reply.code(404).send({ error: "no such stream" });

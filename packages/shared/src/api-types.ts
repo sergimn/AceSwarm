@@ -88,8 +88,18 @@ export interface StreamView {
   hls: {
     preview: string;
     full: string;
-    /** For players outside the page, such as VLC: whoever asks for it counts as a viewer. */
+    /**
+     * For players outside the page, such as VLC: whoever asks for it counts as a viewer. Its video
+     * is H.264 whatever the broadcast has, as the page's is.
+     */
     external: string;
+    /**
+     * For players outside the page that can play the broadcast's own video, counted as viewers
+     * like `external`'s: the stream as the broadcast has it, while its video is not H.264 and the
+     * transcoder keeps it next to the one it re-encodes. Null while there is no such video:
+     * `external` then has the broadcast's video as it is.
+     */
+    original: string | null;
     thumbnail: string;
   };
 }
@@ -366,6 +376,14 @@ export interface PipelineStatus {
    * of the full stream can take it a minute.
    */
   restartedAt?: string | null;
+  /**
+   * Whether the stream's ffmpeg also writes the broadcast's own video and audio tracks as they
+   * are, next to the full output that re-encodes the video for browsers: players outside the page
+   * get them from the stream's `original` playlist (see `StreamView.hls`). False where the full
+   * output copies the video (it is the original then), and missing from a transcoder older than
+   * this field.
+   */
+  original?: boolean;
 }
 
 /** One standby session the transcoder reads to keep it pulling the stream (`PUT /standbys/:id`). */

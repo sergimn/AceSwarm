@@ -11,21 +11,21 @@ import type { Logger } from "@aceswarm/shared/logger";
  * its old segment numbers would keep the new run's segments out for as long as they are lower.
  * So a run's directory is emptied where it is made.
  */
-const VARIANT_DIRECTORIES = ["full", "preview"];
+const OUTPUT_DIRECTORIES = ["full", "preview", "original"];
 
 /** Makes a run's directory, with nothing in it. */
 export async function makeRunDirectory(directory: string): Promise<void> {
   await rm(directory, { recursive: true, force: true });
-  for (const variant of VARIANT_DIRECTORIES) {
-    await mkdir(join(directory, variant), { recursive: true });
+  for (const output of OUTPUT_DIRECTORIES) {
+    await mkdir(join(directory, output), { recursive: true });
   }
 }
 
 /** As `makeRunDirectory`, but at once: for a run that takes over while its source's reader waits to feed it. */
 export function makeRunDirectoryNow(directory: string): void {
   rmSync(directory, { recursive: true, force: true });
-  for (const variant of VARIANT_DIRECTORIES) {
-    mkdirSync(join(directory, variant), { recursive: true });
+  for (const output of OUTPUT_DIRECTORIES) {
+    mkdirSync(join(directory, output), { recursive: true });
   }
 }
 

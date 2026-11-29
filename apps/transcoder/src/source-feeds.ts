@@ -105,6 +105,13 @@ export class SourceFeeds {
   }
 
   private reencoding = false;
+  /**
+   * A run's output with the broadcast's own video wrote no segment while the run made video (see
+   * `StuckRuns`). The stream's runs write no such output from then on, whatever its sources carry
+   * later: it would only hold what it can't write. Players of that video get the full output's
+   * instead (see `Published`). It holds for as long as the stream's pipeline lives.
+   */
+  originalFails = false;
   /** Tells when a copy can come back (see `onCutPoint`). */
   private readonly cutPoints: CutPointWatch;
   /**
@@ -139,6 +146,18 @@ export class SourceFeeds {
   /** The mode a run starts in, before its source said what it carries. */
   startMode(): FullMode {
     return this.modeFor(this.codec);
+  }
+
+  /**
+   * Whether a run in `mode` also writes the broadcast's video as it is, to an output of its own
+   * (see `Generation.original`): one that re-encodes it because its codec is not one browsers
+   * play, which players outside the page may well play. A run that re-encodes H.264 because a copy
+   * of it couldn't be cut has no use for one: that copy can't be cut either. Nor has a stream
+   * whose output of it wrote nothing before (see `originalFails`).
+   */
+  keepsOriginal(mode: FullMode): boolean {
+    const reencoded = this.codec !== undefined && fullModeFor(this.codec) === "transcode";
+    return mode === "transcode" && reencoded && !this.originalFails;
   }
 
   private modeFor(codec: string | undefined): FullMode {
@@ -230,7 +249,7 @@ export class SourceFeeds {
 
   /**
    * The broadcast moved its streams to other PIDs, and the reader passes them on under the ones
-   * the run's ffmpeg knows, or it left the streams ffmpeg reads where they were: the run reads on
+   * the run's ffmpeg knows, or it left the streams ffmpeg needs where they were: the run reads on
    * as it is. They are the same streams, so the mode stays, and so does what ffmpeg found their
    * video to be.
    */
@@ -259,7 +278,7 @@ export class SourceFeeds {
     this.inPlaceLoggedAt = quiet ? this.inPlaceLoggedAt : this.now();
     this.logger[quiet ? "debug" : "info"](
       details,
-      "the broadcast changed its tables, and the streams ffmpeg reads are where they were; the same ffmpeg run reads on",
+      "the broadcast changed its tables, and the streams ffmpeg needs are where they were; the same ffmpeg run reads on",
     );
   }
 
