@@ -165,6 +165,16 @@ export function setVpnServerUnreachable(unreachable: boolean): void {
   setForwardDrop(["-d", `${MESH.wg}/32`, "-p", "udp", "--dport", "51820"], unreachable);
 }
 
+/**
+ * Experiment (never merged): drops the TCP that leaves the gateway's own network for anything
+ * outside the mesh, like a connection that blocks Acestream's lookup servers. Only the direct path
+ * goes out that way as TCP: a tunnel is UDP to the WireGuard server, inside the mesh, and the
+ * broadcasts and their tracker are inside the mesh too.
+ */
+export function setLookupBlocked(gatewayEgressIp: string, blocked: boolean): void {
+  setForwardDrop(["-s", `${gatewayEgressIp}/32`, "!", "-d", "192.0.2.0/24", "-p", "tcp"], blocked);
+}
+
 /** Fetches the stream's full-quality HLS playlist and its newest segment. */
 export async function newestSegment(request: APIRequestContext, playlistUrl: string): Promise<Buffer> {
   const playlist = await (await request.get(playlistUrl)).text();
