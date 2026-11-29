@@ -62,6 +62,112 @@ test("the API waits until the orchestrator started; the HLS proxy doesn't", asyn
   await service.app.close();
 });
 
+/** The addresses a playlist for IPTV apps lists. */
+function listed(playlist: string): string[] {
+  return playlist.split("\n").filter((line) => line.startsWith("http"));
+}
+
+test("the playlist for IPTV apps lists the enabled streams at the address the app asked, and is never kept", async () => {
+  const service = createService({ name: "controller", logger: createLogger("test", "silent") });
+  const streams = [
+    { id: "abcdef", name: "Channel 11", enabled: true, hls: { external: "/hls/abcdef/external/index.m3u8" } },
+    { id: "mnopqr", name: "Channel 12", enabled: false, hls: { external: "/hls/mnopqr/external/index.m3u8" } },
+  ];
+  const orchestrator = { snapshot: () => ({ streams, paths: [] }) } as unknown as Orchestrator;
+  await registerRoutes(service, orchestrator, { uiDir: "/nonexistent", transcoderUrl: "http://127.0.0.1:9" });
+  onTestFinished(async () => {
+    await service.app.close();
+  });
+  const ask = async (headers: Record<string, string>, method: "GET" | "HEAD" = "GET") =>
+    service.app.inject({ method, url: "/iptv.m3u8", headers });
+
+  const playlist = await ask({ host: "192.0.2.10:8080" });
+  expect(playlist.statusCode).toBe(200);
+  expect(playlist.headers["content-type"]).toBe("audio/x-mpegurl; charset=utf-8");
+  // A browser saves it under this name; an app's own request takes no notice.
+  expect(playlist.headers["content-disposition"]).toBe('attachment; filename="aceswarm.m3u8"');
+  expect(playlist.headers["cache-control"]).toBe("no-store");
+  expect(playlist.body).toBe(
+    '#EXTM3U\n#EXTINF:-1 group-title="Ace Swarm",Channel 11\nhttp://192.0.2.10:8080/hls/abcdef/external/index.m3u8\n',
+  );
+
+  // It is made for each request: a stream that is enabled, renamed, added or removed meanwhile
+  // shows in the next one.
+  streams[1]!.enabled = true;
+  streams[0]!.name = "Renamed";
+  streams.push({
+    id: "ghijkl",
+    name: "Channel 13",
+    enabled: true,
+    hls: { external: "/hls/ghijkl/external/index.m3u8" },
+  });
+  const next = await ask({ host: "192.0.2.10:8080" });
+  expect(next.body).toContain('#EXTINF:-1 group-title="Ace Swarm",Renamed\n');
+  expect(listed(next.body)).toEqual([
+    "http://192.0.2.10:8080/hls/abcdef/external/index.m3u8",
+    "http://192.0.2.10:8080/hls/mnopqr/external/index.m3u8",
+    "http://192.0.2.10:8080/hls/ghijkl/external/index.m3u8",
+  ]);
+  streams.splice(0, 2);
+  expect(listed((await ask({ host: "192.0.2.10:8080" })).body)).toEqual([
+    "http://192.0.2.10:8080/hls/ghijkl/external/index.m3u8",
+  ]);
+
+  // The addresses are at the host the app asked, and behind a reverse proxy at the one it asked there.
+  expect(listed((await ask({ host: "tv.example" })).body)).toEqual([
+    "http://tv.example/hls/ghijkl/external/index.m3u8",
+  ]);
+  const proxied = await ask({
+    host: "controller:8080",
+    "x-forwarded-host": "tv.example",
+    "x-forwarded-proto": "https",
+  });
+  expect(listed(proxied.body)).toEqual(["https://tv.example/hls/ghijkl/external/index.m3u8"]);
+  // An app may only ask about it first.
+  const head = await ask({ host: "192.0.2.10:8080" }, "HEAD");
+  expect(head.statusCode).toBe(200);
+  expect(head.body).toBe("");
+  // A host that is more than a host can't be in an address.
+  const refused = await ask({ host: "tv.example/elsewhere" });
+  expect(refused.statusCode).toBe(400);
+  expect(refused.json()).toEqual({ error: "the request has no Host header to make the streams' addresses from" });
+});
+
+test("the playlist for IPTV apps waits until the orchestrator started, so an app never gets an empty list for a full one", async () => {
+  const service = createService({ name: "controller", logger: createLogger("test", "silent") });
+  const streams: object[] = [];
+  const orchestrator = { snapshot: () => ({ streams, paths: [] }) } as unknown as Orchestrator;
+  const ready = Promise.withResolvers<undefined>();
+  await registerRoutes(service, orchestrator, {
+    uiDir: "/nonexistent",
+    transcoderUrl: "http://127.0.0.1:9",
+    ready: ready.promise,
+  });
+  onTestFinished(async () => {
+    await service.app.close();
+  });
+  let answered = false;
+  const playlist = service.app.inject({ method: "GET", url: "/iptv.m3u8?now" }).then((response) => {
+    answered = true;
+    return response;
+  });
+  // The proxy answers meanwhile (502: nothing listens on the transcoder's port here).
+  expect((await service.app.inject({ method: "GET", url: "/hls/abcdef/full/index.m3u8" })).statusCode).toBe(502);
+  expect(answered).toBe(false);
+
+  // The stream list is loaded by the time the orchestrator has started.
+  streams.push({
+    id: "abcdef",
+    name: "Channel 11",
+    enabled: true,
+    hls: { external: "/hls/abcdef/external/index.m3u8" },
+  });
+  ready.resolve(undefined);
+  const response = await playlist;
+  expect(response.statusCode).toBe(200);
+  expect(response.body).toContain("/hls/abcdef/external/index.m3u8\n");
+});
+
 /**
  * Other ways to write the address of a stream's playlist for external players, which reach the
  * transcoder as that playlist: percent-encoded letters, `..`, and `\` for `/`.

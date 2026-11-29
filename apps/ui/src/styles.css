@@ -142,7 +142,7 @@ a {
   box-shadow: var(--focus);
 }
 
-/* Settings sits at the bottom of the rail, apart from the actions on streams and paths. */
+/* IPTV and Settings sit at the bottom of the rail, apart from the actions on streams and paths. */
 .rail-end {
   margin-top: auto;
 }
@@ -481,6 +481,12 @@ a {
   border-color: var(--muted);
 }
 
+/* A link that looks like the buttons beside it: one that downloads a file. */
+a.button {
+  color: inherit;
+  text-decoration: none;
+}
+
 .button.primary {
   border-color: var(--accent);
   background: var(--accent);
@@ -598,6 +604,17 @@ a {
 /* A hint that warns about what the setting is about to do. */
 .setting-text p.caution {
   color: var(--amber);
+}
+
+/*
+ * The address of the playlist for IPTV apps, to read off the screen and type into an app where
+ * nothing can be copied: larger than the hints around it, and selected whole by one click. An
+ * address has no place to break.
+ */
+.iptv-address {
+  font-size: 1.1em;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 
 /* An on/off switch (role="switch"). It stays focusable when unavailable, so remotes can reach it. */

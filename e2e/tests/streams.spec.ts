@@ -7,6 +7,7 @@ import {
   enginePlace,
   engineRunsCounted,
   engineRunsEnded,
+  iptvPlaylist,
   metricValue,
   openApp,
   resetStack,
@@ -602,6 +603,8 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   const engine = playing.engine!.name;
   await expect.poll(async () => enginePlace(request, engine), { timeout: 60_000 }).toBe("playing direct");
   const stopped = await engineRunsCounted(request, "own", "stopped");
+  /** The streams the playlist for IPTV apps lists, by the paths of their addresses. */
+  const listedBefore = (await iptvPlaylist(request)).map(({ address }) => new URL(address).pathname);
 
   await openApp(page);
   await page.getByRole("button", { name: "Streams", exact: true }).click();
@@ -612,6 +615,12 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   await row.getByRole("button", { name: "Press again to remove" }).click();
   await expect(row).toBeHidden();
   await expect.poll(async () => streamById(request, target!.id)).toBeUndefined();
+  // It left the playlist for IPTV apps with the list: an app that loads it now no longer has it.
+  const iptv = await iptvPlaylist(request);
+  expect(listedBefore).toContain(target!.hls.external);
+  expect(iptv.map(({ address }) => new URL(address).pathname)).toEqual(
+    listedBefore.filter((path) => path !== target!.hls.external),
+  );
   await expect.poll(() => engineContainers(target!.id), { timeout: 30_000 }).toEqual([]);
 
   // The engine's run ended because its stream stopped: the controller logged it with what the

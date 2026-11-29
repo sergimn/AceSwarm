@@ -1,7 +1,8 @@
 import { defineConfig } from "vite";
 
 // The controller serves the built UI, so the output goes into its `public/` directory. During
-// development, `npm run dev` proxies the API and HLS requests to a controller on port 8080.
+// development, `npm run dev` proxies the API, the HLS requests and the playlist for IPTV apps to a
+// controller on port 8080.
 export default defineConfig({
   build: {
     outDir: "../controller/public",
@@ -15,6 +16,7 @@ export default defineConfig({
     proxy: {
       "/api": "http://localhost:8080",
       "/hls": "http://localhost:8080",
+      "/iptv.m3u8": "http://localhost:8080",
     },
   },
 });

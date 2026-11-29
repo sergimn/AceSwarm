@@ -1,7 +1,16 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import type { PathStatus, Snapshot, ViewerView } from "../../packages/shared/src/api-types.ts";
-import { addStreamList, openApp, resetStack, snapshot, streamById, waitForPlaying } from "./helpers.ts";
+import {
+  addStreamList,
+  iptvEntries,
+  iptvPlaylist,
+  openApp,
+  resetStack,
+  snapshot,
+  streamById,
+  waitForPlaying,
+} from "./helpers.ts";
 import { broadcasts } from "./mesh.ts";
 
 test.describe.configure({ mode: "serial" });
@@ -467,6 +476,7 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   page,
 }) => {
   const network = page.getByRole("button", { name: "Network", exact: true });
+  const iptv = page.getByRole("button", { name: "IPTV", exact: true });
   const settings = page.getByRole("button", { name: "Settings", exact: true });
   /** From the first tile, which has the focus once the page opens, to Settings at the end of the rail. */
   const toSettings = async (): Promise<void> => {
@@ -474,8 +484,8 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
     await expect(page.locator(".tile").first()).toBeFocused();
     await page.keyboard.press("ArrowLeft");
     await expect(page.locator(".rail-button:focus")).toHaveCount(1);
-    // Three presses reach Settings from any button the tile leads to: Down stops there.
-    for (let press = 0; press < 3; press += 1) {
+    // Four presses reach Settings from any button the tile leads to: Down stops there.
+    for (let press = 0; press < 4; press += 1) {
       await page.keyboard.press("ArrowDown");
     }
     await expect(settings).toBeFocused();
@@ -528,7 +538,9 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   await expect(settings).toBeFocused();
   // Moving the focus saved nothing: the preview choice stays in the browser.
   expect(saved).toEqual([]);
-  // Up the rail, Streams lists the streams and no longer holds these settings.
+  // Up the rail, past IPTV right above, Streams lists the streams and no longer holds these settings.
+  await page.keyboard.press("ArrowUp");
+  await expect(iptv).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await expect(network).toBeFocused();
   await page.keyboard.press("ArrowUp");
@@ -546,6 +558,8 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   await page.keyboard.press("ArrowDown");
   await expect(network).toBeFocused();
   await page.keyboard.press("ArrowDown");
+  await expect(iptv).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(settings).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(settings).toBeFocused();
@@ -558,6 +572,88 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   await page.keyboard.press("Enter");
   await expect(thumbnails).toHaveAttribute("aria-pressed", "true");
   await expect(video).toHaveAttribute("aria-pressed", "false");
+});
+
+test("gives out the playlist of the enabled streams for IPTV apps, from IPTV above Settings", async ({
+  page,
+  context,
+  request,
+  baseURL,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await openApp(page);
+  const { streams } = await snapshot(request);
+  expect(streams.map(({ name }) => name)).toEqual(["Channel 11", "Channel 12", "Channel 13"]);
+  // Every stream, in the grid's order, with the whole address of its playlist for external players.
+  const listed = streams.map(({ name, hls }) => ({ name, address: new URL(hls.external, baseURL).href }));
+  const address = new URL("/iptv.m3u8", baseURL).href;
+
+  // With the remote: IPTV is right above Settings, at the end of the rail.
+  const iptv = page.getByRole("button", { name: "IPTV", exact: true });
+  await page.getByRole("button", { name: "Settings", exact: true }).focus();
+  await page.keyboard.press("ArrowUp");
+  await expect(iptv).toBeFocused();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "IPTV playlist" });
+  await expect(dialog).toBeVisible();
+  // The playlist's address is written out, at the page's own: a TV's browser copies nothing, and
+  // the address is what an app follows the streams by. Where the page was opened at an address
+  // that no other device finds it at, as it is here at 127.0.0.1, it says so.
+  await expect(dialog.locator(".iptv-address")).toHaveText(address);
+  const ownDevice = ["127.0.0.1", "localhost"].includes(new URL(address).hostname);
+  await expect(dialog.getByText("This address only works on this device")).toHaveCount(ownDevice ? 1 : 0);
+
+  // The dialog opens on its close button. Down goes to Copy address, and on to the file.
+  const toast = dialog.locator(".toast");
+  await page.keyboard.press("ArrowDown");
+  await expect(dialog.getByRole("button", { name: "Copy address" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(toast).toHaveText("Address copied");
+  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(address);
+  await page.keyboard.press("ArrowDown");
+  const file = dialog.getByRole("link", { name: "Download file" });
+  await expect(file).toBeFocused();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  // The browser saves the playlist as it is at that moment.
+  expect(download.suggestedFilename()).toBe("aceswarm.m3u8");
+  const saved = await readFile(await download.path(), "utf8");
+  expect(iptvEntries(saved)).toEqual(listed);
+  await expect(toast.last()).toHaveText(`Look for "aceswarm.m3u8" in your browser's downloads`);
+  // The dialog stays, with the focus where it was, and Back closes it.
+  await expect(file).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(iptv).toBeFocused();
+
+  // An app gets the same list at the address, as a playlist that nothing may keep a copy of.
+  const app = await request.get(address, { headers: { "user-agent": "Kodi/21.2 (Linux; Android 12)" } });
+  expect(app.ok()).toBe(true);
+  expect(app.headers()["content-type"]).toBe("audio/x-mpegurl; charset=utf-8");
+  expect(app.headers()["cache-control"]).toBe("no-store");
+  expect(await app.text()).toBe(saved);
+  // Behind a reverse proxy, the streams' addresses are at the address the app asked the proxy at:
+  // it asks for a stream where it asked for the list.
+  const proxied = await request.get("/iptv.m3u8", {
+    headers: { "x-forwarded-host": "tv.example:8443", "x-forwarded-proto": "https" },
+  });
+  expect(iptvEntries(await proxied.text()).map((entry) => entry.address)).toEqual(
+    streams.map(({ hls }) => `https://tv.example:8443${hls.external}`),
+  );
+  // Asking for the list plays nothing: the app that asked is nobody's viewer.
+  const viewers = (await (await request.get("/api/viewers")).json()) as ViewerView[];
+  expect(viewers.filter(({ device }) => device.includes("Kodi"))).toEqual([]);
+  // The list is made for each request: a stream's new name is in the next one.
+  const rename = async (name: string): Promise<void> => {
+    const renamed = await request.patch(`/api/streams/${streams[1]!.id}`, { data: { name } });
+    expect(renamed.ok(), await renamed.text()).toBe(true);
+  };
+  await rename("Sports, news & more");
+  try {
+    expect(await iptvPlaylist(request)).toEqual([listed[0], { ...listed[1], name: "Sports, news & more" }, listed[2]]);
+  } finally {
+    await rename("Channel 12");
+  }
+  expect(await iptvPlaylist(request)).toEqual(listed);
 });
 
 test("shows thumbnails only while the admin allows nothing else, whatever the browser chose", async ({
@@ -765,6 +861,7 @@ test("serves previews and thumbnails for the grid", async ({ request }) => {
 test("ends the hand-over when the stream is disabled, and plays it in the page once it is enabled", async ({
   page,
   request,
+  baseURL,
 }) => {
   await openApp(page);
   const stream = (await snapshot(request)).streams.find(({ name }) => name === "Channel 13");
@@ -811,11 +908,18 @@ test("ends the hand-over when the stream is disabled, and plays it in the page o
     await expect(copy).toBeHidden();
     await expect(player.getByRole("button", { name: "Back" })).toBeFocused();
     expect(await videoSource()).toBeNull();
-    // A disabled stream has no playlist for players outside the page.
+    // A disabled stream has no playlist for players outside the page, so the playlist for IPTV
+    // apps leaves it out: an app that loads it now lists the other two.
     expect((await request.get(stream!.hls.external)).status()).toBe(404);
+    expect((await iptvPlaylist(request)).map(({ name }) => name)).toEqual(["Channel 11", "Channel 12"]);
   } finally {
     await enabled(true);
   }
+  // Enabled, it is in that playlist again at once, under the address it had.
+  expect((await iptvPlaylist(request)).at(-1)).toEqual({
+    name: "Channel 13",
+    address: new URL(stream!.hls.external, baseURL).href,
+  });
   // Enabled, it has one long before its video, as soon as its earlier run is gone (the playlist of
   // that run goes with it): with the slate, which a player can fetch.
   let slate: string | undefined;
