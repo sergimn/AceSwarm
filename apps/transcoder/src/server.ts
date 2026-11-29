@@ -137,9 +137,9 @@ export class PipelineManager {
       name: "aceswarm_pipeline_layout_changes_total",
       help:
         "Changes of the layout of the stream's broadcast that its ffmpeg followed mid-stream, by kind (codec: " +
-        "the video's codec changed; pid: the video moved to another PID; other: something else ffmpeg reads, " +
-        "such as the sound) and by run (new: a new ffmpeg run took over; same: the same run reads on over a " +
-        "move to other PIDs). Tables that change around the streams ffmpeg reads don't count",
+        "the video's codec changed; pid: the video moved to another PID; other: something else ffmpeg needs, " +
+        "such as the first audio stream) and by run (new: a new ffmpeg run took over; same: the same run reads " +
+        "on over a move to other PIDs). Tables that change around the streams ffmpeg needs don't count",
       labelNames: ["stream", "kind", "run"],
       registers,
     });

@@ -38,8 +38,8 @@ const schema = z.object({
    * languages), behind the AAC stereo track the page plays: players outside the page can choose
    * among them. Copying them costs no CPU, only their data in every segment. Off, the full stream
    * has the stereo track alone, as browsers need nothing else: for a browser that doesn't play
-   * segments with more than one audio track, or a broadcast whose other tracks hold ffmpeg up (see
-   * the architecture notes, "External players").
+   * segments with more than one audio track, or a broadcast whose other tracks trouble ffmpeg (see
+   * the architecture notes, "The broadcast's own audio tracks and video").
    */
   ORIGINAL_AUDIO_TRACKS: envBool(true),
   /**

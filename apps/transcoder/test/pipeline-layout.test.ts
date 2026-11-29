@@ -915,7 +915,7 @@ describe("Pipeline following what its source carries", () => {
       // The sound changes, the video stays.
       opened[0]?.layout(layoutOf(411, HEVC, 4096, 0x03));
       expect(changes).toEqual(["pid new", "codec new", "pid same", "other new"]);
-      // Tables that change around the streams ffmpeg reads are no change of the stream.
+      // Tables that change around the streams ffmpeg needs are no change of the stream.
       opened[0]?.move(layoutOf(411, HEVC, 4097, 0x03), true);
       expect(changes).toHaveLength(4);
 

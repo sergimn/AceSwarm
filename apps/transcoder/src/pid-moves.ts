@@ -227,13 +227,20 @@ const entriesOf = (layout: Layout): StreamEntry[] => layout.programs.flatMap((pr
 const kindsOf = (layout: Layout): (string | undefined)[] => entriesOf(layout).map((entry) => streamKind(entry)?.kind);
 
 /**
- * Whether every stream an ffmpeg run on `real` reads is where it was in `next`, with the format it
- * had, whatever else the tables say now. ffmpeg takes the first video and the first audio stream
- * (see `buildFfmpegArgs`), so in a program whose streams are all known to be one or the other,
- * those two count, and the others may come and go. A kind the run has none of is another matter:
- * when sound begins on a stream that had none, only a new run takes it. Where the tables don't
- * tell which streams ffmpeg reads (several programs, or a stream of a kind not known here), they
- * all have to be where they were, and nothing may be new.
+ * Whether every stream an ffmpeg run on `real` needs is where it was in `next`, with the format it
+ * had, whatever else the tables say now. ffmpeg makes its outputs of the first video and the first
+ * audio stream (see `buildFfmpegArgs`), so in a program whose streams are all known to be one or
+ * the other, those two count, and the others may come and go. A kind the run has none of is
+ * another matter: when sound begins on a stream that had none, only a new run takes it. Where the
+ * tables don't tell which streams ffmpeg takes (several programs, or a stream of a kind not known
+ * here), they all have to be where they were, and nothing may be new.
+ *
+ * The other audio streams a run only copies along, for players outside the page (see `fullAudio`
+ * in `ffmpeg-args.ts`). The run does without one that goes: its copy ends there, the outputs come
+ * 2 seconds later from then on (`COPIED_TRACK_WAIT`), and one that comes is in the stream's next
+ * run. A new run for either would cost the page's players seconds without video, since it starts
+ * at the next key frame, for a track they don't play, and again each time where the tables list
+ * a track by turns.
  */
 export function staysPut(real: Layout, next: Layout): boolean {
   const kinds = kindsOf(real);
@@ -340,7 +347,7 @@ export class PidMoves {
   /**
    * The stream's layout is `next` from here on. Tells whether the run can go on:
    * - "carried": every stream it reads is where it was (see `staysPut`): the tables alone changed,
-   *   or streams it doesn't read came or went. Those are left out from here on, like the new tables.
+   *   or streams it does without came or went (see `staysPut`). New ones are left out from here on, like the new tables.
    * - "looking": its streams moved to other PIDs. Their packets are held until the stream shows
    *   whether the decoders can go on (see `packet`).
    * - `no`: it is another stream now, or one that can't be checked; with the reason. So is a move

@@ -101,7 +101,10 @@ describe("buildFfmpegArgs", () => {
     // with the others. Only tracks ffmpeg found the settings of: one it didn't would end the run.
     expect(mapped(full)).toEqual(["0:v:0", "0:a:0?", "0:a:u:?"]);
     // Every audio track is copied but the first: ffmpeg goes by the last option that matches a track.
-    expect(full.join(" ")).toContain("-c:v copy -c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -f hls");
+    // A track that sends nothing holds the others back for 2 seconds of the stream, not ffmpeg's 10.
+    expect(full.join(" ")).toContain(
+      "-c:v copy -c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -max_interleave_delta 2000000 -f hls",
+    );
     // The previews and the thumbnail get no sound, as before.
     expect(mapped(args.slice(full.length))).toEqual(["0:v:0", "0:v:0"]);
 
@@ -110,6 +113,7 @@ describe("buildFfmpegArgs", () => {
     expect(plain).toEqual(buildFfmpegArgs(PLAN));
     expect(mapped(plain)).toEqual(["0:v:0", "0:a:0?", "0:v:0", "0:v:0"]);
     expect(plain.join(" ")).toContain("-c:v copy -c:a aac -b:a 128k -ac 2 -f hls");
+    expect(plain).not.toContain("-max_interleave_delta");
   });
 
   it("writes the broadcast's own video and audio tracks to an output of their own, when asked to", () => {
@@ -125,6 +129,8 @@ describe("buildFfmpegArgs", () => {
     const to = args.indexOf("/hls/s1/3/original/index.m3u8") + 1;
     const original = args.slice(from, to);
     expect(original.slice(0, 6)).toEqual(["-map", "0:v:0", "-map", "0:a:u:?", "-c", "copy"]);
+    // It copies the audio tracks too, so it waits no longer for one that sends nothing.
+    expect(original.slice(6, 9)).toEqual(["-max_interleave_delta", "2000000", "-f"]);
     expect(valueAfter(original, "-hls_segment_filename")).toBe("/hls/s1/3/original/seg_%06d.ts");
     // Its players are the full output's: it keeps as many files.
     expect(hlsOptions(args, "/hls/s1/3/original")).toEqual(hlsOptions(args, "/hls/s1/3/full"));

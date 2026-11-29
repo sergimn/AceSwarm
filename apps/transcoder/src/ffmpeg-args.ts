@@ -159,6 +159,21 @@ function keyframeEvery(plan: FfmpegPlan): string[] {
 const USABLE_AUDIO = ["-map", "0:a:u:?"];
 
 /**
+ * How long an output that copies the broadcast's audio tracks waits for one that sends nothing,
+ * in microseconds of the stream's time. ffmpeg writes an output's tracks in the order of their
+ * timestamps, and holds the others back for a track that has nothing yet: for 10 seconds unless
+ * told otherwise. A broadcast can end a track in the middle of a run (it drops it from its
+ * tables, moves it to another PID, or just stops sending it), and the run reads on while its
+ * video and its first audio track stay (see `staysPut`): the full output, the page's too, would
+ * then come 10 seconds late for the rest of the run. With 2 seconds it comes 2 seconds late, which
+ * a player's buffer takes (`test/ffmpeg-original.test.ts` runs the real ffmpeg on such a track).
+ * It is no less than that because tracks that all send are never written out of order while they
+ * are no further apart in the stream than this: a broadcast sends its sound up to a second or so
+ * behind its picture, and x264 gives its frames a second or so after it got them.
+ */
+const COPIED_TRACK_WAIT = ["-max_interleave_delta", "2000000"];
+
+/**
  * The full output's audio. Its first track is the broadcast's first one as AAC stereo, which
  * every browser plays: the page's player takes the first track it finds. With `originalAudio`,
  * the broadcast's own tracks follow it as they are (the first one too), for players outside the
@@ -173,7 +188,7 @@ function fullAudio(plan: FfmpegPlan): { maps: string[]; codecs: string[] } {
   return plan.originalAudio === true
     ? {
         maps: ["-map", "0:a:0?", ...USABLE_AUDIO],
-        codecs: ["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", rate, "-ac:a:0", "2"],
+        codecs: ["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", rate, "-ac:a:0", "2", ...COPIED_TRACK_WAIT],
       }
     : { maps: ["-map", "0:a:0?"], codecs: ["-c:a", "aac", "-b:a", rate, "-ac", "2"] };
 }
@@ -236,7 +251,9 @@ export function buildFfmpegArgs(plan: FfmpegPlan): string[] {
   const audio = fullAudio(plan);
   const full = ["-map", "0:v:0", ...audio.maps, ...fullVideo, ...audio.codecs, ...hlsOutput(plan, "full")];
   const original =
-    plan.original === true ? ["-map", "0:v:0", ...USABLE_AUDIO, "-c", "copy", ...hlsOutput(plan, "original")] : [];
+    plan.original === true
+      ? ["-map", "0:v:0", ...USABLE_AUDIO, "-c", "copy", ...COPIED_TRACK_WAIT, ...hlsOutput(plan, "original")]
+      : [];
 
   const bitrate = plan.previewBitrateKbps;
   const preview = [

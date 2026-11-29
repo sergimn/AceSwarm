@@ -249,7 +249,7 @@ export class SourceFeeds {
 
   /**
    * The broadcast moved its streams to other PIDs, and the reader passes them on under the ones
-   * the run's ffmpeg knows, or it left the streams ffmpeg reads where they were: the run reads on
+   * the run's ffmpeg knows, or it left the streams ffmpeg needs where they were: the run reads on
    * as it is. They are the same streams, so the mode stays, and so does what ffmpeg found their
    * video to be.
    */
@@ -278,7 +278,7 @@ export class SourceFeeds {
     this.inPlaceLoggedAt = quiet ? this.inPlaceLoggedAt : this.now();
     this.logger[quiet ? "debug" : "info"](
       details,
-      "the broadcast changed its tables, and the streams ffmpeg reads are where they were; the same ffmpeg run reads on",
+      "the broadcast changed its tables, and the streams ffmpeg needs are where they were; the same ffmpeg run reads on",
     );
   }
 

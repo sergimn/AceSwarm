@@ -36,8 +36,8 @@ export interface LayoutMove {
   layout: Layout;
   previous: Layout;
   /**
-   * The streams the run's ffmpeg reads are where they were, so nothing changed in what it gets:
-   * the tables changed alone, or streams it doesn't read came or went (see `staysPut`).
+   * The streams the run's ffmpeg needs are where they were (see `staysPut`): the tables changed
+   * alone, or streams it does without came or went.
    */
   inPlace: boolean;
 }
@@ -77,7 +77,7 @@ export interface SourceRequest {
    */
   onLayout: (change: LayoutChange) => Sink | undefined;
   /**
-   * The broadcast moved its streams to other PIDs, or left the ones the run reads where they were
+   * The broadcast moved its streams to other PIDs, or left the ones the run needs where they were
    * (`inPlace`), and the sink's run reads on as it is (see `PidMoves`): `onLayout` is not asked.
    */
   onMove?: (change: LayoutMove) => void;

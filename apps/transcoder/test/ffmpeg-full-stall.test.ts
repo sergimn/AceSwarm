@@ -46,6 +46,9 @@ const PLAN_SETTINGS = {
   previewBitrateKbps: 400,
   fullTranscodeMaxHeight: 1080,
   audioBitrateKbps: 128,
+  // As the transcoder runs unless told otherwise: the full output also copies the audio tracks,
+  // and waits less for one that sends nothing (see `fullAudio`).
+  originalAudio: true,
   segmentSeconds: 2,
   playlistSize: 6,
   thumbnailIntervalSeconds: 10,

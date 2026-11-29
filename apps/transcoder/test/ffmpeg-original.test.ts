@@ -8,10 +8,11 @@
  * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image, as
  * `ffmpeg-gaps.test.ts` does (see there for how to get it).
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildFfmpegArgs, type FfmpegPlan } from "../src/ffmpeg-args.ts";
 
@@ -33,10 +34,11 @@ const AC3_SURROUND: Track = {
 const AAC: Track = { codec: (index) => [`-c:a:${index}`, "aac", `-b:a:${index}`, "96k"], language: "qaa" };
 
 /**
- * Eight seconds of a test picture as the `video` options encode it, with a key frame every two,
- * and with the audio tracks given: each a tone, in mono unless its options say otherwise.
+ * Some seconds (eight unless told otherwise) of a test picture as the `video` options encode it,
+ * with a key frame every two, and with the audio tracks given: each a tone, in mono unless its
+ * options say otherwise.
  */
-function broadcast(file: string, video: string[], audio: Track[]): Buffer {
+function broadcast(file: string, video: string[], audio: Track[], seconds = 8): Buffer {
   const tones = audio.flatMap((_, index) => [
     "-f",
     "lavfi",
@@ -51,7 +53,7 @@ function broadcast(file: string, video: string[], audio: Track[]): Buffer {
     `language=${track.language}`,
   ]);
   const picture = ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25"];
-  const encoded = ["-t", "8", "-map", "0:v", ...video, "-g", "50"];
+  const encoded = ["-t", String(seconds), "-map", "0:v", ...video, "-g", "50"];
   const made = spawnSync(FFMPEG ?? "ffmpeg", [...picture, ...tones, ...encoded, ...tracks, "-f", "mpegts", file], {
     encoding: "utf8",
   });
@@ -59,16 +61,23 @@ function broadcast(file: string, video: string[], audio: Track[]): Buffer {
   return readFileSync(file);
 }
 
-/** The stream without the packets of one PID: its tables still list that PID's track. */
-function withoutPid(stream: Buffer, pid: number): Buffer {
+/** The PID ffmpeg gives a broadcast's second audio track: the video is on 0x100, the first audio track on 0x101. */
+const SECOND_AUDIO = 0x1_02;
+
+/**
+ * The stream without the packets of its second audio track, from the part `from` of it on (all
+ * of them unless told otherwise): its tables still list the track.
+ */
+function withoutSecondAudio(stream: Buffer, from = 0): Buffer {
   const kept: Buffer[] = [];
   for (let at = 0; at + PACKET <= stream.length; at += PACKET) {
     const packet = stream.subarray(at, at + PACKET);
-    if (((((packet[1] ?? 0) & 0x1f) << 8) | (packet[2] ?? 0)) !== pid) {
+    const pid = (((packet[1] ?? 0) & 0x1f) << 8) | (packet[2] ?? 0);
+    if (at < from * stream.length || pid !== SECOND_AUDIO) {
       kept.push(packet);
     }
   }
-  expect(kept.length * PACKET, `packets of PID ${String(pid)}`).toBeLessThan(stream.length);
+  expect(kept.length * PACKET, "packets of the second audio track").toBeLessThan(stream.length);
   return Buffer.concat(kept);
 }
 
@@ -78,12 +87,42 @@ function run(args: string[], stream: Buffer): { code: number | null; stderr: str
   return { code: done.status, stderr: done.stderr };
 }
 
+/**
+ * Gives ffmpeg a broadcast at once and leaves its input open, as a live source's is: at the end
+ * of its input ffmpeg writes out all it holds. The input ends when `until` says so, or after half
+ * a minute. Tells whether `until` came true, and how ffmpeg exited.
+ */
+async function live(
+  args: string[],
+  stream: Buffer,
+  until: () => boolean,
+): Promise<{ met: boolean; code: number | null }> {
+  const child = spawn(FFMPEG ?? "ffmpeg", args, { stdio: ["pipe", "ignore", "ignore"] });
+  child.stdin.on("error", () => undefined);
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", resolve);
+  });
+  child.stdin.write(stream);
+  const deadline = Date.now() + 30_000;
+  while (!until() && Date.now() < deadline && child.exitCode === null) {
+    await sleep(100);
+  }
+  const met = until();
+  child.stdin.end();
+  return { met, code: await exited };
+}
+
 /** The segments an output of a run wrote, in order. */
 function segments(plan: FfmpegPlan, output: string): string[] {
   return readdirSync(join(plan.directory, output))
     .filter((file) => file.endsWith(".ts"))
     .toSorted((one, other) => one.localeCompare(other))
     .map((file) => join(plan.directory, output, file));
+}
+
+/** How many segments an output of a run wrote so far. */
+function count(plan: FfmpegPlan, output: string): number {
+  return segments(plan, output).length;
 }
 
 /**
@@ -176,7 +215,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast's own audio track
 
   it("leaves out a track the broadcast lists but never sends", () => {
     // The AC-3 track's packets are gone; the program's table still names it.
-    const ghost = withoutPid(threeTracks, 0x1_02);
+    const ghost = withoutSecondAudio(threeTracks);
     const listed = plan("ghost", { originalAudio: true });
     const args = buildFfmpegArgs(listed);
     const outcome = run(args, ghost);
@@ -200,6 +239,37 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast's own audio track
     expect(failed.code, failed.stderr.slice(-2000)).not.toBe(0);
     expect(segments(every, "full")).toEqual([]);
   }, 60_000);
+
+  it("goes on 2 seconds behind a copied track that stops sending, where ffmpeg alone waits for 10", async () => {
+    // Twenty seconds whose second audio track (AC-3) ends after eight: nothing else says so.
+    const h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-bf", "0", "-b:v", "800k"];
+    const whole = broadcast(join(directory, "twenty.ts"), h264, [MP2, AC3_SURROUND], 20);
+    const stops = withoutSecondAudio(whole, 0.4);
+
+    // ffmpeg holds an output's other tracks back for the one that has nothing: with 20 seconds
+    // read, the full output is written up to 18, which ends its first eight segments.
+    const kept = plan("track-stops", { originalAudio: true });
+    const args = buildFfmpegArgs(kept);
+    const outcome = await live(args, stops, () => count(kept, "full") >= 8);
+    expect(outcome, `${String(count(kept, "full"))} full segments`).toEqual({ met: true, code: 0 });
+
+    // The control: with ffmpeg's own wait of 10 seconds, it is written up to 10, four segments,
+    // when all is read. The preview has no sound to wait for: once it wrote the segment that ends
+    // at 18 seconds, its ninth, ffmpeg has read all there is. When this fails on a newer ffmpeg,
+    // it waits less by itself, and the option can go.
+    const plain = plan("track-stops-control", { originalAudio: true });
+    const waits = buildFfmpegArgs(plain).filter((arg, index, all) => {
+      return arg !== "-max_interleave_delta" && all[index - 1] !== "-max_interleave_delta";
+    });
+    expect(waits.length).toBe(args.length - 2);
+    let full = Infinity;
+    const control = await live(waits, stops, () => {
+      full = count(plain, "preview") >= 9 ? Math.min(full, count(plain, "full")) : full;
+      return full !== Infinity;
+    });
+    expect(control).toEqual({ met: true, code: 0 });
+    expect(full).toBeLessThanOrEqual(5);
+  }, 120_000);
 
   it("writes a broadcast without sound as before", () => {
     const mute = plan("mute", { originalAudio: true, fullMode: "transcode", original: true });
