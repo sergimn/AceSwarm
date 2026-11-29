@@ -1,0 +1,24 @@
+---
+name: start-stack
+description: How to start, restart, rebuild or update the AceSwarm stack, and check that it came up. Use whenever you are asked to start, restart, rebuild or update AceSwarm, or whether it is running.
+---
+
+# Start AceSwarm
+
+Run from the repository's root. `.env` sets `COMPOSE_PROFILES`, so plain commands include the monitoring services. Never print `.env`: it can hold secrets.
+
+| Task                                                                    | Command                                                        |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Start, or apply a changed `.env` or `compose.yaml`                      | `docker compose up -d`                                         |
+| Start again after `docker compose stop`                                 | `docker compose start`                                         |
+| Rebuild the images from this checkout, then apply                       | `docker compose --profile build build && docker compose up -d` |
+| Restart one service (engines keep playing through a controller restart) | `docker compose restart controller`                            |
+
+Check it:
+
+```sh
+docker compose ps -a --format '{{.Name}} {{.State}} {{.Health}}'
+curl -s localhost:8080/api/streams | jq -r '.[] | "\(.id) \(.state)"'
+```
+
+`controller`, `transcoder` and `netgw` are `healthy` within about a minute, and each enabled stream goes from `starting` to `playing` within 90 s.
