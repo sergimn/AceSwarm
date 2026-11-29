@@ -165,13 +165,24 @@ const USABLE_AUDIO = ["-map", "0:a:u:?"];
  * told otherwise. A broadcast can end a track in the middle of a run (it drops it from its
  * tables, moves it to another PID, or just stops sending it), and the run reads on while its
  * video and its first audio track stay (see `staysPut`): the full output, the page's too, would
- * then come 10 seconds late for the rest of the run. With 2 seconds it comes 2 seconds late, which
+ * then come 10 seconds late for the rest of the run. With this wait it comes that much late, which
  * a player's buffer takes (`test/ffmpeg-original.test.ts` runs the real ffmpeg on such a track).
- * It is no less than that because tracks that all send are never written out of order while they
- * are no further apart in the stream than this: a broadcast sends its sound up to a second or so
- * behind its picture, and x264 gives its frames a second or so after it got them.
+ *
+ * The wait is as long as the tracks of an output can be apart while they all send, so that none of
+ * them is written out of turn then:
+ * - 2 seconds where the video is copied: a broadcast sends its sound up to a second or so apart
+ *   from its picture.
+ * - 4 seconds where it is re-encoded: the decoder and x264 hold frames back, a frame for each of
+ *   their threads and the frames x264 looks ahead, while the copied sound is there at once. With
+ *   the threads they take on a host of 23 cores or more (34 for x264 at 1080 lines, 16 for the
+ *   decoder), the picture came 2.65 seconds after the sound at 25 frames a second: with a wait of
+ *   2 seconds, ffmpeg wrote the sound 0.65 seconds ahead of the picture in every segment, and
+ *   with 4 never (measured with those thread counts set by hand). By that count a broadcast of
+ *   fewer than 16 frames a second is still written with its sound ahead on such a host.
  */
-const COPIED_TRACK_WAIT = ["-max_interleave_delta", "2000000"];
+function copiedTrackWait(encodes: boolean): string[] {
+  return ["-max_interleave_delta", encodes ? "4000000" : "2000000"];
+}
 
 /**
  * The full output's audio. Its first track is the broadcast's first one as AAC stereo, which
@@ -185,10 +196,11 @@ const COPIED_TRACK_WAIT = ["-max_interleave_delta", "2000000"];
  */
 function fullAudio(plan: FfmpegPlan): { maps: string[]; codecs: string[] } {
   const rate = `${String(plan.audioBitrateKbps)}k`;
+  const wait = copiedTrackWait(plan.fullMode === "transcode");
   return plan.originalAudio === true
     ? {
         maps: ["-map", "0:a:0?", ...USABLE_AUDIO],
-        codecs: ["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", rate, "-ac:a:0", "2", ...COPIED_TRACK_WAIT],
+        codecs: ["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", rate, "-ac:a:0", "2", ...wait],
       }
     : { maps: ["-map", "0:a:0?"], codecs: ["-c:a", "aac", "-b:a", rate, "-ac", "2"] };
 }
@@ -252,7 +264,7 @@ export function buildFfmpegArgs(plan: FfmpegPlan): string[] {
   const full = ["-map", "0:v:0", ...audio.maps, ...fullVideo, ...audio.codecs, ...hlsOutput(plan, "full")];
   const original =
     plan.original === true
-      ? ["-map", "0:v:0", ...USABLE_AUDIO, "-c", "copy", ...COPIED_TRACK_WAIT, ...hlsOutput(plan, "original")]
+      ? ["-map", "0:v:0", ...USABLE_AUDIO, "-c", "copy", ...copiedTrackWait(false), ...hlsOutput(plan, "original")]
       : [];
 
   const bitrate = plan.previewBitrateKbps;

@@ -105,6 +105,11 @@ describe("buildFfmpegArgs", () => {
     expect(full.join(" ")).toContain(
       "-c:v copy -c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -max_interleave_delta 2000000 -f hls",
     );
+    // For 4 where the video is re-encoded: x264 gives its frames that much later than the copies come.
+    const encoded = buildFfmpegArgs({ ...PLAN, fullMode: "transcode", originalAudio: true });
+    expect(encoded.slice(0, encoded.indexOf("/hls/s1/3/full/index.m3u8")).join(" ")).toContain(
+      "-c:a copy -c:a:0 aac -b:a:0 128k -ac:a:0 2 -max_interleave_delta 4000000 -f hls",
+    );
     // The previews and the thumbnail get no sound, as before.
     expect(mapped(args.slice(full.length))).toEqual(["0:v:0", "0:v:0"]);
 
@@ -129,8 +134,11 @@ describe("buildFfmpegArgs", () => {
     const to = args.indexOf("/hls/s1/3/original/index.m3u8") + 1;
     const original = args.slice(from, to);
     expect(original.slice(0, 6)).toEqual(["-map", "0:v:0", "-map", "0:a:u:?", "-c", "copy"]);
-    // It copies the audio tracks too, so it waits no longer for one that sends nothing.
+    // It copies the audio tracks too, so it waits no longer for one that sends nothing: 2 seconds,
+    // as all of it is copied, beside a full output that waits for 4.
     expect(original.slice(6, 9)).toEqual(["-max_interleave_delta", "2000000", "-f"]);
+    const both = buildFfmpegArgs({ ...PLAN, fullMode: "transcode", original: true, originalAudio: true });
+    expect(both.filter((_arg, index) => both[index - 1] === "-max_interleave_delta")).toEqual(["4000000", "2000000"]);
     expect(valueAfter(original, "-hls_segment_filename")).toBe("/hls/s1/3/original/seg_%06d.ts");
     // Its players are the full output's: it keeps as many files.
     expect(hlsOptions(args, "/hls/s1/3/original")).toEqual(hlsOptions(args, "/hls/s1/3/full"));

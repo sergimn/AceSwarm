@@ -3,7 +3,7 @@
  * HEVC video, to see what its outputs carry: the full output's audio tracks (see `fullAudio`) and
  * the output with the broadcast's own video (see `Generation.original`). Unit tests only see the
  * command line; which tracks ffmpeg then writes, in which order, and what it does with a track
- * the broadcast lists but doesn't send, only ffmpeg shows.
+ * the broadcast lists but doesn't send, or one that stops and comes back, only ffmpeg shows.
  *
  * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image, as
  * `ffmpeg-gaps.test.ts` does (see there for how to get it).
@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildFfmpegArgs, type FfmpegPlan } from "../src/ffmpeg-args.ts";
+import { PidMoves } from "../src/pid-moves.ts";
+import { TsTables, type Layout } from "../src/ts-tables.ts";
 
 const FFMPEG = process.env["FFMPEG_BIN"];
 
@@ -64,20 +66,42 @@ function broadcast(file: string, video: string[], audio: Track[], seconds = 8): 
 /** The PID ffmpeg gives a broadcast's second audio track: the video is on 0x100, the first audio track on 0x101. */
 const SECOND_AUDIO = 0x1_02;
 
+const pidAt = (stream: Buffer, at: number): number => (((stream[at + 1] ?? 0) & 0x1f) << 8) | (stream[at + 2] ?? 0);
+
 /**
- * The stream without the packets of its second audio track, from the part `from` of it on (all
- * of them unless told otherwise): its tables still list the track.
+ * The stream without the packets of its second audio track, from the part `from` of it up to the
+ * part `to` (all of them unless told otherwise): its tables still list the track.
  */
-function withoutSecondAudio(stream: Buffer, from = 0): Buffer {
+function withoutSecondAudio(stream: Buffer, from = 0, to = 1): Buffer {
   const kept: Buffer[] = [];
   for (let at = 0; at + PACKET <= stream.length; at += PACKET) {
-    const packet = stream.subarray(at, at + PACKET);
-    const pid = (((packet[1] ?? 0) & 0x1f) << 8) | (packet[2] ?? 0);
-    if (at < from * stream.length || pid !== SECOND_AUDIO) {
-      kept.push(packet);
+    if (at < from * stream.length || at >= to * stream.length || pidAt(stream, at) !== SECOND_AUDIO) {
+      kept.push(stream.subarray(at, at + PACKET));
     }
   }
   expect(kept.length * PACKET, "packets of the second audio track").toBeLessThan(stream.length);
+  return Buffer.concat(kept);
+}
+
+/** What of the stream the source's reader passes on to a run that starts with it (see `PidMoves`). */
+function asRead(stream: Buffer): Buffer {
+  const tables = new TsTables();
+  let layout: Layout | undefined;
+  for (let at = 0; at + PACKET <= stream.length && layout === undefined; at += PACKET) {
+    layout = tables.packet(stream, at);
+  }
+  if (layout === undefined) {
+    throw new Error("the broadcast has no tables");
+  }
+  const moves = new PidMoves(() => 0);
+  moves.begin(layout);
+  const kept: Buffer[] = [];
+  for (let at = 0; at + PACKET <= stream.length; at += PACKET) {
+    const pid = pidAt(stream, at);
+    if (moves.packet(stream, at, pid, tables.carriesTables(pid)) === "pass") {
+      kept.push(stream.subarray(at, at + PACKET));
+    }
+  }
   return Buffer.concat(kept);
 }
 
@@ -119,6 +143,28 @@ function segments(plan: FfmpegPlan, output: string): string[] {
     .toSorted((one, other) => one.localeCompare(other))
     .map((file) => join(plan.directory, output, file));
 }
+
+/** How long each segment of the full output's playlist lasts, as the playlist says, in seconds. */
+function listed(plan: FfmpegPlan): number[] {
+  const playlist = readFileSync(join(plan.directory, "full", "index.m3u8"), "utf8");
+  return playlist
+    .matchAll(/#EXTINF:([\d.]+)/g)
+    .map((match) => Number(match[1]))
+    .toArray();
+}
+
+/** How many packets a segment has on a PID. */
+function packetsOn(file: string, pid: number): number {
+  const bytes = readFileSync(file);
+  let packets = 0;
+  for (let at = 0; at + PACKET <= bytes.length; at += PACKET) {
+    packets += pidAt(bytes, at) === pid ? 1 : 0;
+  }
+  return packets;
+}
+
+/** How often ffmpeg said that it moved the input's timestamps for a break in them. */
+const breaks = (stderr: string): number => stderr.split("timestamp discontinuity").length - 1;
 
 /** How many segments an output of a run wrote so far. */
 function count(plan: FfmpegPlan, output: string): number {
@@ -270,6 +316,40 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast's own audio track
     expect(control).toEqual({ met: true, code: 0 });
     expect(full).toBeLessThanOrEqual(5);
   }, 120_000);
+
+  it("keeps the video's pace when a copied track comes back after more than 10 seconds, as the reader leaves it out", () => {
+    // Forty seconds with AC-3 first, whose second audio track (MP2) sends nothing from 8 to 22.
+    const h264 = ["-c:v", "libx264", "-preset", "ultrafast", "-bf", "0", "-b:v", "800k"];
+    const whole = broadcast(join(directory, "forty.ts"), h264, [AC3_SURROUND, MP2], 40);
+    const returns = withoutSecondAudio(whole, 0.2, 0.55);
+
+    // The reader passes none of the track on once it was away for five seconds: ffmpeg sees no
+    // break, every segment has its two seconds of video, and the track's copy ends where it stopped.
+    const read = asRead(returns);
+    expect(read.length).toBeLessThan(returns.length);
+    const kept = plan("track-returns", { originalAudio: true });
+    const outcome = run(buildFfmpegArgs(kept), read);
+    expect(outcome.code, outcome.stderr.slice(-2000)).toBe(0);
+    expect(breaks(outcome.stderr)).toBe(0);
+    const durations = listed(kept);
+    expect(durations.length).toBeGreaterThan(10);
+    expect(durations.filter((seconds) => Math.abs(seconds - 2) > 0.01)).toEqual([]);
+    const written = segments(kept, "full");
+    // The copies are on PIDs 0x102 and 0x103: the second one's has nothing after the track stopped.
+    expect(tracksOf(written[1] ?? "")).toContain("0x103 mp2 mono spa");
+    expect(packetsOn(written[1] ?? "", 0x1_03)).toBeGreaterThan(0);
+    expect(packetsOn(written.at(-2) ?? "", 0x1_03)).toBe(0);
+    expect(packetsOn(written.at(-2) ?? "", 0x1_02)).toBeGreaterThan(0);
+
+    // The control: given the track again, ffmpeg takes its step for a break in the whole input,
+    // and the others' next packets for one back, over and over, and the video comes short of its
+    // time. When this fails on a newer ffmpeg, it copes with such a track by itself.
+    const given = plan("track-returns-control", { originalAudio: true });
+    const control = run(buildFfmpegArgs(given), returns);
+    expect(control.code, control.stderr.slice(-2000)).toBe(0);
+    expect(breaks(control.stderr)).toBeGreaterThan(100);
+    expect(listed(given).filter((seconds) => seconds < 1.95).length).toBeGreaterThan(3);
+  }, 180_000);
 
   it("writes a broadcast without sound as before", () => {
     const mute = plan("mute", { originalAudio: true, fullMode: "transcode", original: true });

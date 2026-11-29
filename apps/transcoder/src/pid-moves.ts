@@ -12,6 +12,7 @@ import {
   type PesStart,
   type StreamKind,
 } from "./es-headers.ts";
+import { QuietTracks } from "./quiet-tracks.ts";
 import { PACKET_BYTES } from "./ts-packets.ts";
 import { formatOf, streamPids, type Layout, type Program, type StreamEntry } from "./ts-tables.ts";
 
@@ -237,10 +238,11 @@ const kindsOf = (layout: Layout): (string | undefined)[] => entriesOf(layout).ma
  *
  * The other audio streams a run only copies along, for players outside the page (see `fullAudio`
  * in `ffmpeg-args.ts`). The run does without one that goes: its copy ends there, the outputs come
- * 2 seconds later from then on (`COPIED_TRACK_WAIT`), and one that comes is in the stream's next
- * run. A new run for either would cost the page's players seconds without video, since it starts
- * at the next key frame, for a track they don't play, and again each time where the tables list
- * a track by turns.
+ * 2 seconds later from then on (4 re-encoded, see `copiedTrackWait`), and one that comes is in the
+ * stream's next run. A new run for either would cost the page's players seconds without video,
+ * since it starts at the next key frame, for a track they don't play, and again each time where
+ * the tables list a track by turns. One that was gone for long is not passed on when it is back
+ * (see `QuietTracks`).
  */
 export function staysPut(real: Layout, next: Layout): boolean {
   const kinds = kindsOf(real);
@@ -291,6 +293,8 @@ export class PidMoves {
   private base: Layout | undefined;
   private real: Layout | undefined;
   private known = new Map<number, Known>();
+  /** The audio tracks the run only copies along, and which of them it goes on without (see `QuietTracks`). */
+  private quiet: QuietTracks | undefined;
   private lead: { pid: number; watched: Watched } | undefined;
   private moved: Moved | undefined;
   private search: Search | undefined;
@@ -314,6 +318,7 @@ export class PidMoves {
     this.base = layout;
     this.real = layout;
     this.known = new Map();
+    this.quiet = new QuietTracks(layout);
     this.lead = undefined;
     this.moved = undefined;
     this.search = undefined;
@@ -449,7 +454,8 @@ export class PidMoves {
    * The stream's next packet (the 188 bytes at `at`), on `pid`; `table` when the PID carries
    * program tables. Tells what becomes of it:
    * - "pass": ffmpeg gets it, as it is now (a moved stream's packet was rewritten in place).
-   * - "drop": it is left out.
+   * - "drop": it is left out. So is every packet of an audio track the run only copies along, once
+   *   the track was quiet for too long (see `QuietTracks`).
    * - "hold": it is kept until the move it belongs to is decided.
    * - `carried`: the move is on. These are the packets held so far that ffmpeg gets, rewritten.
    * - `failed`: the decoders can't go on (see `MoveFailure`).
@@ -460,11 +466,16 @@ export class PidMoves {
       return this.hold(search, data, at, pid);
     }
     if (moved === undefined) {
-      // The stream is as the run found it: all of it is ffmpeg's.
+      // The stream is as the run found it: all of it is ffmpeg's, but a track that was quiet for too long.
       const known = this.known.get(pid);
-      if (known !== undefined) {
-        this.note(known, data, at, packetParts(data, at));
+      if (known === undefined) {
+        return "pass";
       }
+      const parts = packetParts(data, at);
+      if (this.quiet?.takes(pid, data, at, parts) === false) {
+        return "drop";
+      }
+      this.note(known, data, at, parts);
       return "pass";
     }
     const gate = table || search?.others.has(pid) === true ? undefined : moved.gates.get(pid);
@@ -587,6 +598,9 @@ export class PidMoves {
     const parts = packetParts(data, at);
     const { known } = gate;
     if (gate.same) {
+      if (this.quiet?.takes(gate.to, data, at, parts) === false) {
+        return false;
+      }
       this.note(known, data, at, parts);
       return true;
     }
@@ -596,6 +610,10 @@ export class PidMoves {
       if (!gate.open) {
         return false;
       }
+    }
+    // By the stream's own clock: a move's step to the run's clock is a jump, which counts as no time (see `QuietTracks`).
+    if (this.quiet?.takes(gate.to, data, at, parts) === false) {
+      return false;
     }
     data[at + 1] = ((data[at + 1] ?? 0) & 0xe0) | (gate.to >> 8);
     data[at + 2] = gate.to & 0xff;
