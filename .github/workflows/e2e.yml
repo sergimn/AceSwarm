@@ -284,15 +284,15 @@ jobs:
         # About half an hour. Playwright stops at 45 minutes (globalTimeout) and still writes its report.
         if: matrix.arch != 'arm64'
         timeout-minutes: 50
-        # Experiment: only the experiment's spec.
-        run: npm run e2e -- e2e/tests/experiment-borrow.spec.ts
+        # Experiment: only the experiment's spec (run 2).
+        run: npm run e2e -- e2e/tests/experiment-borrow-2.spec.ts
       - name: Run the arm64 disk cache test
         # The goal of this leg: the arm64 engine keeps its stream cache on disk, which
         # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
         if: matrix.arch == 'arm64'
         timeout-minutes: 50
-        # Experiment: only the experiment's spec, on the arm64 engine too.
-        run: npm run e2e -- e2e/tests/experiment-borrow.spec.ts
+        # Experiment: only the experiment's spec (run 2), on the arm64 engine too.
+        run: npm run e2e -- e2e/tests/experiment-borrow-2.spec.ts
       - name: Tell the other runners the tests are done
         # Also after failed tests, but not in a cancelled run: the other jobs are being cancelled
         # too, so nobody would fetch the file and this step would wait out wait-fetched's limit.
