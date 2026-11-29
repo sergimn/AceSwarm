@@ -127,10 +127,19 @@ test("the playlist for IPTV apps lists the enabled streams at the address the ap
   const head = await ask({ host: "192.0.2.10:8080" }, "HEAD");
   expect(head.statusCode).toBe(200);
   expect(head.body).toBe("");
-  // A host that is more than a host can't be in an address.
-  const refused = await ask({ host: "tv.example/elsewhere" });
-  expect(refused.statusCode).toBe(400);
-  expect(refused.json()).toEqual({ error: "the request has no Host header to make the streams' addresses from" });
+  // A host that is more than a host can't be in an address, and one from a proxy isn't passed over
+  // for the request's own.
+  for (const headers of [
+    { host: "tv.example/elsewhere" },
+    { host: "192.0.2.10:8080", "x-forwarded-host": "tv.example/elsewhere" },
+  ]) {
+    const refused = await ask(headers);
+    expect(refused.statusCode, JSON.stringify(headers)).toBe(400);
+    expect(refused.json()).toEqual({
+      error:
+        "the streams' addresses need the host the request came to, and its Host or X-Forwarded-Host header has none, or more than a host and a port",
+    });
+  }
 });
 
 test("the playlist for IPTV apps waits until the orchestrator started, so an app never gets an empty list for a full one", async () => {

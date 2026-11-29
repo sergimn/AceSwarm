@@ -598,10 +598,12 @@ test("gives out the playlist of the enabled streams for IPTV apps, from IPTV abo
   await expect(dialog).toBeVisible();
   // The playlist's address is written out, at the page's own: a TV's browser copies nothing, and
   // the address is what an app follows the streams by. Where the page was opened at an address
-  // that no other device finds it at, as it is here at 127.0.0.1, it says so.
+  // that no other device finds it at, as it is here at 127.0.0.1, it says so, of the address and of
+  // the file, whose streams are at the page's address too.
   await expect(dialog.locator(".iptv-address")).toHaveText(address);
   const ownDevice = ["127.0.0.1", "localhost"].includes(new URL(address).hostname);
   await expect(dialog.getByText("This address only works on this device")).toHaveCount(ownDevice ? 1 : 0);
+  await expect(dialog.getByText("so the file only works on this device")).toHaveCount(ownDevice ? 1 : 0);
 
   // The dialog opens on its close button. Down goes to Copy address, and on to the file.
   const toast = dialog.locator(".toast");

@@ -388,7 +388,10 @@ export async function registerRoutes(
     await ready;
     const origin = requestOrigin(request.protocol, request.headers);
     if (origin === undefined) {
-      return badRequest(reply, "the request has no Host header to make the streams' addresses from");
+      return badRequest(
+        reply,
+        "the streams' addresses need the host the request came to, and its Host or X-Forwarded-Host header has none, or more than a host and a port",
+      );
     }
     return reply
       .header("content-type", "audio/x-mpegurl; charset=utf-8")

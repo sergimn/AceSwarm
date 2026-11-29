@@ -2,12 +2,6 @@
  * The playlist of every enabled stream for IPTV apps (see "IPTV playlist" in `docs/architecture.md`):
  * what the page says of it.
  */
-import { IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
-
-/** The playlist's whole address, at the address the page itself was opened at: an app needs all of it. */
-export function iptvAddress(page: string): string {
-  return new URL(IPTV_PLAYLIST_PATH, page).href;
-}
 
 /**
  * The host of the page's address when it only means this server on the server itself ("localhost",

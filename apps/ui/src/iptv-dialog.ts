@@ -1,7 +1,7 @@
 import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
 import { dialogShell, h, icon, toast } from "./dom.ts";
-import { copyText } from "./external-player.ts";
-import { iptvAddress, ownDeviceOnly } from "./iptv.ts";
+import { absoluteUrl, copyText } from "./external-player.ts";
+import { ownDeviceOnly } from "./iptv.ts";
 import type { Navigator } from "./navigation.ts";
 
 const INTRO =
@@ -23,6 +23,11 @@ function ownDeviceHint(host: string): string {
   return `This address only works on this device. For an app on another one, put this device's address on your network in place of "${host}".`;
 }
 
+/** And what the file says then: its streams are at the host the page was opened at, as the address is. */
+function ownDeviceFileHint(host: string): string {
+  return `The streams in the file are at "${host}" too, so the file only works on this device. For another one, open this page at this device's address on your network and download the file there.`;
+}
+
 /**
  * IPTV, above Settings in the rail: the playlist of every enabled stream for an IPTV app. Its
  * address is what keeps the app's list of streams up to date, so it comes first, written out to
@@ -39,7 +44,7 @@ export class IptvDialog {
       this.navigator.back();
     });
     this.dialog = shell.dialog;
-    const address = iptvAddress(location.href);
+    const address = absoluteUrl(IPTV_PLAYLIST_PATH, location.href);
     const host = ownDeviceOnly(location.href);
     const copy = h("button", { className: "button", attrs: { type: "button" } }, [icon("copy"), "Copy address"]);
     copy.addEventListener("click", () => {
@@ -62,14 +67,15 @@ export class IptvDialog {
       toast(`Look for "${IPTV_PLAYLIST_FILE}" in your browser's downloads`);
     });
     const addressText = h("div", { className: "setting-text" }, [
-      h("span", { className: "row-title", text: "Address", attrs: { id: "iptv-address-label" } }),
-      h("p", { className: "mono iptv-address", text: address, attrs: { "aria-labelledby": "iptv-address-label" } }),
+      h("span", { className: "row-title", text: "Address" }),
+      h("p", { className: "mono iptv-address", text: address }),
       h("p", { className: "muted small", text: ADDRESS_HINT }),
       host !== undefined && h("p", { className: "small caution", text: ownDeviceHint(host) }),
     ]);
     const fileText = h("div", { className: "setting-text" }, [
       h("span", { className: "row-title", text: "File" }),
       h("p", { className: "muted small", text: FILE_HINT }),
+      host !== undefined && h("p", { className: "small caution", text: ownDeviceFileHint(host) }),
     ]);
     shell.body.append(
       h("p", { className: "muted", text: INTRO }),

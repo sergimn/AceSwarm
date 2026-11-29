@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { iptvAddress, ownDeviceOnly } from "../src/iptv.ts";
-
-describe("iptvAddress", () => {
-  it("is the playlist at the page's own scheme, host and port", () => {
-    expect(iptvAddress("http://192.0.2.10:8080/")).toBe("http://192.0.2.10:8080/iptv.m3u8");
-    expect(iptvAddress("https://tv.example/some/page?x=1#top")).toBe("https://tv.example/iptv.m3u8");
-  });
-});
+import { ownDeviceOnly } from "../src/iptv.ts";
 
 describe("ownDeviceOnly", () => {
   it("names the host of a page that was opened on the server itself", () => {
