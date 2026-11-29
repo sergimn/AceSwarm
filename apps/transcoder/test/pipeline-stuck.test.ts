@@ -389,6 +389,59 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     });
   });
 
+  it("starts ffmpeg again without the broadcast's own video once the output of it wrote nothing for 30 s", async () => {
+    const instance = start();
+    await instance.start("http://engine-1/play", false);
+    // The broadcast is HEVC: a run that re-encodes it takes over, and keeps the HEVC as it is too.
+    (children[0]?.stderr as PassThrough).write(HEVC);
+    await vi.waitFor(() => {
+      expect(runs).toHaveLength(2);
+    });
+    expect(fullCodec(runs[1])).toBe("libx264");
+    expect(runs[1]).toContain(join(hlsDir, "s1", "g2", "original", "index.m3u8"));
+    expect(instance.status().original).toBe(true);
+    (children[1]?.stderr as PassThrough).write(HEVC);
+    for (let at = 1; at <= 10; at += 1) {
+      // Its output of the HEVC writes too, each second.
+      await wrote("original/index.m3u8", 1, fullPlaylist(at));
+      await second(1, true, at * 25);
+    }
+    // The HEVC has no more key frames to start a segment at: its copy stops, the re-encode goes on.
+    for (let at = 11; at < 40; at += 1) {
+      await second(1, true, at * 25);
+    }
+    expect(runs).toHaveLength(2);
+    await second(1, true, 40 * 25);
+    await vi.waitFor(() => {
+      expect(runs).toHaveLength(3);
+    });
+    expect(reasons.at(-1)).toBe("original-output-stalled");
+    expect(warn).toHaveBeenCalledWith(
+      { generation: 2, seconds: 30, frames: 1000 },
+      "the output with the broadcast's own video wrote no segment while ffmpeg still made video; starting it again without that output",
+    );
+    // The new run is the old one without that output, and so are the stream's later ones.
+    const [, kept = [], dropped = []] = runs;
+    const from = kept.indexOf(join(hlsDir, "s1", "g2", "full", "index.m3u8")) + 1;
+    const to = kept.indexOf(join(hlsDir, "s1", "g2", "original", "index.m3u8")) + 1;
+    expect(kept.slice(from, from + 6)).toEqual(["-map", "0:v:0", "-map", "0:a:u:?", "-c", "copy"]);
+    expect(dropped).toEqual([...kept.slice(0, from), ...kept.slice(to)].map((arg) => arg.replace("/g2/", "/g3/")));
+    expect(runs[2]?.join(" ")).not.toContain("original");
+    expect(fullCodec(runs[2])).toBe("libx264");
+    expect(instance.status().original).toBe(false);
+    (children[2]?.stderr as PassThrough).write(HEVC);
+    for (let at = 1; at <= 10; at += 1) {
+      await second(2, true, at * 25);
+    }
+    // Another engine session, say.
+    await instance.start("http://engine-2/play", false);
+    await vi.waitFor(() => {
+      expect(runs).toHaveLength(4);
+    });
+    expect(runs[3]?.join(" ")).not.toContain("original");
+    expect(fullCodec(runs[3])).toBe("libx264");
+  });
+
   it("leaves a run alone whose source stopped: nothing makes video, and the controller deals with it", async () => {
     const instance = start();
     await instance.start("http://engine-1/play", false);

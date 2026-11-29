@@ -16,6 +16,20 @@ export function absoluteUrl(path: string, base: string): string {
   return new URL(path, base).href;
 }
 
+/**
+ * The playlist a player outside the page gets: the one every such player takes, or the one with
+ * the broadcast's own video where the stream has one apart (`original` is not null) and the
+ * viewer asked for it.
+ */
+export function externalPath(hls: { external: string; original: string | null }, original: boolean): string {
+  return (original ? hls.original : null) ?? hls.external;
+}
+
+/** The whole address of that playlist (see `externalPath`), for a page at `base`. */
+export function externalUrl(hls: Parameters<typeof externalPath>[0], original: boolean, base: string): string {
+  return absoluteUrl(externalPath(hls, original), base);
+}
+
 /** Whether the browser runs on Android (a phone, a tablet or a TV), going by its User-Agent. */
 export function isAndroid(userAgent: string): boolean {
   return /\bandroid\b/i.test(userAgent);

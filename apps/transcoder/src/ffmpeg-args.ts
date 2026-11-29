@@ -35,6 +35,16 @@ export interface FfmpegPlan {
    * picture to work with (see `decodesKeyFramesOnly`), so it is previewed as in video mode.
    */
   allFrames?: boolean;
+  /**
+   * The full output also carries the broadcast's audio tracks as they are, behind its AAC stereo
+   * track (see `fullAudio`).
+   */
+  originalAudio?: boolean;
+  /**
+   * Also writes the broadcast's own video and audio tracks, as they are, to `original/` (see
+   * `Generation.original`).
+   */
+  original?: boolean;
 }
 
 /**
@@ -85,12 +95,13 @@ export function fullFilesKept(playlistSize: number, segmentSeconds: number): num
   return Math.max(playlistSize + HLS_DELETE_THRESHOLD, Math.ceil(FULL_KEPT_SECONDS / segmentSeconds));
 }
 
-function hlsOutput(plan: FfmpegPlan, variant: "full" | "preview"): string[] {
-  const directory = `${plan.directory}/${variant}`;
+/** An HLS output in the run's directory. The original video's players are the full output's, so it keeps as many files. */
+function hlsOutput(plan: FfmpegPlan, output: "full" | "preview" | "original"): string[] {
+  const directory = `${plan.directory}/${output}`;
   const listed =
-    variant === "full"
-      ? fullFilesKept(plan.playlistSize, plan.segmentSeconds) - HLS_DELETE_THRESHOLD
-      : plan.playlistSize;
+    output === "preview"
+      ? plan.playlistSize
+      : fullFilesKept(plan.playlistSize, plan.segmentSeconds) - HLS_DELETE_THRESHOLD;
   return [
     "-f",
     "hls",
@@ -138,12 +149,45 @@ function keyframeEvery(plan: FfmpegPlan): string[] {
 }
 
 /**
+ * Maps every audio track of the broadcast that ffmpeg can read: the ones it found the settings of
+ * while it looked at the stream (`u`, "usable"), if there are any (`?`). A broadcast can list a
+ * track it doesn't send. ffmpeg knows no sample rate of such a track, and the muxer refuses a
+ * track without one, so the run would end before it wrote anything (`test/ffmpeg-original.test.ts`
+ * runs the real ffmpeg on one). The `:` before the `?` is there for ffmpeg's parser, which takes
+ * `u?` for a word it doesn't know (ffmpeg 9.0.2).
+ */
+const USABLE_AUDIO = ["-map", "0:a:u:?"];
+
+/**
+ * The full output's audio. Its first track is the broadcast's first one as AAC stereo, which
+ * every browser plays: the page's player takes the first track it finds. With `originalAudio`,
+ * the broadcast's own tracks follow it as they are (the first one too), for players outside the
+ * page: surround sound, other languages. Copying them costs no CPU, only their data. Both `-c:a`
+ * options match the first track, and ffmpeg goes by the last one that does (it says so, once per
+ * run, as a warning). The first track is mapped as it always was, usable or not: no specifier of
+ * ffmpeg 9.0.2 names "the first usable one", and a broadcast that never sends its first audio
+ * track gets no output with or without the copies.
+ */
+function fullAudio(plan: FfmpegPlan): { maps: string[]; codecs: string[] } {
+  const rate = `${String(plan.audioBitrateKbps)}k`;
+  return plan.originalAudio === true
+    ? {
+        maps: ["-map", "0:a:0?", ...USABLE_AUDIO],
+        codecs: ["-c:a", "copy", "-c:a:0", "aac", "-b:a:0", rate, "-ac:a:0", "2"],
+      }
+    : { maps: ["-map", "0:a:0?"], codecs: ["-c:a", "aac", "-b:a", rate, "-ac", "2"] };
+}
+
+/**
  * Builds the ffmpeg command line for one generation of a stream. The engine allows a single
  * reader per stream, so one ffmpeg process gets it once, on its standard input from the source's
  * reader (see `readSource`), and produces every output:
  *
  * - full: original video when it is H.264 (no re-encode), otherwise H.264; audio to AAC so every
- *   browser can play it.
+ *   browser can play it, and the broadcast's own audio tracks behind it (see `fullAudio`).
+ * - original: where the full output re-encodes the video, the broadcast's own video and audio
+ *   tracks as they are, for players outside the page (see `Generation.original`). A copy costs
+ *   next to no CPU.
  * - preview: small H.264 rendition for the grid, no audio. None in thumbnails mode, which saves
  *   its encode: its playlist then stays empty.
  * - thumbnail.jpg: refreshed every few seconds, used as a poster.
@@ -189,20 +233,10 @@ export function buildFfmpegArgs(plan: FfmpegPlan): string[] {
           "yuv420p",
           ...keyframeEvery(plan),
         ];
-  const full = [
-    "-map",
-    "0:v:0",
-    "-map",
-    "0:a:0?",
-    ...fullVideo,
-    "-c:a",
-    "aac",
-    "-b:a",
-    `${String(plan.audioBitrateKbps)}k`,
-    "-ac",
-    "2",
-    ...hlsOutput(plan, "full"),
-  ];
+  const audio = fullAudio(plan);
+  const full = ["-map", "0:v:0", ...audio.maps, ...fullVideo, ...audio.codecs, ...hlsOutput(plan, "full")];
+  const original =
+    plan.original === true ? ["-map", "0:v:0", ...USABLE_AUDIO, "-c", "copy", ...hlsOutput(plan, "original")] : [];
 
   const bitrate = plan.previewBitrateKbps;
   const preview = [
@@ -254,5 +288,5 @@ export function buildFfmpegArgs(plan: FfmpegPlan): string[] {
     `${plan.directory}/thumbnail.jpg`,
   ];
 
-  return [...input, ...full, ...(plan.previewMode === "thumbnails" ? [] : preview), ...thumbnail];
+  return [...input, ...full, ...original, ...(plan.previewMode === "thumbnails" ? [] : preview), ...thumbnail];
 }

@@ -147,8 +147,11 @@ describe("Pipeline following what its source carries", () => {
     return pipeline;
   }
 
-  /** What a run's ffmpeg does with the full output's video. */
-  const modeOf = (run: number): string => (runs[run]?.includes("copy") === true ? "copy" : "transcode");
+  /** What a run's ffmpeg does with the full output's video: the first `-c:v` of its command line is that output's. */
+  const modeOf = (run: number): string => {
+    const args = runs[run] ?? [];
+    return args[args.indexOf("-c:v") + 1] === "copy" ? "copy" : "transcode";
+  };
   /** How long a run's ffmpeg studies its input before it starts, in seconds. */
   const analyzes = (run: number): number => {
     const args = runs[run] ?? [];

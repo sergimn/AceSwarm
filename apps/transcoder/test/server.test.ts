@@ -53,6 +53,8 @@ describe("the transcoder's playlists", () => {
   let manager: PipelineManager;
   /** Every connection to a source, in order. */
   let opened: FakeSource[] = [];
+  /** Every ffmpeg process the manager's pipelines started, in order. */
+  const children: ChildProcess[] = [];
 
   beforeEach(async () => {
     hlsDir = await mkdtemp(join(tmpdir(), "transcoder-server-test-"));
@@ -76,7 +78,13 @@ describe("the transcoder's playlists", () => {
     service = createService({ name: "test", logger });
     const sources = fakeSources();
     opened = sources.opened;
-    manager = new PipelineManager(service, settings, logger, fakeFfmpeg, undefined, { openSource: sources.open });
+    children.length = 0;
+    const spawner = (): ChildProcess => {
+      const child = fakeFfmpeg();
+      children.push(child);
+      return child;
+    };
+    manager = new PipelineManager(service, settings, logger, spawner, undefined, { openSource: sources.open });
     registerRoutes(service, manager);
   });
 
@@ -88,10 +96,13 @@ describe("the transcoder's playlists", () => {
 
   const get = async (url: string) => service.app.inject({ method: "GET", url });
 
-  /** Writes what the stream's first ffmpeg run has written so far: a playlist of its first `count` segments, for each output. */
-  async function writeSegments(count = 1): Promise<void> {
-    for (const variant of ["full", "preview"]) {
-      const directory = join(hlsDir, "stream1", "g1", variant);
+  /**
+   * Writes what one of the stream's ffmpeg runs (its first one unless told) has written so far: a
+   * playlist of its first `count` segments, for each of its outputs.
+   */
+  async function writeSegments(count = 1, run = 1, outputs = ["full", "preview"]): Promise<void> {
+    for (const variant of outputs) {
+      const directory = join(hlsDir, "stream1", `g${String(run)}`, variant);
       await mkdir(directory, { recursive: true });
       const lines = ["#EXTM3U", "#EXT-X-TARGETDURATION:2"];
       for (let index = 0; index < count; index += 1) {
@@ -233,6 +244,121 @@ describe("the transcoder's playlists", () => {
     expect(await slates()).toBe(1);
     // The page's playlist has the stream's segment only, as before.
     expect(listed((await get("/hls/stream1/full/index.m3u8")).body)).toEqual(["../g1/full/seg_000000.ts"]);
+  });
+
+  test("players that can play the broadcast's own video get it at a second address", async () => {
+    await manager.prepareSlate(fakeSlate);
+    const original = "/hls/stream1/original/index.m3u8";
+    const external = "/hls/stream1/external/index.m3u8";
+    // Until the stream has video, the slate, as at the other address.
+    const waiting = await get(original);
+    expect(waiting.headers["content-type"]).toBe("application/vnd.apple.mpegurl");
+    expect(listed(waiting.body)).toEqual(["../slate/seg_000.ts", "../slate/seg_001.ts", "../slate/seg_002.ts"]);
+    for (const id of ["s1", "Stream1", "a".repeat(33)]) {
+      expect((await get(`/hls/${id}/original/index.m3u8`)).json(), id).toEqual({ error: "no such stream" });
+    }
+
+    // The broadcast is HEVC: the run that re-encodes it for browsers also writes it as it is.
+    await manager.start("stream1", "http://e1/play", false);
+    opened[0]?.layout(layoutOf(256, 0x24));
+    expect(manager.get("stream1")?.status()).toMatchObject({ mode: "transcode", original: true });
+    await writeSegments(1, 2, ["full", "preview", "original"]);
+    // Each address has its own video: this one behind the slate its player began with, the other,
+    // which nobody asked for yet, from its first segment.
+    expect(listed((await get(original)).body).slice(-3)).toEqual([
+      "../slate/seg_002.ts",
+      "|",
+      "../g2/original/seg_000000.ts",
+    ]);
+    expect(listed((await get(external)).body)).toEqual(["../g2/full/seg_000000.ts"]);
+    expect(listed((await get("/hls/stream1/full/index.m3u8")).body)).toEqual(["../g2/full/seg_000000.ts"]);
+    // A player works the segment's address out from the playlist's: the run's own file.
+    const segment = new URL("../g2/original/seg_000000.ts", `http://transcoder${original}`).pathname;
+    expect(segment).toBe("/hls/stream1/g2/original/seg_000000.ts");
+    const file = await get(segment);
+    expect(file.headers["content-type"]).toBe("video/mp2t");
+    expect(file.body).toBe("original video");
+    // No other file of that folder is served, and the page has no playlist of it.
+    expect((await get("/hls/stream1/g2/original/index.m3u8")).statusCode).toBe(404);
+    expect((await get("/hls/stream1/g2/original/seg_000001.ts")).statusCode).toBe(404);
+    expect((await get("/hls/stream1/g2/other/seg_000000.ts")).statusCode).toBe(404);
+
+    // The broadcast changes to H.264 mid-stream: the run that takes over copies it, and its full
+    // output is the broadcast's own video. A player goes on at either address.
+    opened[0]?.layout(layoutOf(256));
+    expect(manager.get("stream1")?.status()).toMatchObject({ mode: "copy", original: false });
+    // The old run's ffmpeg ends with its input, having written all it had.
+    Object.assign(children[1] ?? {}, { exitCode: 0 });
+    children[1]?.emit("exit", 0, null);
+    await writeSegments(1, 3);
+    expect(listed((await get(original)).body).slice(-3)).toEqual([
+      "../g2/original/seg_000000.ts",
+      "|",
+      "../g3/full/seg_000000.ts",
+    ]);
+    expect(listed((await get(external)).body)).toEqual(["../g2/full/seg_000000.ts", "|", "../g3/full/seg_000000.ts"]);
+    // The slate a stream starts with is not counted.
+    expect(await slates()).toBe(0);
+  });
+
+  test("the second address has what the first has for a broadcast that is H.264, or with ORIGINAL_VIDEO off", async () => {
+    const original = "/hls/stream1/original/index.m3u8";
+    await manager.start("stream1", "http://e1/play", false);
+    opened[0]?.layout(layoutOf(256));
+    expect(manager.get("stream1")?.status()).toMatchObject({ mode: "copy", original: false });
+    await writeSegments();
+    expect((await get(original)).body).toBe((await get("/hls/stream1/external/index.m3u8")).body);
+    expect(listed((await get(original)).body)).toEqual(["../g1/full/seg_000000.ts"]);
+
+    // An HEVC broadcast whose admin turned the output of it off: its runs write none.
+    const own = createService({ name: "test", logger });
+    const sources = fakeSources();
+    const runs: string[][] = [];
+    const off = new PipelineManager(
+      own,
+      { ...settings, hlsDir: join(hlsDir, "off"), originalVideo: false },
+      logger,
+      (_command, args) => {
+        runs.push(args);
+        return fakeFfmpeg();
+      },
+      undefined,
+      { openSource: sources.open },
+    );
+    try {
+      await off.start("stream1", "http://e1/play", false);
+      sources.opened[0]?.layout(layoutOf(256, 0x24));
+      expect(off.get("stream1")?.status()).toMatchObject({ mode: "transcode", original: false });
+      expect(runs).toHaveLength(2);
+      expect(runs.flat().join(" ")).not.toContain("original");
+    } finally {
+      await off.stopAll();
+      await own.app.close();
+    }
+  });
+
+  test("an outage counts once at each address a player asks at", async () => {
+    await manager.prepareSlate(fakeSlate);
+    await manager.start("stream1", "http://e1/play", false);
+    opened[0]?.layout(layoutOf(256));
+    await writeSegments();
+    const now = Date.now();
+    expect(listed((await manager.externalPlaylist("stream1", now, "original")) ?? "")).toEqual([
+      "../g1/full/seg_000000.ts",
+    ]);
+    expect(listed((await manager.externalPlaylist("stream1", now)) ?? "")).toEqual(["../g1/full/seg_000000.ts"]);
+    // No video for six seconds, and a player asks at one address: its slate counts.
+    expect(listed((await manager.externalPlaylist("stream1", now + 6000, "original")) ?? "").slice(-2)).toEqual([
+      "|",
+      "../slate/seg_000.ts",
+    ]);
+    expect(await slates()).toBe(1);
+    // Another asks at the other one.
+    expect(listed((await manager.externalPlaylist("stream1", now + 6500)) ?? "").slice(-2)).toEqual([
+      "|",
+      "../slate/seg_000.ts",
+    ]);
+    expect(await slates()).toBe(2);
   });
 
   test("a stream's playlist for players outside the page goes with its pipeline, or when nobody asks before it has one", async () => {

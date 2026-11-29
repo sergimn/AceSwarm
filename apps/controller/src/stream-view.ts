@@ -41,7 +41,7 @@ export function streamView(stream: StreamConfig, viewers: number, live?: LiveStr
     // has none.
     lastFrameAt: newestFrame(stream.lastFrameAt, live?.pipeline?.lastFrameAt ?? null),
     viewers,
-    hls: hlsUrls(stream.id),
+    hls: hlsUrls(stream.id, live?.pipeline?.original === true),
     ...(live === undefined ? stopped(stream) : running(live)),
   };
 }

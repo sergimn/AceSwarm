@@ -208,10 +208,11 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with gaps in the video's timestamp
     rmSync(directory, { recursive: true, force: true });
   });
 
-  function plan(fullMode: FfmpegPlan["fullMode"], name: string): FfmpegPlan {
+  function plan(fullMode: FfmpegPlan["fullMode"], name: string, extras: Partial<FfmpegPlan> = {}): FfmpegPlan {
     const output = join(directory, name);
     mkdirSync(join(output, "full"), { recursive: true });
     mkdirSync(join(output, "preview"), { recursive: true });
+    mkdirSync(join(output, "original"), { recursive: true });
     return {
       directory: output,
       fullMode,
@@ -225,6 +226,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with gaps in the video's timestamp
       playlistSize: 6,
       thumbnailIntervalSeconds: 10,
       inputTimeoutSeconds: 60,
+      ...extras,
     };
   }
 
@@ -250,6 +252,27 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with gaps in the video's timestamp
         expect(existsSync(output)).toBe(true);
         const segments = readdirSync(join(output, "..", "preview")).filter((file) => file.endsWith(".ts"));
         expect(segments.length).toBeGreaterThan(2);
+      }, 60_000);
+    }
+  }
+
+  // The same with all a run can write: the broadcast's own audio tracks behind the AAC one, and
+  // where the full stream is re-encoded, the output with the broadcast's video as it is. Those are
+  // more streams and one more output for ffmpeg's scheduler to keep in step.
+  for (const fullMode of ["copy", "transcode"] as const) {
+    for (const [name, make] of Object.entries(gaps)) {
+      it(`goes on and exits with the broadcast's own tracks kept, the full stream ${fullMode === "copy" ? "copied" : "re-encoded"} and ${name}`, async () => {
+        const original = fullMode === "transcode";
+        const directories = `kept-${fullMode}-${name.replaceAll(" ", "-")}`;
+        const args = buildFfmpegArgs(plan(fullMode, directories, { originalAudio: true, original }));
+        const outcome = await feed(args, make());
+        expect(outcome.stuck, outcome.stderr.slice(-2000)).toBe(false);
+        expect(outcome.exitCode, outcome.stderr.slice(-2000)).toBe(0);
+        const written = (output: string): string[] =>
+          readdirSync(join(directory, directories, output)).filter((file) => file.endsWith(".ts"));
+        expect(written("full").length).toBeGreaterThan(2);
+        expect(written("preview").length).toBeGreaterThan(2);
+        expect(written("original").length > 2).toBe(original);
       }, 60_000);
     }
   }

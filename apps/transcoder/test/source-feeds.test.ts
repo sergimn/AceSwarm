@@ -86,6 +86,56 @@ function reencoding(): ReturnType<typeof feeds> & { source: FakeSource | undefin
   return { ...made, source };
 }
 
+describe("SourceFeeds deciding which runs keep the broadcast's own video", () => {
+  it("keeps it for a run that re-encodes video browsers don't play, once the stream's codec is known", () => {
+    const { feeds: stream, sources, run } = feeds();
+    // Nothing is known of the stream yet: its first run copies.
+    expect(stream.startMode()).toBe("copy");
+    expect(stream.keepsOriginal("copy")).toBe(false);
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+    run("copy");
+    // Its tables say HEVC: the run that takes over re-encodes it, and keeps it as it is too.
+    expect(sources.at(-1)?.layout(layoutOf(256, HEVC_TYPE))).toBe(true);
+    expect(stream.keepsOriginal("transcode")).toBe(true);
+    // A run that copies has the broadcast's video in its full output.
+    expect(stream.keepsOriginal("copy")).toBe(false);
+    // So does the stream's next run, which starts re-encoding.
+    expect(stream.startMode()).toBe("transcode");
+    expect(stream.keepsOriginal(stream.startMode())).toBe(true);
+  });
+
+  it("keeps none for H.264 that is re-encoded because a copy couldn't be cut: that copy can't be cut either", () => {
+    // Its source's tables say H.264.
+    const { feeds: stream } = reencoding();
+    expect(stream.startMode()).toBe("transcode");
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+  });
+
+  it("goes by what ffmpeg found the video to be, where the tables say otherwise", () => {
+    const { feeds: stream, sources, run } = feeds();
+    const first = run("copy");
+    expect(sources.at(-1)?.layout(layoutOf(256))).toBe(false);
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+    expect(stream.found(first, "hevc")).toBe("transcode");
+    expect(stream.keepsOriginal("transcode")).toBe(true);
+    expect(stream.found(first, "h264")).toBe("copy");
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+  });
+
+  it("keeps none any more once an output of it wrote nothing", () => {
+    const { feeds: stream, sources, run } = feeds();
+    run("copy");
+    expect(sources.at(-1)?.layout(layoutOf(256, HEVC_TYPE))).toBe(true);
+    expect(stream.keepsOriginal("transcode")).toBe(true);
+    stream.originalFails = true;
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+    // Whatever the stream's later sources carry.
+    run("transcode");
+    expect(sources.at(-1)?.layout(layoutOf(300, HEVC_TYPE))).toBe(false);
+    expect(stream.keepsOriginal("transcode")).toBe(false);
+  });
+});
+
 describe("SourceFeeds watching for key frames", () => {
   it("watches only a run that re-encodes H.264 that a copy could come back for, as one does once a copy failed", () => {
     const { feeds: stream, sources, run } = feeds();

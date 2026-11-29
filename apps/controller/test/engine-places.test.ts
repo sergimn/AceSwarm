@@ -21,7 +21,7 @@ function stream(id: string, over: Partial<StreamView> = {}): StreamView {
     path: "direct",
     recoveries: 0,
     viewers: 0,
-    hls: { preview: "", full: "", external: "", thumbnail: "" },
+    hls: { preview: "", full: "", external: "", original: null, thumbnail: "" },
     engine: null,
     standbys: [],
     ...over,

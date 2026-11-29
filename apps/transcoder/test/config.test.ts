@@ -31,3 +31,26 @@ describe("stuck ffmpeg runs", () => {
     expect(() => loadConfig({ FFMPEG_MAX_MEMORY_GROWTH_MB: "-1" })).toThrow(/FFMPEG_MAX_MEMORY_GROWTH_MB/);
   });
 });
+
+describe("the broadcast's own audio tracks and video", () => {
+  it("keeps both unless the admin turned one off", () => {
+    expect(loadConfig({})).toMatchObject({ ORIGINAL_AUDIO_TRACKS: true, ORIGINAL_VIDEO: true });
+    // compose.yaml passes "true" while the lines in .env stay commented out.
+    expect(loadConfig({ ORIGINAL_AUDIO_TRACKS: "true", ORIGINAL_VIDEO: "true" })).toMatchObject({
+      ORIGINAL_AUDIO_TRACKS: true,
+      ORIGINAL_VIDEO: true,
+    });
+    expect(loadConfig({ ORIGINAL_AUDIO_TRACKS: "false" })).toMatchObject({
+      ORIGINAL_AUDIO_TRACKS: false,
+      ORIGINAL_VIDEO: true,
+    });
+    expect(loadConfig({ ORIGINAL_VIDEO: "false" })).toMatchObject({
+      ORIGINAL_AUDIO_TRACKS: true,
+      ORIGINAL_VIDEO: false,
+    });
+    expect(loadConfig({ ORIGINAL_AUDIO_TRACKS: "0", ORIGINAL_VIDEO: "no" })).toMatchObject({
+      ORIGINAL_AUDIO_TRACKS: false,
+      ORIGINAL_VIDEO: false,
+    });
+  });
+});

@@ -3,7 +3,7 @@ import Hls from "hls.js/light";
 import { api } from "./api.ts";
 import { startClock } from "./clock.ts";
 import { errorMessage, h, icon, setText, toast } from "./dom.ts";
-import { absoluteUrl, copyText, handOffFor, handOffMessage, openExternally, type HandOff } from "./external-player.ts";
+import { copyText, externalUrl, handOffFor, handOffMessage, openExternally, type HandOff } from "./external-player.ts";
 import { OUTAGE_TOLERANT_LOADING } from "./hls-config.ts";
 import { staleNotice, type PageTime } from "./liveness.ts";
 import type { Navigator } from "./navigation.ts";
@@ -72,6 +72,15 @@ export class Player {
    * can't hand it over may not come back from trying.
    */
   private readonly copyButton: HTMLButtonElement;
+  /**
+   * Whether an external player gets the broadcast's own video, for a stream that has an address
+   * for it (see `externalUrl`). The button that turns it on and off is last: it takes the place
+   * of none of the others. The choice holds while the page stays open, from one stream to the
+   * next; a page starts with the video that every player takes.
+   */
+  private original = false;
+  private readonly originalButton: HTMLButtonElement;
+  private readonly originalLabel: Text;
   /** When the stream was last handed over or taken back (see `SWITCH_QUIET_MS`). */
   private switchedAt = -Infinity;
   /**
@@ -179,6 +188,15 @@ export class Player {
     this.copyButton.addEventListener("click", () => {
       this.copyLink();
     });
+    this.originalLabel = document.createTextNode("");
+    this.originalButton = h("button", { className: "button", attrs: { type: "button", hidden: true } }, [
+      icon("film"),
+      this.originalLabel,
+    ]);
+    this.originalButton.addEventListener("click", () => {
+      this.original = !this.original;
+      this.showNoPicture();
+    });
     this.clock = h("time", { className: "player-clock" });
     startClock(this.clock);
     this.topBar = h("div", { className: "player-top" }, [
@@ -191,6 +209,7 @@ export class Player {
       this.externalButton,
       this.resumeButton,
       this.copyButton,
+      this.originalButton,
     ]);
     this.root = h("div", { className: "player", attrs: { hidden: true, role: "dialog", "aria-label": "Player" } }, [
       this.video,
@@ -301,6 +320,8 @@ export class Player {
    * Says why the page shows no picture, while it shows none, and offers the buttons that fit. A
    * disabled stream says so first: it has nothing to hand over, and no address to copy. A stream
    * that plays in an external player says that, whatever its state, which the stats window gives.
+   * The choice of the broadcast's own video is there while the stream has it apart and can still be
+   * handed over.
    */
   private showNoPicture(): void {
     this.root.classList.toggle("waiting-for-source", this.staleSource !== undefined);
@@ -318,6 +339,12 @@ export class Player {
     this.externalButton.hidden = this.disabled || handedOver;
     this.resumeButton.hidden = !handedOver;
     this.copyButton.hidden = this.disabled;
+    this.originalButton.hidden = this.disabled || handedOver || (this.stream?.hls.original ?? null) === null;
+    this.originalButton.setAttribute("aria-pressed", String(this.original));
+    const originalText = `Original video: ${this.original ? "on" : "off"}`;
+    if (this.originalLabel.data !== originalText) {
+      this.originalLabel.data = originalText;
+    }
     // A button that just went (the stream was disabled under it) can't keep the focus.
     if (focused instanceof HTMLButtonElement && focused.hidden && this.actions.contains(focused)) {
       this.backButton.focus();
@@ -531,7 +558,7 @@ export class Player {
     if (stream?.enabled !== true || this.justSwitched()) {
       return;
     }
-    const handOff = handOffFor(stream.name, externalAddress(stream), navigator.userAgent);
+    const handOff = handOffFor(stream.name, this.externalAddress(stream), navigator.userAgent);
     openExternally(handOff, this.root);
     this.handOff = handOff;
     this.showHandOff(stream, this.resumeButton);
@@ -558,6 +585,11 @@ export class Player {
     button.focus();
   }
 
+  /** The address an external player gets for the stream, with this server's origin. */
+  private externalAddress(stream: StreamView): string {
+    return externalUrl(stream.hls, this.original, location.href);
+  }
+
   /**
    * Whether the stream was handed over or taken back a moment ago. The button pressed for that gave
    * its place and the focus to the one that undoes it, and Copy link moved up beside it: a second
@@ -573,7 +605,7 @@ export class Player {
     if (stream?.enabled !== true || this.justSwitched()) {
       return;
     }
-    const address = externalAddress(stream);
+    const address = this.externalAddress(stream);
     void copyText(address, this.root).then((copied) => {
       if (copied) {
         this.showAddress(undefined);
@@ -624,11 +656,6 @@ export class Player {
         toast(errorMessage(error), "error");
       });
   }
-}
-
-/** The address an external player gets for a stream: the playlist kept for such players, with this server's origin. */
-function externalAddress(stream: StreamView): string {
-  return absoluteUrl(stream.hls.external, location.href);
 }
 
 /** Sets a length in pixels on an element's style, leaving it alone when it already has it. */
