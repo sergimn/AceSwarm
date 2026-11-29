@@ -15,6 +15,9 @@ Run from the repository's root. Stopping ends every stream for its viewers, so o
 - Prefer `stop`, unless told otherwise. `docker compose start` brings it back as it was.
 - Both remove the engines (the `cleanup` service does it).
 - `down -v` deletes the volumes, and with them the streams, settings, WireGuard profiles and the metrics and logs history. Only on an explicit request.
-- With rootless Podman on Ubuntu 26.04, `stop` or `down` can end with `rootless netns: kill network process: permission denied` (see the README's Podman section). That is no failure if the check below passes.
+- With rootless Podman on Ubuntu 26.04, `stop` or `down` can end with `rootless netns: kill network process: permission denied`. Compose then quits early and leaves the last container (stopped), the networks and, after `down -v`, the volumes (README, Podman section). Run the check, and after `down -v` check `docker volume ls` too.
 
-Check it: every service is `exited` in `docker compose ps -a`, and `docker ps --filter label=aceswarm.role=engine` lists nothing.
+Check it:
+
+- After `stop`, every service is `exited` in `docker compose ps -a`. After `down`, it lists nothing.
+- `docker ps -a --filter label=aceswarm.stack=aceswarm --filter label=aceswarm.role=engine` lists no engine.

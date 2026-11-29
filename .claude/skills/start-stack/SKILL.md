@@ -21,4 +21,4 @@ docker compose ps -a --format '{{.Name}} {{.State}} {{.Health}}'
 curl -s localhost:8080/api/streams | jq -r '.[] | "\(.id) \(.state)"'
 ```
 
-`controller`, `transcoder` and `netgw` are `healthy` within about a minute, and each enabled stream goes from `starting` to `playing` within 90 s.
+The port is `ACESWARM_HTTP_PORT` (8080 by default). `controller`, `transcoder` and `netgw` are `healthy` within about a minute. A stream still `starting` after 90 s is being retried by the controller: see the `stream-cut-analysis` skill.
