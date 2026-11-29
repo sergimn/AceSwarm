@@ -53,6 +53,12 @@ class Flow:
         s.vd = None; s.ap = None; s.last_t = None; s.gap = None
         s.sec = None; s.c = [0, 0, 0, 0, 0, 0]  # bytes, vframes, keys, ccv, cca, syncloss
         s.roll = collections.deque(); s.rollsz = 0; s.dump = None; s.dump_left = 0; s.last_cc_dump = 0
+    def lost(s):
+        # Data is missing. Video is found again at its next chunk line; anything else (the stat
+        # answers of a connection that stays open) at its next answer.
+        video = s.state in ('csize', 'cdata', 'ccrlf', 'rawts')
+        s.hb = bytearray(); s.tsbuf = bytearray(); s.synced = False; s.tail = b''
+        s.state = 'rawts' if video else 'resync'; s.raw = video
     def flush(s):
         if s.sec is not None and s.c[0]:
             persec.write('%d %s %d %d %s %s %d %d %d %d %d\n' % (s.sec, s.ip, s.port, s.c[0], '%.2f' % s.vd if s.vd is not None else '-', '%.2f' % s.ap if s.ap is not None else '-', s.c[1], s.c[2], s.c[3], s.c[4], s.c[5]))
@@ -79,6 +85,10 @@ class Flow:
         while p < n:
             st = s.state
             if st == 'skip': return
+            if st == 'resync':
+                i = b.find(b'HTTP/1.', p)
+                if i < 0: return
+                s.state = 'head'; p = i; continue
             if st == 'rawts':
                 # Joined in the middle of a chunked answer: its chunk lines sit inside the stream and
                 # would break packets. One line found, the chunks are followed from there.
@@ -123,7 +133,7 @@ class Flow:
                     line = bytes(s.hb) + b[p:e]; s.hb = bytearray(); p = e + 2
                     try: s.left = int(line.split(b';')[0], 16)
                     except ValueError:
-                        ev(t, s, 'chunk_desync', line=line[:20].decode('latin1')); s.state = 'rawts'; s.raw = True; s.synced = False; s.vd = s.ap = None; continue
+                        ev(t, s, 'chunk_desync', line=line[:20].decode('latin1')); s.state = 'rawts'; s.raw = True; s.synced = False; s.vd = s.ap = None; s.hb = bytearray(); continue
                     if s.left == 0: s.state = 'ctrail'; ev(t, s, 'video_end', media_bytes=s.media_bytes, vpts=s.vd)
                     else: s.state = 'cdata'
                 if len(s.hb) > 64: s.state = 'rawts'; s.raw = True
@@ -278,12 +288,12 @@ while True:
                 if over >= len(pl): pl = b''
                 else: pl = pl[over:]; begin = f.exp
             else:
-                ev(t, f, 'capture_gap', lost=diff); f.state = 'rawts'; f.raw = True; f.synced = False; f.tsbuf = bytearray()
+                ev(t, f, 'capture_gap', lost=diff); f.lost()
         if pl:
             f.exp = (begin + len(pl)) & 0xffffffff
             try: f.data(t, pl)
             except Exception as e:
-                ev(t, f, 'analyzer_error', err=repr(e)[:200]); f.state = 'rawts'; f.raw = True; f.synced = False; f.tsbuf = bytearray()
+                ev(t, f, 'analyzer_error', err=repr(e)[:200]); f.lost()
     if fl & 5:
         if f.media_bytes or f.state != 'head': ev(t, f, 'close', flags=fl, state=f.state, media_bytes=f.media_bytes, vpts=f.vd)
         f.flush()

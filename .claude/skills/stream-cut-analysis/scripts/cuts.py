@@ -6,7 +6,6 @@ Usage: cuts.py <capture directory> [seconds without a new frame that count as a 
 A cut is a stretch in which the controller saw no new frame for longer than the threshold, while
 the stream was meant to play (not stopped, and not given up on with an error). Short
 ones with no recovery action are usually the engine handing its data over in bursts (see SKILL.md).
-Writes cuts.json into the capture directory for other tools.
 """
 import collections
 import datetime
@@ -66,7 +65,14 @@ for sid, samples in per.items():
     cur = None
     states = collections.Counter()
     hot = collections.Counter()
+    seen = None
     for t, s in samples:
+        # Only enabled streams are recorded: a long silence means it was disabled meanwhile.
+        back = seen is not None and t - seen > 30
+        seen = t
+        if back and cur is not None:
+            found.append(cur)
+            cur = None
         frame = epoch(s["lf"])
         age = t - frame if frame else float("inf")
         states[s["st"]] += 1
@@ -78,7 +84,8 @@ for sid, samples in per.items():
                 cur = None
         elif age > threshold:
             if cur is None:
-                cur = {"start": frame if frame and age < 600 else t, "states": [], "path": s["path"],
+                # Its last frame, unless that was before the capture or before it was disabled.
+                cur = {"start": max(frame, first) if frame and age < 600 and not back else t, "states": [], "path": s["path"],
                        "hot": [b[0] for b in s["sb"] if b[1] == "hot"]}
             cur["end"] = t
             cur["to"] = s["path"]
@@ -108,4 +115,3 @@ for sid, samples in per.items():
 print("\n== first trigger of each cut, all streams")
 for trigger, seconds in totals.most_common():
     print(f"   {seconds:7.0f} s  {counts[trigger]:4} cuts  {trigger}")
-json.dump(cuts, open(f"{out}/cuts.json", "w"))

@@ -69,7 +69,7 @@ for line in open(f"{out}/streams.jsonl"):
         k = int(row["t"] // step)
         state[k] = s["st"][:7]
         if s["eng"]:
-            roles[k][s["eng"].split("-")[-1]] = "PLAY " + s["path"]
+            roles[k][s["eng"].split("-")[-1]] = "PLAY " + (s["path"] or "?")
         for path, standby_state, engine, why in s["sb"]:
             if engine:
                 roles[k][engine.split("-")[-1]] = standby_state[:4] + " " + path

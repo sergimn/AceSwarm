@@ -7,6 +7,7 @@
 #   - the logs of the controller, the transcoder and the gateway.
 #
 # Usage: capture.sh <output directory> <seconds>
+# To end it early, create a file named `stop` in the output directory.
 #
 # STACK   compose project name (default: aceswarm)
 # API     the controller's address (default: http://localhost:8080)
@@ -28,6 +29,11 @@ mkdir -p "$OUT/dumps"
 END=$(($(date +%s) + DUR))
 date -u +%FT%TZ >"$OUT/started"
 
+# Until the time is up, or a file named `stop` appears in the output directory.
+running() {
+  [ "$(date +%s)" -lt "$END" ] && [ ! -e "$OUT/stop" ]
+}
+
 engines() {
   local ids
   mapfile -t ids < <(docker ps -q --filter label=aceswarm.role=engine)
@@ -39,7 +45,7 @@ engines() {
 
 poll() {
   local i=0 last="" now map line
-  while [ "$(date +%s)" -lt "$END" ]; do
+  while running; do
     if [ $((i % 5)) -eq 0 ]; then
       map=$(engines)
       if [ -n "$map" ] && [ "$map" != "$last" ]; then
@@ -60,8 +66,19 @@ poll() {
   done
 }
 
+# `docker logs -f` ends when its container stops, so it is started again, from where it ended.
+follow() {
+  local since=5m
+  while running; do
+    docker logs -f --since "$since" "$STACK-$1-1" >>"$OUT/$1.log" 2>&1 &
+    echo $! >>"$OUT/pids"
+    wait $!
+    since=$(date -u +%FT%TZ)
+    sleep 2
+  done
+}
 for service in controller transcoder netgw; do
-  timeout "$DUR" docker logs -f --since 5m "$STACK-$service-1" >"$OUT/$service.log" 2>&1 &
+  follow "$service" &
 done
 poll &
 
@@ -75,10 +92,11 @@ FILTER="tcp src port 6878"
 stop=(pkill -INT -f "tcpdump -i .* -w - $FILTER")
 if [ "${nsenter[0]}" = sudo ]; then stop=(sudo -n "${stop[@]}"); fi
 (
-  sleep $((DUR + 5))
+  while [ "$(date +%s)" -lt $((END + 5)) ] && [ ! -e "$OUT/stop" ]; do sleep 2; done
   "${stop[@]}"
+  [ -e "$OUT/pids" ] && xargs -r kill <"$OUT/pids" 2>/dev/null
 ) &
-while [ "$(date +%s)" -lt "$END" ]; do
+while running; do
   engine=$(engines | awk 'NR==1 {print $2}')
   if [ -z "$engine" ]; then
     # Without an engine there is no telling which of the transcoder's interfaces to listen on.

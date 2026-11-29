@@ -12,7 +12,8 @@ For a stack that plays real streams (the Testing environment). It tells apart th
 - **Watch, don't touch.** Everything here is passive: the API, metrics, logs, and a capture of the bytes the transcoder already reads. Don't restart streams, engines or services to "see what happens" unless the owner asks.
 - **Don't start an engine of your own.** The gateway only lets out engines the controller assigned a path to, so one you start by hand can't resolve anything, and a second reader on a session AceSwarm plays from breaks it (one reader per session).
 - **Ask before a long capture**, and say how long it runs and where it writes.
-- **Captures hold what people watch.** Keep them out of the repository, and out of anything you post: no stream ids, addresses, host details or pictures from a broadcast in commits, pull requests or issues. In a report for others, name streams by a letter and times as T + minutes.
+- **Captures hold what people watch.** Keep them, and anything taken from them, out of the repository and out of GitHub: no stream ids, addresses, host details or pictures from a broadcast in commits, pull requests, issues or comments.
+- **Who the report is for decides what it names.** To the owner, in your own conversation with them, give everything: the real stream ids, clock times, paths and engine names, so that they can look each one up. In anything that goes further (a report they ask for to hand to another agent or person, a write-up of how to fix something, text for a pull request or an issue), name streams by a letter, paths by their kind ("the direct path", "a tunnel") and times as T + minutes, and leave out addresses and host details. If you can't tell which one is wanted, ask.
 - **Say what you verified and what you inferred.** "Both engines got the same bytes" is measured. "The broadcaster's encoder fails" is a conclusion.
 
 ## 2. First look (minutes, no capture)
@@ -50,7 +51,8 @@ setsid nohup .claude/skills/stream-cut-analysis/scripts/capture.sh <directory> 7
 - It follows the engines' answers to the transcoder with `analyse-live.py`, which keeps numbers: a line per second per engine connection, the engines' own stats (the transcoder polls them every second, so they are in the same traffic), and events. It also keeps **excerpts of the video itself** in `dumps/`: up to 8 MB around an event, at most 12 per stream and 150 in all, so a capture is as a rule at most about 1.2 GB of excerpts and a few tens of MB of numbers per hour (the limits start over if the analyser has to start again, after a transcoder restart, say). Run one capture at a time.
 - The tools are for streams with engines of their own. A shared engine ("One engine per path") has no stream label, so `incident.py` leaves its data out.
 - Put the directory on a disk. `/tmp` is often memory.
-- `live.err` and `tcpdump.err` should stay empty but for the "listening" line, and the kernel's "packets dropped" should be 0 at the end.
+- `tcpdump.err` should hold only the "listening" line and the packet counts, with 0 "dropped by kernel". `live.err` should hold only a line each time the analyser ended; more than one such line means it had to start again (a transcoder restart, say).
+- To end a capture early, create a file named `stop` in its directory: it stops what it started within a few seconds.
 - Check the analyser before you trust a finding: `sync_loss` and `capture_gap` events should be rare, and a jump of the time stamps by hours on one engine alone is a misread packet, not the broadcast. Confirm a jump on a second engine of the stream, or in an excerpt with `ts-check.py`, which should report that it never lost sync.
 
 What it writes is described at the top of each script.
@@ -96,6 +98,7 @@ Stop a `tcpdump` you started inside a namespace by its process id from outside: 
 
 ## 7. Report
 
+- Name things as the reader needs them (see the rules): real ids and times for the owner, letters and T + minutes for anything that is handed on.
 - Lead with the answer: is it the broadcast, the swarm, a path or AceSwarm, and how much of the lost time each one is.
 - For each cause, one traced example with its times, then how many cuts share its signature and whether you traced those too.
 - Separate what AceSwarm could not have avoided (the broadcaster's pause itself) from what it added (the time after the broadcast was back).
