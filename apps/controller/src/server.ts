@@ -6,11 +6,13 @@ import fastifyStatic from "@fastify/static";
 import { MAX_ACE_ID_LIST_LENGTH, parseAceIdList, parseOneAceId } from "@aceswarm/shared/ace-id-list";
 import type { BulkAddResponse, BulkAddResult, Settings } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
+import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
 import type { Service } from "@aceswarm/shared/service";
 import { toProfileName } from "@aceswarm/shared/wireguard";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { externalPlaylistStream } from "./hls-urls.ts";
+import { iptvPlaylist, requestOrigin } from "./iptv.ts";
 import { NetworkPolicyError, UnknownPathError, type Orchestrator } from "./orchestrator.ts";
 import { DuplicateStreamError, type NewStream } from "./stream-store.ts";
 import { describeDevice } from "./viewers.ts";
@@ -72,14 +74,14 @@ export interface ServerOptions {
   transcoderUrl: string;
   eventIntervalMs?: number;
   /**
-   * Resolves once the orchestrator has started. API requests wait for it, so they never see an
-   * empty stream list; the HLS proxy doesn't, so players get their segments back as soon as a
-   * restarted controller listens.
+   * Resolves once the orchestrator has started. API requests wait for it, and so does the playlist
+   * for IPTV apps, so they never see an empty stream list; the HLS proxy doesn't, so players get
+   * their segments back as soon as a restarted controller listens.
    */
   ready?: Promise<void>;
 }
 
-/** Registers the REST API, the live event stream, the HLS proxy and the static UI. */
+/** Registers the REST API, the live event stream, the HLS proxy, the playlist for IPTV apps and the static UI. */
 export async function registerRoutes(
   service: Service,
   orchestrator: Orchestrator,
@@ -376,6 +378,26 @@ export async function registerRoutes(
     return upstream.body === null
       ? reply.send()
       : reply.send(Readable.fromWeb(upstream.body as WebReadableStream<Uint8Array>));
+  });
+
+  // Every enabled stream in one list for an IPTV app, each with the address of its playlist for
+  // players outside the page. The app asks for the list again to follow the streams, so the list is
+  // made for each request, and nothing may keep a copy. It waits for the stream list as the API
+  // does: an app that got an empty list from a controller that just started would drop its channels.
+  app.get(IPTV_PLAYLIST_PATH, async (request, reply) => {
+    await ready;
+    const origin = requestOrigin(request.protocol, request.headers);
+    if (origin === undefined) {
+      return badRequest(
+        reply,
+        "the streams' addresses need the host the request came to, and its Host or X-Forwarded-Host header has none, or more than a host and a port",
+      );
+    }
+    return reply
+      .header("content-type", "audio/x-mpegurl; charset=utf-8")
+      .header("content-disposition", `attachment; filename="${IPTV_PLAYLIST_FILE}"`)
+      .header("cache-control", "no-store")
+      .send(iptvPlaylist(orchestrator.snapshot().streams, origin));
   });
 
   if (existsSync(options.uiDir)) {

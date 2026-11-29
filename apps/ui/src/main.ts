@@ -7,6 +7,7 @@ import { onTick, startClock } from "./clock.ts";
 import { errorMessage, placeToasts, setText, toast } from "./dom.ts";
 import { Grid } from "./grid.ts";
 import { trackInputMode } from "./input-mode.ts";
+import { IptvDialog } from "./iptv-dialog.ts";
 import { connectionLabel, PageClock, type PageTime } from "./liveness.ts";
 import { ManageDialog } from "./manage-dialog.ts";
 import { Navigator } from "./navigation.ts";
@@ -45,6 +46,7 @@ class App {
   private readonly streamForm = new AddStreamDialog(this.navigator);
   private readonly streamList = new ManageDialog(this.navigator);
   private readonly network = new NetworkDialog(this.navigator);
+  private readonly iptv = new IptvDialog(this.navigator);
   private readonly settings = new SettingsDialog(this.navigator, this.previewChoice, (mode) => {
     this.previewChoice = mode;
     savePreviewChoice(mode);
@@ -71,6 +73,9 @@ class App {
     });
     element("[data-action=network]").addEventListener("click", () => {
       this.network.open();
+    });
+    element("[data-action=iptv]").addEventListener("click", () => {
+      this.iptv.open();
     });
     element("[data-action=settings]").addEventListener("click", () => {
       this.settings.open(this.snapshot);

@@ -30,6 +30,34 @@ export async function streamById(request: APIRequestContext, id: string): Promis
   return (await snapshot(request)).streams.find((stream) => stream.id === id);
 }
 
+export interface IptvEntry {
+  name: string;
+  address: string;
+}
+
+/** What a playlist for IPTV apps lists: each stream's name, and the address on the line under it. */
+export function iptvEntries(playlist: string): IptvEntry[] {
+  const lines = playlist.split("\n");
+  expect(lines[0]).toBe("#EXTM3U");
+  const entries: IptvEntry[] = [];
+  for (const [index, line] of lines.entries()) {
+    const name = /^#EXTINF:-1 group-title="Ace Swarm",(.+)$/.exec(line)?.[1];
+    if (name !== undefined) {
+      entries.push({ name, address: lines[index + 1] ?? "" });
+    }
+  }
+  // Nothing but its first line, the entries' two lines each, and the end of the last line.
+  expect(lines).toHaveLength(entries.length * 2 + 2);
+  return entries;
+}
+
+/** The playlist for IPTV apps as the controller has it now (see `iptvEntries`). */
+export async function iptvPlaylist(request: APIRequestContext): Promise<IptvEntry[]> {
+  const response = await request.get("/iptv.m3u8");
+  expect(response.ok(), await response.text()).toBe(true);
+  return iptvEntries(await response.text());
+}
+
 export async function addStream(request: APIRequestContext, aceId: string, name?: string): Promise<StreamView> {
   const response = await request.post("/api/streams", { data: { aceId, name } });
   expect(response.status(), await response.text()).toBe(201);
