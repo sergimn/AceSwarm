@@ -7,18 +7,19 @@ description: How to start, restart, rebuild or update the AceSwarm stack, and ch
 
 Run from the repository's root. `.env` sets `COMPOSE_PROFILES`, so plain commands include the monitoring services. Never print `.env`: it can hold secrets.
 
-| Task                                                                    | Command                                                        |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Start, or apply a changed `.env` or `compose.yaml`                      | `docker compose up -d`                                         |
-| Start again after `docker compose stop`                                 | `docker compose start`                                         |
-| Rebuild the images from this checkout, then apply                       | `docker compose --profile build build && docker compose up -d` |
-| Restart one service (engines keep playing through a controller restart) | `docker compose restart controller`                            |
+| Task                                                                    | Command                                                                                     |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Start, or apply a changed `.env` or `compose.yaml`                      | `docker compose up -d`                                                                      |
+| Start again after `docker compose stop`                                 | `docker compose start`                                                                      |
+| Rebuild the images from this checkout, then apply                       | `docker compose --profile build build && docker compose up -d`                              |
+| Update to the published images, then apply                              | `docker compose pull && docker compose --profile build pull engine && docker compose up -d` |
+| Restart one service (engines keep playing through a controller restart) | `docker compose restart controller`                                                         |
 
 Check it:
 
 ```sh
 docker compose ps -a --format '{{.Name}} {{.State}} {{.Health}}'
-curl -s localhost:8080/api/streams | jq -r '.[] | "\(.id) \(.state)"'
+curl -s localhost:8080/api/streams | jq -r '.[] | "\(.id) \(.state) \(.message // "")"'
 ```
 
-The port is `ACESWARM_HTTP_PORT` (8080 by default). `controller`, `transcoder` and `netgw` are `healthy` within about a minute. A stream still `starting` after 90 s is being retried by the controller: see the `stream-cut-analysis` skill.
+The port is `ACESWARM_HTTP_PORT` (8080 by default). `controller`, `transcoder` and `netgw` are `healthy` within about a minute. A stream not `playing` after 90 s is being recovered, and its message says why: see the `stream-cut-analysis` skill.
