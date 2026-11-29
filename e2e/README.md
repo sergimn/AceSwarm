@@ -83,7 +83,7 @@ flowchart LR
 
 The direct-path block only drops traffic to the broadcast runner, so the direct path keeps answering the gateway's pings (they go to the WireGuard server's runner) and keeps its better probe score. That is what a connection that blocks Acestream peers looks like, and a stream still has to leave it.
 
-The lookup block is the other way round: the direct path keeps its peers and loses the lookup. On the runners, Acestream's lookup service is the only thing an engine needs outside the mesh, since the broadcasts, the tracker and the gateway's probe target are all on it. So one rule, for the TCP connections that leave the gateway's own network (`egress`, the direct path) for anything outside the mesh, takes the lookup away from engines on the direct path and nothing else, without naming the lookup's servers. A WireGuard path is not touched: its packets go to the WireGuard server's runner, on the mesh, and they are UDP. So is DNS, which keeps answering on the direct path. An engine there that already has a content plays on, and one that needs to load a content answers "failed to load content".
+The lookup block is the other way round: the direct path keeps its peers and loses the lookup. On the runners, Acestream's lookup service is the only thing an engine needs outside the mesh, since the broadcasts, the tracker and the gateway's probe target are all on it. So one rule, for the TCP connections that leave the gateway's own network (`egress`, the direct path) for anything outside the mesh, takes the lookup away from engines on the direct path and nothing else, without naming the lookup's servers. A WireGuard path is not touched: its packets go to the WireGuard server's runner, on the mesh, and they are UDP. So is DNS, which keeps answering on the direct path. An engine there that already has a content plays on, and opens another session of it after about half a minute. One that needs to load a content answers "failed to load content" after about 45 s, for each kind of id it is asked for: a start that tries both kinds takes 90 s.
 
 ## Why a mesh, and how it forms
 
@@ -343,13 +343,13 @@ sequenceDiagram
   T->>FW: DROP TCP from the gateway's direct path to anything outside the mesh
   T->>AS: add stream 2: it starts on the direct path, the favourite
   AS--xL: the engine's lookup gets no answer
-  AS->>AS: "failed to load content", twice
+  AS->>AS: "failed to load content" after 90 s (45 s per kind of id), twice
   AS->>WG: the third start goes through the VPN, where the lookup works
   T->>AS: stream 2 plays on the VPN, and never announced from the direct path
   T->>AS: stream 1 still plays on the direct path, no recovery, the path up with no loss
 ```
 
-The direct path keeps its peers and its probe score all along, so only the failed starts tell that it can't start a stream.
+The direct path keeps its peers and its probe score all along, so only the failed starts tell that it can't start a stream. Stream 2 plays about three and a half minutes after it was added, three of them lost on the direct path.
 
 ### Network paths
 

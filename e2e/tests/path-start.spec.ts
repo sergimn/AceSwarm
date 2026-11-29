@@ -1,17 +1,5 @@
-import { spawnSync } from "node:child_process";
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import {
-  addStream,
-  composeAsyncWithin,
-  docker,
-  gatewayAssignments,
-  gatewayRequest,
-  resetStack,
-  snapshot,
-  streamById,
-  waitForPlaying,
-  waitForSteadyPlaying,
-} from "./helpers.ts";
+import { addStream, resetStack, snapshot, streamById, waitForPlaying, waitForSteadyPlaying } from "./helpers.ts";
 import {
   MESH,
   broadcasts,
@@ -66,7 +54,11 @@ interface Shown {
   message: string | null;
 }
 
-/** Follows a stream until it plays, or for `timeout`: its state, path and message, each time one changes. */
+/**
+ * Follows a stream until it plays, or for `timeout`: its state, path and message, each time one
+ * changes. It looks four times a second: a failed start shows as an error for only about a second,
+ * until the next try (RECOVERY_BASE_DELAY_SECONDS in compose.e2e.yaml).
+ */
 async function followUntilPlaying(request: APIRequestContext, id: string, timeout: number): Promise<Shown[]> {
   const started = Date.now();
   const shown: Shown[] = [];
@@ -87,7 +79,7 @@ async function followUntilPlaying(request: APIRequestContext, id: string, timeou
     if (view?.state === "playing") {
       break;
     }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
+    await new Promise((resolve) => setTimeout(resolve, 250));
   }
   return shown;
 }
@@ -122,7 +114,7 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
 test("a new stream cannot load its content on the direct path while its lookup is blocked, and starts on the VPN", async ({
   request,
 }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(600_000);
   const added = run.broadcasts[1]!;
   run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
 
@@ -133,21 +125,25 @@ test("a new stream cannot load its content on the direct path while its lookup i
   setDirectLookupBlocked(true);
   const stream = await addStream(request, added.contentId, "Added during the block");
   run.addedId = stream.id;
-  const shown = await followUntilPlaying(request, stream.id, 780_000);
+  // Each failed start takes about 90 s: the engine gives up on each kind of id after about 45 s.
+  // It plays on the VPN after about three and a half minutes.
+  const shown = await followUntilPlaying(request, stream.id, 360_000);
   note(`the stream added during the block:\n${timeline(shown)}`);
   test.info().annotations.push({ type: "added during the block", description: timeline(shown) });
 
   // It tried the direct path first (the favourite), where the engine answered that it could not
   // load the content. It never had the content there: the tracker is in the transport file, so an
-  // engine that had it would have announced from this runner's address.
+  // engine that had it would have announced from this runner's address. Every second failed start
+  // tries the next path: the VPN, where the lookup works.
   const failed = shown.filter(({ state, path }) => state === "error" && path === "direct");
-  expect(failed.length, timeline(shown)).toBeGreaterThan(0);
+  expect(failed, timeline(shown)).toHaveLength(2);
   for (const { message } of failed) {
     expect(message, timeline(shown)).toContain("failed to load content");
   }
+  const onVpn = shown.findIndex(({ path }) => path === VPN_PATH);
+  expect(onVpn, timeline(shown)).toBeGreaterThan(shown.lastIndexOf(failed.at(-1)!));
   expect(await lastAnnounce(added.infohash, MESH.self)).toBe(announced.self);
 
-  // Every second failed start tries the next path: the VPN, where the lookup works.
   const playing = await waitForPlaying(request, stream.id, 30_000);
   expect(playing.path, timeline(shown)).toBe(VPN_PATH);
   expect(playing.aceIdKind).toBe("content-id");
@@ -166,133 +162,4 @@ test("the stream that played on the direct path before the block plays on there,
   const direct = (await snapshot(request)).paths.find((path) => path.id === "direct");
   expect(direct?.up).toBe(true);
   expect(direct?.loss).toBe(0);
-});
-
-// ---- TEMPORARY: measurements for the pull request's text. Removed before the review. --------------
-
-interface Answer {
-  ms: number;
-  status?: number;
-  body?: string;
-  error?: string;
-}
-
-/** Asks an engine for a session from the controller's container (the engines' API is not published). */
-async function getstream(engineIp: string, parameter: "id" | "infohash", value: string): Promise<Answer> {
-  const script = `
-    const [url] = process.argv.slice(1);
-    const started = Date.now();
-    let answer;
-    try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(150000) });
-      answer = { status: response.status, body: await response.text() };
-    } catch (error) {
-      answer = { error: String(error) };
-    }
-    console.log(JSON.stringify({ ms: Date.now() - started, ...answer }));
-  `;
-  const pid = `probe-${String(Date.now())}`;
-  const url = `http://${engineIp}:6878/ace/getstream?${parameter}=${value}&format=json&pid=${pid}`;
-  const output = await composeAsyncWithin(
-    180_000,
-    "exec",
-    "-T",
-    "controller",
-    "node",
-    "--input-type=module",
-    "-e",
-    script,
-    url,
-  );
-  const answer = JSON.parse(output) as Answer;
-  const command = /"command_url":\s*"([^"]+)"/.exec(answer.body ?? "")?.[1];
-  if (command !== undefined) {
-    // A session nobody reads: stop it.
-    const stop = `await fetch(process.argv[1]).catch(() => undefined);`;
-    await composeAsyncWithin(
-      30_000,
-      "exec",
-      "-T",
-      "controller",
-      "node",
-      "--input-type=module",
-      "-e",
-      stop,
-      `${command}?method=stop`,
-    ).catch(() => undefined);
-  }
-  return answer;
-}
-
-function engineIp(name: string): string {
-  return docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name).trim();
-}
-
-/** What an engine logged since `since` about its servers and its content, stdout and stderr alike. */
-function engineLog(name: string, since: Date): string {
-  const { stdout, stderr } = spawnSync("docker", ["logs", "--since", since.toISOString(), name], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return `${stdout}\n${stderr}`
-    .split("\n")
-    .filter((line) => /connect|torrent|load|server|fail|error|timeout|http/i.test(line))
-    .slice(-150)
-    .join("\n");
-}
-
-function say(what: string, answer: Answer): void {
-  const told = answer.error ?? `HTTP ${String(answer.status)} ${(answer.body ?? "").slice(0, 300)}`;
-  note(`${what}: ${String(answer.ms)} ms, ${told}`);
-}
-
-test("TEMPORARY: measures what engines answer while the lookup is blocked", async ({ request }) => {
-  test.setTimeout(900_000);
-  const [first, second] = run.broadcasts;
-  const playing = await streamById(request, run.playingId);
-  const added = await streamById(request, run.addedId);
-  const directEngine = playing!.engine!.name;
-  const vpnEngine = added!.engine!.name;
-  const directIp = engineIp(directEngine);
-  const vpnIp = engineIp(vpnEngine);
-  const since = new Date();
-  note(`engines: ${directEngine} ${directIp} on direct, ${vpnEngine} ${vpnIp} on the VPN`);
-  note(`assignments: ${JSON.stringify(gatewayAssignments())}`);
-
-  say(
-    "second session of the content it plays, engine on direct",
-    await getstream(directIp, "infohash", first!.infohash),
-  );
-  say("content it does not have, by content ID, engine on direct", await getstream(directIp, "id", second!.contentId));
-  say(
-    "content it does not have, by infohash, engine on direct",
-    await getstream(directIp, "infohash", second!.infohash),
-  );
-  note(`log of ${directEngine}:\n${engineLog(directEngine, since)}`);
-
-  // For the other report: an engine that loaded its content through the tunnel, moved to direct.
-  const moved = gatewayRequest("PUT", `/assignments/${vpnIp}`, { path: "direct" });
-  note(`moved ${vpnIp} to direct at the gateway: ${JSON.stringify(moved)}`);
-  try {
-    const before = await streamById(request, run.addedId);
-    for (let waited = 5; waited <= 60; waited += 5) {
-      await new Promise((resolve) => setTimeout(resolve, 5000));
-      const view = await streamById(request, run.addedId);
-      note(
-        `${String(waited)}s on direct: ${view?.state ?? "?"}, recoveries ${String(view?.recoveries)} (${String(before?.recoveries)} before), peers ${JSON.stringify(view?.peers)}, download ${String(view?.downloadKBps)} kB/s`,
-      );
-    }
-    note(`assignments: ${JSON.stringify(gatewayAssignments())}`);
-    note(
-      `announces of the moved stream: ${JSON.stringify({ self: await lastAnnounce(second!.infohash, MESH.self), wg: await lastAnnounce(second!.infohash, MESH.wg) })}`,
-    );
-    say(
-      "second session of the content it plays, engine moved from the VPN to direct",
-      await getstream(vpnIp, "id", second!.contentId),
-    );
-    note(`log of ${vpnEngine}:\n${engineLog(vpnEngine, since)}`);
-  } finally {
-    const back = gatewayRequest("PUT", `/assignments/${vpnIp}`, { path: VPN_PATH });
-    note(`moved ${vpnIp} back to the VPN: ${JSON.stringify(back)}`);
-  }
 });
