@@ -3,7 +3,8 @@
 
 Usage: cuts.py <capture directory> [seconds without a new frame that count as a cut, default 6]
 
-A cut is a stretch in which the controller saw no new frame for longer than the threshold. Short
+A cut is a stretch in which the controller saw no new frame for longer than the threshold, while
+the stream was meant to play (not stopped, and not given up on with an error). Short
 ones with no recovery action are usually the engine handing its data over in bursts (see SKILL.md).
 Writes cuts.json into the capture directory for other tools.
 """
@@ -70,7 +71,12 @@ for sid, samples in per.items():
         age = t - frame if frame else float("inf")
         states[s["st"]] += 1
         hot[sum(1 for b in s["sb"] if b[1] == "hot")] += 1
-        if age > threshold:
+        if s["st"] in ("stopped", "error"):
+            # Not trying to play: no cut. One that was open ends here.
+            if cur is not None:
+                found.append(cur)
+                cur = None
+        elif age > threshold:
             if cur is None:
                 cur = {"start": frame if frame and age < 600 else t, "states": [], "path": s["path"],
                        "hot": [b[0] for b in s["sb"] if b[1] == "hot"]}

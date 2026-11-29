@@ -70,10 +70,13 @@ poll &
 FILTER="tcp src port 6878"
 # The analyser ends the capture when its time is up, but only looks at the clock when a packet
 # comes, and a `timeout` around tcpdump inside the namespace does not stop it. So tcpdump is ended
-# from outside at the end, which ends the analyser too.
+# from outside at the end, which ends the analyser too: with the rights tcpdump runs with, and
+# every tcpdump with this filter, so run one capture at a time.
+stop=(pkill -INT -f "tcpdump -i .* -w - $FILTER")
+if [ "${nsenter[0]}" = sudo ]; then stop=(sudo -n "${stop[@]}"); fi
 (
   sleep $((DUR + 5))
-  pkill -INT -f "tcpdump -i .* -w - $FILTER"
+  "${stop[@]}"
 ) &
 while [ "$(date +%s)" -lt "$END" ]; do
   engine=$(engines | awk 'NR==1 {print $2}')

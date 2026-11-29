@@ -57,7 +57,10 @@ def engine_at(ip, t):
 roles = collections.defaultdict(dict)
 state = {}
 for line in open(f"{out}/streams.jsonl"):
-    row = json.loads(line)
+    try:
+        row = json.loads(line)
+    except ValueError:
+        continue  # the last line of a capture that still runs
     if not start - step <= row["t"] <= end:
         continue
     for s in row["s"]:
@@ -76,6 +79,8 @@ for line in open(f"{out}/streams.jsonl"):
 data = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, None, 0, 0]))
 for line in open(f"{out}/persec.txt"):
     f = line.split()
+    if len(f) < 11 or not line.endswith("\n"):
+        continue  # the last line of a capture that still runs
     t = int(f[0])
     # A few hundred bytes a second are the engine's stat answers, not video.
     if not start <= t <= end or int(f[3]) < 3000:
@@ -92,7 +97,10 @@ for line in open(f"{out}/persec.txt"):
 
 stats = collections.defaultdict(dict)
 for line in open(f"{out}/stat.jsonl"):
-    row = json.loads(line)
+    try:
+        row = json.loads(line)
+    except ValueError:
+        continue
     if start <= row[0] <= end and engine_at(row[1], row[0]) is not None:
         stats[int(row[0] // step)][engine_at(row[1], row[0])] = row
 

@@ -10,7 +10,8 @@ engine connection it writes:
                 continuity errors (video, audio), sync losses
   stat.jsonl    each answer of the engine's stat URL, which the transcoder polls every second:
                 time, address, status, peers, speed down, speed up, downloaded, progress, and the
-                live position (pos, last, live_first, live_last, first_ts, last_ts, buffer_pieces)
+                live position (pos, last, live_first, live_last, first_ts, last_ts, buffer_pieces),
+                is_live
   events.jsonl  what stands out: a change of the program tables (pmt), a jump of the video or audio
                 time stamps (vjump, ajump), no data for 5 s or more (gap), continuity errors
                 (cc_error), an answer that is not video (other_response, body, json), the start
@@ -19,7 +20,7 @@ engine connection it writes:
                 capture_gap (tcpdump missed data), midstream (a connection that was already open),
                 chunk_desync (the HTTP chunks were misread), analyzer_error
   dumps/        excerpts of the transport stream, the video itself: up to 4 MB before and 4 MB
-                after an event, at most 12 per stream and 150 in all
+                after an event, at most 12 per stream and 150 in all for each run of this script
 """
 import sys, struct, json, time, os, collections, re
 OUT = sys.argv[1]; END = time.time() + float(sys.argv[2])
