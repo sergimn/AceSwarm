@@ -7,12 +7,12 @@ description: How to stop the AceSwarm stack or remove its containers, and check 
 
 Run from the repository's root. Stopping ends every stream for its viewers, so only when asked.
 
-| Task                                               | Command               |
-| -------------------------------------------------- | --------------------- |
-| Stop, keeping containers, networks and volumes     | `docker compose stop` |
-| Remove the containers (the state in volumes stays) | `docker compose down` |
+| Task                                                                     | Command               |
+| ------------------------------------------------------------------------ | --------------------- |
+| Stop and remove the containers and networks (the state in volumes stays) | `docker compose down` |
+| Stop only, keeping the containers                                        | `docker compose stop` |
 
-- Prefer `stop`, unless told otherwise. `docker compose start` brings it back as it was.
+- Use `down` unless asked for `stop`. `docker compose up -d` starts it again with the same streams and settings, on new engines.
 - Both remove the engines (the `cleanup` service does it).
 - `down -v` deletes the volumes, and with them the streams, settings, WireGuard profiles and the metrics and logs history. Only on an explicit request.
 - With rootless Podman on Ubuntu 26.04, `stop` or `down` can end with `rootless netns: kill network process: permission denied`. After `down`, compose then quits early and leaves the last container (stopped), the networks and, with `-v`, the volumes (README, Podman section). Run the check, and after `down -v` check `docker volume ls` too.
