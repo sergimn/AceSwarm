@@ -3,7 +3,9 @@
 
 Usage: incident.py <capture directory> <stream id> <HH:MM:SS> <HH:MM:SS> [step in seconds, default 5] [logs]
 
-Times are UTC, on the day the capture started. One row per step, one column per engine:
+Times are UTC. One before the time of day the capture started is on the day after. Meant for
+streams with engines of their own: a shared engine has no stream label, so its data is left out.
+One row per step, one column per engine:
   role        PLAY <path>, hot/warm/star(ting) <path> for a standby
   data        kB that reached the transcoder, seconds of video in them (how far the video's time
               stamps moved), frames, and ! for continuity errors
@@ -16,9 +18,10 @@ import json
 import sys
 
 out, sid = sys.argv[1], sys.argv[2]
-step = int(sys.argv[5]) if len(sys.argv) > 5 else 5
-with_logs = len(sys.argv) > 6
-day = datetime.datetime.fromisoformat(open(f"{out}/started").read().strip().replace("Z", "+00:00")).date()
+options = sys.argv[5:]
+with_logs = "logs" in options
+step = next((int(option) for option in options if option.isdigit()), 5)
+began = datetime.datetime.fromisoformat(open(f"{out}/started").read().strip().replace("Z", "+00:00"))
 
 
 def hms(t):
@@ -27,16 +30,29 @@ def hms(t):
 
 def epoch(clock):
     h, m, s = map(int, clock.split(":"))
-    return datetime.datetime(day.year, day.month, day.day, h, m, s, tzinfo=datetime.timezone.utc).timestamp()
+    at = began.replace(hour=h, minute=m, second=s, microsecond=0)
+    if at < began - datetime.timedelta(minutes=1):
+        at += datetime.timedelta(days=1)
+    return at.timestamp()
 
 
 start, end = epoch(sys.argv[3]), epoch(sys.argv[4])
 
-engine_of = {}
+# Which engine had an address, and from when: an address goes to another engine, of any stream,
+# once its engine is gone. Each block of ipmap.log is the whole list at one time.
+owners = collections.defaultdict(list)
 for line in open(f"{out}/ipmap.log"):
-    _, name, ip, stream = line.split()
-    if stream == sid:
-        engine_of[ip] = name.split("-")[-1]
+    fields = line.split()
+    if len(fields) == 4:
+        owners[fields[2]].append((int(fields[0]), fields[1].split("-")[-1] if fields[3] == sid else None))
+
+
+def engine_at(ip, t):
+    """The stream's engine that had the address at that time, or None."""
+    history = owners.get(ip, ())
+    earlier = [engine for since, engine in history if since <= t]
+    # Before the first list that has the address, its first owner: the list is read every few seconds.
+    return earlier[-1] if earlier else (history[0][1] if history else None)
 
 roles = collections.defaultdict(dict)
 state = {}
@@ -58,13 +74,16 @@ for line in open(f"{out}/streams.jsonl"):
                 roles[k]["_" + path] = f"no standby on {path}: {why}"
 
 data = collections.defaultdict(lambda: collections.defaultdict(lambda: [0, None, 0, 0]))
-for line in open(f"{out}/persec.jsonl"):
+for line in open(f"{out}/persec.txt"):
     f = line.split()
     t = int(f[0])
     # A few hundred bytes a second are the engine's stat answers, not video.
-    if not start <= t <= end or f[1] not in engine_of or int(f[3]) < 3000:
+    if not start <= t <= end or int(f[3]) < 3000:
         continue
-    cell = data[int(t // step)][engine_of[f[1]]]
+    engine = engine_at(f[1], t)
+    if engine is None:
+        continue
+    cell = data[int(t // step)][engine]
     cell[0] += int(f[3])
     cell[2] += int(f[6])
     cell[3] += int(f[8]) + int(f[9])
@@ -74,8 +93,8 @@ for line in open(f"{out}/persec.jsonl"):
 stats = collections.defaultdict(dict)
 for line in open(f"{out}/stat.jsonl"):
     row = json.loads(line)
-    if start <= row[0] <= end and row[1] in engine_of:
-        stats[int(row[0] // step)][engine_of[row[1]]] = row
+    if start <= row[0] <= end and engine_at(row[1], row[0]) is not None:
+        stats[int(row[0] // step)][engine_at(row[1], row[0])] = row
 
 engines = sorted({e for k in data for e in data[k]} | {e for k in stats for e in stats[k]}, key=int)
 previous = {}

@@ -46,8 +46,9 @@ The engines' own logs say next to nothing about a stream. They are in Loki (`{ro
 setsid nohup .claude/skills/stream-cut-analysis/scripts/capture.sh <directory> 7200 >/dev/null 2>&1 </dev/null &
 ```
 
-- It needs `tcpdump`, `jq`, `python3` and the right to enter the transcoder's network namespace (rootless Podman: nothing more; Docker: `sudo`).
-- It follows the engines' answers to the transcoder with `analyse-live.py`, which keeps numbers, not video: a line per second per engine connection, the engines' own stats (the transcoder polls them every second, so they are in the same traffic), and events. Two hours of eleven streams with two engines each came to about 1 GB, most of it the excerpts in `dumps/`.
+- It needs `tcpdump`, `jq`, `curl`, `ip`, `python3` and the right to enter the transcoder's network namespace. Rootless Podman needs nothing more. Docker needs `sudo` that doesn't ask for a password, since a detached run can't answer one: without it the capture only has the API's answers and the logs, and `tcpdump.err` says why.
+- It follows the engines' answers to the transcoder with `analyse-live.py`, which keeps numbers: a line per second per engine connection, the engines' own stats (the transcoder polls them every second, so they are in the same traffic), and events. It also keeps **excerpts of the video itself** in `dumps/`: up to 8 MB around an event, at most 12 per stream and 150 in all, so a capture is at most about 1.2 GB of excerpts and a few tens of MB of numbers per hour.
+- The tools are for streams with engines of their own. A shared engine ("One engine per path") has no stream label, so `incident.py` leaves its data out.
 - Put the directory on a disk. `/tmp` is often memory.
 - `live.err` and `tcpdump.err` should stay empty but for the "listening" line, and the kernel's "packets dropped" should be 0 at the end.
 - Check the analyser before you trust a finding: `sync_loss` and `capture_gap` events should be rare, and a jump of the time stamps by hours on one engine alone is a misread packet, not the broadcast. Confirm a jump on a second engine of the stream, or in an excerpt with `ts-check.py`, which should report that it never lost sync.
@@ -57,7 +58,7 @@ What it writes is described at the top of each script.
 ## 4. Read the capture
 
 1. **`scripts/cuts.py <directory>`** lists every cut per stream, with the states it went through, the paths, whether a standby was hot, and what first set it off. Cuts at the same second on several streams have one cause: the same broadcaster, a path, or the host.
-2. **`scripts/incident.py <directory> <stream> <from> <to> [step] logs`** shows one cut: every engine of the stream side by side, then the controller's and transcoder's log lines. Start 30 s before the cut. This is where most answers are.
+2. **`scripts/incident.py <directory> <stream> <from> <to> [step] [logs]`** shows one cut: every engine of the stream side by side, then the controller's and transcoder's log lines. Start 30 s before the cut. This is where most answers are.
 3. **`scripts/ts-check.py <directory>/dumps/<file>.ts`** checks an excerpt for table changes, holes in the time stamps and continuity errors. `ffprobe` on it gives the codec and size; `ffmpeg -ss 5 -i <file> -frames:v 1 frame.jpg` gives a picture to look at.
 
 ## 5. Tell the causes apart

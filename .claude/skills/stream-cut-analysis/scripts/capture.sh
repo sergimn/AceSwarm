@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Records what every stream does for a while, without touching playback:
-#   - the engines' answers to the transcoder, followed live by analyse-live.py (no video is kept),
-#   - the controller's streams and paths and the transcoder's pipelines, every 2 s,
+#   - the engines' answers to the transcoder, followed live by analyse-live.py, which keeps
+#     numbers and, in dumps/, short excerpts of the video around what stands out,
+#   - the controller's streams and paths and the transcoder's pipelines, about every 2 s,
 #   - which engine has which address,
 #   - the logs of the controller, the transcoder and the gateway.
 #
@@ -10,7 +11,7 @@
 # STACK   compose project name (default: aceswarm)
 # API     the controller's address (default: http://localhost:8080)
 # NSENTER how to enter a container's network namespace (default: "podman unshare nsenter" with
-#         rootless Podman, "sudo nsenter" with Docker)
+#         rootless Podman, "sudo nsenter" with Docker, which then must not ask for a password)
 set -u
 
 OUT=${1:?usage: capture.sh <output directory> <seconds>}
@@ -41,7 +42,7 @@ poll() {
   while [ "$(date +%s)" -lt "$END" ]; do
     if [ $((i % 5)) -eq 0 ]; then
       map=$(engines)
-      if [ "$map" != "$last" ]; then
+      if [ -n "$map" ] && [ "$map" != "$last" ]; then
         last=$map
         now=$(date +%s)
         echo "$map" >"$OUT/ipmap.txt.new" && mv "$OUT/ipmap.txt.new" "$OUT/ipmap.txt"
@@ -66,13 +67,24 @@ poll &
 
 # The transcoder reads every engine over the engines' network. Its interface there is the one a
 # route to an engine leaves by.
+FILTER="tcp src port 6878"
+# The analyser ends the capture when its time is up, but only looks at the clock when a packet
+# comes, and a `timeout` around tcpdump inside the namespace does not stop it. So tcpdump is ended
+# from outside at the end, which ends the analyser too.
+(
+  sleep $((DUR + 5))
+  pkill -INT -f "tcpdump -i .* -w - $FILTER"
+) &
 while [ "$(date +%s)" -lt "$END" ]; do
-  pid=$(docker inspect "$STACK-transcoder-1" --format '{{.State.Pid}}')
   engine=$(engines | awk 'NR==1 {print $2}')
-  iface=$("${nsenter[@]}" -t "$pid" -n ip -o route get "${engine:-192.0.2.1}" | grep -o 'dev [^ ]*' | cut -d' ' -f2)
-  # The analyser ends the capture: when it exits, tcpdump's next write fails. A `timeout` around
-  # tcpdump inside the namespace does not stop it.
-  "${nsenter[@]}" -t "$pid" -n tcpdump -i "$iface" -s 0 -B 65536 -U -w - "tcp src port 6878" 2>>"$OUT/tcpdump.err" |
+  if [ -z "$engine" ]; then
+    # Without an engine there is no telling which of the transcoder's interfaces to listen on.
+    sleep 5
+    continue
+  fi
+  pid=$(docker inspect "$STACK-transcoder-1" --format '{{.State.Pid}}')
+  iface=$("${nsenter[@]}" -t "$pid" -n ip -o route get "$engine" 2>>"$OUT/tcpdump.err" | grep -o 'dev [^ ]*' | cut -d' ' -f2)
+  "${nsenter[@]}" -t "$pid" -n tcpdump -i "$iface" -s 0 -B 65536 -U -w - "$FILTER" 2>>"$OUT/tcpdump.err" |
     python3 "$HERE/analyse-live.py" "$OUT" $((END - $(date +%s))) 2>>"$OUT/live.err"
   echo "$(date -u +%T) the analyser ended; starting again if time is left" >>"$OUT/live.err"
   sleep 3

@@ -10,7 +10,7 @@ before the broadcaster's muxer wrote it; lost P2P pieces break the counters.
 import collections
 import sys
 
-TYPES = {0x1B: "h264", 0x24: "hevc", 0x0F: "aac", 0x03: "mp3", 0x04: "mp3", 0x06: "private", 0x81: "ac3", 0x02: "mpeg2"}
+TYPES = {0x1B: "h264", 0x24: "hevc", 0x0F: "aac", 0x11: "latm", 0x03: "mp3", 0x04: "mp3", 0x06: "private", 0x81: "ac3", 0x02: "mpeg2"}
 
 
 def stamp(b, o):
@@ -48,14 +48,14 @@ def check(path):
             if pid in counters and counter not in (counters[pid], (counters[pid] - 1) & 15):
                 errors[pid] += 1
             counters[pid] = (counter + 1) & 15
-            if pid == 0 and start:
+            if pid == 0 and start and payload + 1 + d[payload] + 8 <= p + 188:
                 s = payload + 1 + d[payload]
                 i = s + 8
-                while i + 4 <= s + 3 + ((d[s + 1] & 15) << 8 | d[s + 2]) - 4:
+                while i + 4 <= min(s + 3 + ((d[s + 1] & 15) << 8 | d[s + 2]) - 4, p + 188):
                     if d[i] << 8 | d[i + 1]:
                         pmt = (d[i + 2] & 0x1F) << 8 | d[i + 3]
                     i += 4
-            elif pid == pmt and start:
+            elif pid == pmt and start and payload + 1 + d[payload] + 12 <= p + 188:
                 s = payload + 1 + d[payload]
                 stop = min(s + 3 + ((d[s + 1] & 15) << 8 | d[s + 2]) - 4, p + 188)
                 i = s + 12 + ((d[s + 10] & 15) << 8 | d[s + 11])
@@ -68,7 +68,7 @@ def check(path):
                     print(f"   tables ({at}): " + " ".join(f"{a}:{b}" for a, b in streams))
                     layout = streams
                     video = next((a for a, b in streams if b in ("h264", "hevc", "mpeg2")), None)
-                    audio = next((a for a, b in streams if b in ("aac", "mp3", "ac3")), None)
+                    audio = next((a for a, b in streams if b in ("aac", "latm", "mp3", "ac3")), None)
             elif pid in (video, audio) and start and d[payload:payload + 3] == b"\0\0\1" and d[payload + 7] & 0x80:
                 # The decoding time stamp where there is one: it never steps back for B-frames.
                 t = stamp(d, payload + 14) if d[payload + 7] & 0x40 else stamp(d, payload + 9)

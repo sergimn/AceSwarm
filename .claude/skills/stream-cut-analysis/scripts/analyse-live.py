@@ -3,34 +3,42 @@
 
 Usage: tcpdump -w - ... | analyse-live.py <output directory> <seconds>
 
-It never keeps the video. Per engine connection it writes:
-  persec.jsonl  one line per second with data: epoch, engine address, port, bytes, last video
-                time stamp, last audio time stamp, frames, key frames, continuity errors (video,
-                audio), sync losses
+It keeps numbers, and short excerpts of the video around what stands out (see dumps/ below). Per
+engine connection it writes:
+  persec.txt    one line per second with data, fields separated by spaces: epoch, engine address,
+                port, bytes, last video time stamp, last audio time stamp, frames, key frames,
+                continuity errors (video, audio), sync losses
   stat.jsonl    each answer of the engine's stat URL, which the transcoder polls every second:
                 time, address, status, peers, speed down, speed up, downloaded, progress, and the
                 live position (pos, last, live_first, live_last, first_ts, last_ts, buffer_pieces)
   events.jsonl  what stands out: a change of the program tables (pmt), a jump of the video or audio
                 time stamps (vjump, ajump), no data for 5 s or more (gap), continuity errors
-                (cc_error), an answer that is not video, the end of a stream
-  dumps/        a few MB of the transport stream around the first events of each stream
+                (cc_error), an answer that is not video (other_response, body, json), the start
+                and end of a stream (video_response, video_end, close), an excerpt written (dump).
+                About the capture itself: sync_loss (the stream's packets lost their rhythm),
+                capture_gap (tcpdump missed data), midstream (a connection that was already open),
+                chunk_desync (the HTTP chunks were misread), analyzer_error
+  dumps/        excerpts of the transport stream, the video itself: up to 4 MB before and 4 MB
+                after an event, at most 12 per stream and 150 in all
 """
 import sys, struct, json, time, os, collections, re
 OUT = sys.argv[1]; END = time.time() + float(sys.argv[2])
 rd = sys.stdin.buffer
-persec = open(OUT + '/persec.jsonl', 'a', buffering=1 << 16)
+persec = open(OUT + '/persec.txt', 'a', buffering=1 << 16)
 evf = open(OUT + '/events.jsonl', 'a', buffering=1)
 statf = open(OUT + '/stat.jsonl', 'a', buffering=1 << 16)
 ST = {0x1b: 'h264', 0x24: 'hevc', 0x0f: 'aac', 0x03: 'mp3', 0x04: 'mp3', 0x06: 'priv', 0x81: 'ac3', 0x02: 'mpeg2', 0x11: 'latm'}
 CHUNK_LINE = re.compile(rb'\r\n([0-9a-f]{1,6})\r\n'); CHUNK_START = re.compile(rb'([0-9a-f]{1,6})\r\n')
 ROLL = 4 << 20; DUMPS_PER_STREAM = 12; dumps_total = 0; dumps_by = collections.Counter(); ipmap = {}
 def stream_of(ip):
-    if ip not in ipmap:
-        try:
-            for l in open(OUT + '/ipmap.txt'):
-                a = l.split()
-                if len(a) >= 3: ipmap[a[1]] = a[2]
-        except OSError: pass
+    # Read again each time (only when an excerpt is about to be written): an address goes to
+    # another engine once its engine is gone.
+    try:
+        ipmap.clear()
+        for l in open(OUT + '/ipmap.txt'):
+            a = l.split()
+            if len(a) >= 3: ipmap[a[1]] = a[2]
+    except OSError: pass
     return ipmap.get(ip, ip)
 def ev(t, fl, kind, **kw):
     evf.write(json.dumps(dict(t=round(t, 2), ip=fl.ip, port=fl.port, ev=kind, **kw)) + '\n')
@@ -236,7 +244,9 @@ class Flow:
                         s.vpid = vpid = int(v[0].split(':')[0]) if v else -1; s.vtype = v[0].split(':')[1] if v else None
                         s.apid = apid = int(a[0].split(':')[0]) if a else -1
 flows = {}
-gh = rd.read(24); nano = struct.unpack('<I', gh[:4])[0] == 0xa1b23c4d
+gh = rd.read(24)
+if len(gh) < 24: sys.exit(0)
+nano = struct.unpack('<I', gh[:4])[0] == 0xa1b23c4d
 lastsec = 0; npk = 0
 while True:
     h = rd.read(16)
@@ -255,19 +265,21 @@ while True:
     pl = d[o+doff:14+tot]
     ip = '%d.%d.%d.%d' % tuple(d[26:30]); key = (ip, dp)
     f = flows.get(key)
+    if f is None and not pl and not fl & 2: continue
     if fl & 2 or f is None:
         f = flows[key] = Flow(ip, dp); f.exp = (seq + 1) & 0xffffffff if fl & 2 else seq
     if pl:
         diff = (seq - f.exp) & 0xffffffff
+        begin = seq
         if diff:
             if diff > 0x80000000:
                 over = (f.exp - seq) & 0xffffffff
                 if over >= len(pl): pl = b''
-                else: pl = pl[over:]
+                else: pl = pl[over:]; begin = f.exp
             else:
                 ev(t, f, 'capture_gap', lost=diff); f.state = 'rawts'; f.raw = True; f.synced = False; f.tsbuf = bytearray()
         if pl:
-            f.exp = (seq + diff * (diff <= 0x80000000) + len(pl) + ((f.exp - seq) & 0xffffffff if diff > 0x80000000 else 0)) & 0xffffffff
+            f.exp = (begin + len(pl)) & 0xffffffff
             try: f.data(t, pl)
             except Exception as e:
                 ev(t, f, 'analyzer_error', err=repr(e)[:200]); f.state = 'rawts'; f.raw = True; f.synced = False; f.tsbuf = bytearray()

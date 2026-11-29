@@ -39,7 +39,10 @@ def category(reason):
 per = collections.defaultdict(list)
 first = last = None
 for line in open(f"{out}/streams.jsonl"):
-    row = json.loads(line)
+    try:
+        row = json.loads(line)
+    except ValueError:
+        continue  # the last line of a capture that still runs
     first = first or row["t"]
     last = row["t"]
     for stream in row["s"]:
