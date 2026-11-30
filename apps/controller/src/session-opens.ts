@@ -41,6 +41,12 @@ const LOAD_FAILED = "failed to load content";
 const REMEMBERED_ENGINES = 256;
 
 /**
+ * How long a path's last open by a stream's identifier that failed to load the content, with no
+ * open by identifier there since, has sessions there open from a kept transport file first.
+ */
+export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
+
+/**
  * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
  * both kinds of id only failed to load the content when the engine said so for each of them: the
  * wrong kind is refused with the same words, quickly.
@@ -70,6 +76,8 @@ export class SessionOpens {
   private readonly health: PathStartHealth;
   /** The contents each engine container opened a session of, by container id, oldest engine first. */
   private readonly loaded = new Map<string, Set<string>>();
+  /** When an open by identifier last failed to load its content on each path, until one opens there. */
+  private readonly lookupFailedAt = new Map<string, number>();
 
   constructor(deps: SessionOpensDeps) {
     this.deps = deps;
@@ -123,6 +131,28 @@ export class SessionOpens {
   /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
   observe(paths: readonly PathStatus[]): void {
     this.health.observe(paths, this.now());
+    for (const path of paths) {
+      if (!path.up) {
+        this.lookupFailedAt.delete(path.id);
+      }
+    }
+  }
+
+  /**
+   * The content lookup fails on the engine's path, as far as the tries tell: the path is not `ok`,
+   * or an open by a stream's identifier failed to load its content there within
+   * `LOOKUP_FAILED_HOLD_MS`, with none opening there since, of any stream. Unlike the path's
+   * state, the last failure counts whether or not the stream loads elsewhere: it only decides
+   * which way a stream with a kept transport file opens first (see `StreamRecord.openSession`).
+   */
+  lookupFails(engine: Pick<EngineHandle, "ip">): boolean {
+    const path = this.deps.enginePath(engine.ip);
+    if (path === undefined) {
+      return false;
+    }
+    const failedAt = this.lookupFailedAt.get(path);
+    const failedLately = failedAt !== undefined && this.now() - failedAt < LOOKUP_FAILED_HOLD_MS;
+    return failedLately || this.startHealth(path) !== "ok";
   }
 
   /** Whether sessions start on the path, as far as the tries tell; `ok` for one nothing was tried on. */
@@ -168,6 +198,11 @@ export class SessionOpens {
     this.deps.metrics.opens.inc({ path, result, by: open.by, via });
     if (result === "opened" && attempt.hadContent) {
       return;
+    }
+    if (via === "id" && result === "opened") {
+      this.lookupFailedAt.delete(path);
+    } else if (via === "id" && result === "load-failed") {
+      this.lookupFailedAt.set(path, endedAt);
     }
     if (result === "opened" && via === "id") {
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);

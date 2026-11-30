@@ -193,12 +193,20 @@ interface Hold {
   stats?: Map<string, Promise<unknown>>;
 }
 
-/** Tries to open a session that count for nothing, on paths where sessions start as `health` says. */
-function opensWith(health: Readonly<Record<string, StartHealthState>>): SessionOpens {
+/**
+ * Tries to open a session that count for nothing, on paths where sessions start as `health` says;
+ * an engine is on the path the gateway was last told (`assigned`).
+ */
+function opensWith(health: Readonly<Record<string, StartHealthState>>, assigned: readonly PathAssignment[]) {
+  const startHealth = (path: string | undefined): StartHealthState =>
+    path === undefined ? "ok" : (health[path] ?? "ok");
   return {
     run: async (_open: unknown, attempt: () => Promise<unknown>) => attempt(),
     tookOver: () => undefined,
-    startHealth: (path: string) => health[path] ?? "ok",
+    startHealth,
+    // As the real one on a path that is not ok: a stream with a kept transport file opens from it first.
+    lookupFails: (engine: { ip: string }) =>
+      startHealth(assigned.findLast(({ ip }) => ip === engine.ip)?.path) !== "ok",
   } as unknown as SessionOpens;
 }
 
@@ -488,7 +496,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.shared !== undefined && { shared: fakes.shared }),
     ...(fakes.standbyStarts !== undefined && { standbyStarts: fakes.standbyStarts }),
     ...(fakes.startHealth !== undefined && {
-      opens: opensWith(fakes.startHealth),
+      opens: opensWith(fakes.startHealth, assigned),
       canaryChecks: () => fakes.canaryChecks?.on !== false,
     }),
     sharedEngines: () => fakes.sharing?.on === true,
@@ -4067,6 +4075,11 @@ describe("a path that can't start streams", () => {
       expect(fake.sessions()).toBe(0);
       expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play-file`]);
     }
+    // Where the lookup works, it opens by its identifier: the engine looks the content up afresh.
+    const ok = supervisor([direct, vpn], { startHealth: {}, favourite: { path: "direct" }, transportFile });
+    await ok.instance.tick();
+    expect(ok.fileOpens).toEqual([]);
+    expect(ok.sessions()).toBe(1);
     // Without one, known-only is as failing.
     const without = supervisor([direct, vpn], { startHealth: { direct: "known-only" }, favourite: { path: "direct" } });
     await without.instance.tick();

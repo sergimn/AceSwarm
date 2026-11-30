@@ -7,7 +7,7 @@ import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
-import type { OpenBy, SessionOpens } from "./session-opens.ts";
+import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
 import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
 import { TransportFileKeeper } from "./transport-file.ts";
@@ -139,7 +139,7 @@ export class StreamRecord {
   }
 
   /**
-   * The stream's next session opens from its kept transport file, so a path whose lookup fails
+   * The stream's next session can open from its kept transport file, so a path whose lookup fails
    * starts it too (see `openSession`).
    */
   readonly opensFromFile = (): boolean => this.unplayedFileStart === undefined && this.keptFile() !== null;
@@ -151,10 +151,13 @@ export class StreamRecord {
    * Starts an engine session. `by` says what the session is for, which the count of tries per
    * network path keeps apart.
    *
-   * A stream with a kept transport file opens from it, which needs no lookup, and by its identifier
-   * only when the engine refuses it. A file can stop working, as when the broadcast started over
-   * under another infohash: so after a start from it that never brought video, the stream's next
-   * start goes by its identifier, and the file is replaced once the stream plays a new infohash.
+   * A session opens by the stream's identifier, which the engine looks up. A stream with a kept
+   * transport file opens from it, which needs no lookup, when the engine could not load the
+   * content that way, and first where the lookup fails (see `SessionOpens.lookupFails`), by its
+   * identifier then only when the engine refuses the file. A file can stop working, as when the
+   * broadcast started over under another infohash: so after a start from it that never brought
+   * video, the stream's next start goes by its identifier alone, and the file is replaced once the
+   * stream plays a new infohash.
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
@@ -162,11 +165,21 @@ export class StreamRecord {
     if (by === "stream") {
       this.unplayedFileStart = undefined;
     }
-    const session = file === null || skipFile ? undefined : await this.openFromFile(engine, by, file);
-    if (session !== undefined && by === "stream") {
-      this.unplayedFileStart = session.playbackUrl;
+    if (file === null || skipFile) {
+      return this.openById(engine, by);
     }
-    return session ?? (await this.openById(engine, by));
+    if (this.deps.opens?.lookupFails(engine) === true) {
+      return (await this.openFromFile(engine, by, file)) ?? (await this.openById(engine, by));
+    }
+    try {
+      return await this.openById(engine, by);
+    } catch (error) {
+      const session = failedOpenResult(error) === "load-failed" ? await this.openFromFile(engine, by, file) : undefined;
+      if (session === undefined) {
+        throw error;
+      }
+      return session;
+    }
   }
 
   /** A session from the kept transport file; undefined when the engine refused it. */
@@ -179,14 +192,18 @@ export class StreamRecord {
     const open = async (): Promise<EngineSession> =>
       this.deps.ace.startSessionFromFile(engine.baseUrl, file.data, randomUUID());
     try {
-      return await (this.deps.opens?.run({ stream, aceId, engine, by, via: "kept-file" }, open) ?? open());
+      const session = await (this.deps.opens?.run({ stream, aceId, engine, by, via: "kept-file" }, open) ?? open());
+      if (by === "stream") {
+        this.unplayedFileStart = session.playbackUrl;
+      }
+      return session;
     } catch (error) {
       if (!(error instanceof EngineError)) {
         throw error;
       }
       this.deps.logger.info(
         { err: error, infohash: file.infohash },
-        "the engine did not open the stream's kept transport file; opening it by its identifier",
+        "the engine did not open the stream's kept transport file",
       );
       return undefined;
     }

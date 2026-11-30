@@ -4,7 +4,7 @@ import { Registry } from "@prometheus-io/client";
 import { describe, expect, it } from "vitest";
 import { EngineError, SessionRefusedError } from "../src/acestream.ts";
 import { PathStartMetrics } from "../src/path-start-metrics.ts";
-import { SessionOpens, failedOpenResult } from "../src/session-opens.ts";
+import { LOOKUP_FAILED_HOLD_MS, SessionOpens, failedOpenResult } from "../src/session-opens.ts";
 
 const DIRECT_ENGINE = { containerId: "c-direct", ip: "172.30.0.10" };
 const VPN_ENGINE = { containerId: "c-vpn", ip: "172.30.0.11" };
@@ -296,6 +296,68 @@ describe("SessionOpens", () => {
     await expect(failed).rejects.toThrow();
     expect(await registry.metrics()).not.toContain("aceswarm_path_session_opens_total{");
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
+  });
+
+  it("says the lookup fails on a path whose last open by identifier failed to load, until one opens there", async () => {
+    const { opens, clock } = setup();
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+    // The stream plays nowhere else, so the path's state stays ok: the failure still counts here.
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
+    ).rejects.toThrow();
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupFails(VPN_ENGINE)).toBe(false);
+    // Neither a session from a kept file nor one of a content the engine had loaded needs a lookup.
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream", via: "kept-file" }, opened);
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    // Another stream opens there by its identifier.
+    clock.now += 60_000;
+    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "move" }, loadFailed),
+    ).rejects.toThrow();
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    // A failure that is not the engine's answer says nothing either way.
+    await expect(
+      opens.run({ stream: "c", engine: DIRECT_ENGINE, aceId: "c".repeat(40), by: "stream" }, () =>
+        Promise.reject(new Error("timeout")),
+      ),
+    ).rejects.toThrow();
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+  });
+
+  it("forgets the failed lookup after a while, or when the path goes down", async () => {
+    const { opens, clock } = setup();
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
+    ).rejects.toThrow();
+    clock.now += LOOKUP_FAILED_HOLD_MS - 1;
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    clock.now += 1;
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
+    ).rejects.toThrow();
+    opens.observe([path("direct", false), path("wg:one")]);
+    opens.observe([path("direct"), path("wg:one")]);
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+  });
+
+  it("says the lookup fails on a path that is not ok, and not on an engine without a path", async () => {
+    const { opens, playing } = setup();
+    playing.set("a", "wg:one");
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "standby" }, loadFailed),
+    ).rejects.toThrow();
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("suspect");
+    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupFails({ ip: "172.30.0.99" })).toBe(false);
   });
 
   it("holds nothing against a path the gateway says is down", async () => {

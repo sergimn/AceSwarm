@@ -17,7 +17,7 @@ export interface StreamPathsDeps {
   startHealth?: ((path: string) => StartHealthState) | undefined;
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
   canaryChecks?: ((path: string) => boolean) | undefined;
-  /** The stream's next session opens from its kept transport file (see `StreamRecord.opensFromFile`). */
+  /** The stream's next session can open from its kept transport file (see `StreamRecord.opensFromFile`). */
   opensFromFile?: (() => boolean) | undefined;
   strategy: PathStrategyName;
   logger: Logger;
@@ -31,8 +31,9 @@ export interface StreamPathsDeps {
  * of streams that load on another path) is left out of every choice that needs a new session
  * there (see `avoided`): a start, a path switch, a standby and the favourite path. A stream that
  * plays there plays on. So is a path that starts only streams with a kept transport file
- * (`known-only`), for a stream without one. A stream whose sessions open from its kept file needs
- * no lookup, and uses both like any other path.
+ * (`known-only`), for a stream without one. A stream whose next session can open from its kept file
+ * needs no lookup there (it opens from the file first on such a path), and uses both like any other
+ * path.
  */
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;

@@ -29,9 +29,16 @@ const config: StreamConfig = {
   transportFile: null,
 };
 
-/** A stream record whose engine opens what `refuse` doesn't name; the store holds `file`. */
-function record(options: { file?: KeptTransportFile | null; refuse?: "file" | "id" | "both" } = {}) {
+/** How the fake engine answers each way of opening: by default it opens both. */
+type Refusal = "file" | "id" | "both" | "id-other";
+
+/**
+ * A stream record whose engine opens what `refuse` doesn't name; the store holds `file`, and the
+ * lookup fails on the engine's path while `lookup.fails`.
+ */
+function record(options: { file?: KeptTransportFile | null; refuse?: Refusal; lookup?: { fails: boolean } } = {}) {
   let stored: StreamConfig = { ...config, transportFile: options.file ?? null };
+  const lookup = options.lookup ?? { fails: false };
   const tries: { via: string; by: string }[] = [];
   let opened = 0;
   const session = (via: string): EngineSession => {
@@ -41,10 +48,14 @@ function record(options: { file?: KeptTransportFile | null; refuse?: "file" | "i
   };
   const refused = (via: "file" | "id"): boolean => options.refuse === via || options.refuse === "both";
   const ace = {
-    startSession: () =>
-      refused("id")
+    startSession: () => {
+      if (options.refuse === "id-other") {
+        return Promise.reject(new EngineError("start session: empty response"));
+      }
+      return refused("id")
         ? Promise.reject(new EngineError("start session: failed to load content"))
-        : Promise.resolve(session("id")),
+        : Promise.resolve(session("id"));
+    },
     startSessionFromFile: (_baseUrl: string, data: string) => {
       expect(data).toBe(FILE.data);
       return refused("file")
@@ -66,6 +77,7 @@ function record(options: { file?: KeptTransportFile | null; refuse?: "file" | "i
       return attempt();
     },
     startHealth: () => "failing",
+    lookupFails: () => lookup.fails,
   } as unknown as SessionOpens;
   const deps = {
     ace,
@@ -77,6 +89,7 @@ function record(options: { file?: KeptTransportFile | null; refuse?: "file" | "i
   return {
     instance,
     tries,
+    lookup,
     keep: (file: KeptTransportFile | null) => {
       stored = { ...stored, transportFile: file };
     },
@@ -88,42 +101,65 @@ function pipeline(source: string, video: boolean): PipelineStatus {
   return { source, lastFrameAt: video ? "2026-11-30T12:01:00.000Z" : null } as PipelineStatus;
 }
 
+const PURPOSES = ["stream", "standby", "move"] as const;
+
 test("a stream without a kept transport file opens by its identifier", async () => {
-  const { instance, tries } = record();
+  const { instance, tries } = record({ lookup: { fails: true } });
   expect(instance.opensFromFile()).toBe(false);
   const session = await instance.openSession(engine, "stream");
   expect(session.playbackUrl).toContain("/play/id/");
   expect(tries).toEqual([{ via: "id", by: "stream" }]);
 });
 
-test("a stream with a kept transport file opens from it, for any purpose, and counts how", async () => {
+test("a stream with a kept transport file opens by its identifier where the lookup works", async () => {
   const { instance, tries } = record({ file: FILE });
   expect(instance.opensFromFile()).toBe(true);
-  for (const by of ["stream", "standby", "move"] as const) {
+  for (const by of PURPOSES) {
+    expect((await instance.openSession(engine, by)).playbackUrl).toContain("/play/id/");
+  }
+  expect(tries.map(({ via }) => via)).toEqual(["id", "id", "id"]);
+});
+
+test("opens from the file when the engine could not load the content by its identifier, for any purpose", async () => {
+  const { instance, tries } = record({ file: FILE, refuse: "id" });
+  for (const by of PURPOSES) {
     expect((await instance.openSession(engine, by)).playbackUrl).toContain("/play/file/");
   }
-  expect(tries).toEqual([
-    { via: "kept-file", by: "stream" },
-    { via: "kept-file", by: "standby" },
-    { via: "kept-file", by: "move" },
-  ]);
+  expect(tries).toEqual(
+    PURPOSES.flatMap((by) => [
+      { via: "id", by },
+      { via: "kept-file", by },
+    ]),
+  );
   // The kind of identifier the engine took stays as it was.
   expect(instance.config.aceIdKind).toBe("content-id");
 });
 
-test("opens by its identifier when the engine refuses the file", async () => {
-  const { instance, tries } = record({ file: FILE, refuse: "file" });
-  expect((await instance.openSession(engine, "stream")).playbackUrl).toContain("/play/id/");
-  expect(tries).toEqual([
-    { via: "kept-file", by: "stream" },
-    { via: "id", by: "stream" },
-  ]);
+test("doesn't try the file when the identifier failed some other way, and gives that failure", async () => {
+  const { instance, tries } = record({ file: FILE, refuse: "id-other" });
+  await expect(instance.openSession(engine, "stream")).rejects.toThrow("empty response");
+  expect(tries).toEqual([{ via: "id", by: "stream" }]);
+  // The engine refused the file as well: the identifier's failure is the one that counts.
   const both = record({ file: FILE, refuse: "both" });
   await expect(both.instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
 });
 
+test("opens from the file first where the lookup fails, and by its identifier when the engine refuses the file", async () => {
+  const { instance, tries } = record({ file: FILE, lookup: { fails: true } });
+  for (const by of PURPOSES) {
+    expect((await instance.openSession(engine, by)).playbackUrl).toContain("/play/file/");
+  }
+  expect(tries.map(({ via }) => via)).toEqual(["kept-file", "kept-file", "kept-file"]);
+
+  const refused = record({ file: FILE, refuse: "file", lookup: { fails: true } });
+  expect((await refused.instance.openSession(engine, "stream")).playbackUrl).toContain("/play/id/");
+  expect(refused.tries.map(({ via }) => via)).toEqual(["kept-file", "id"]);
+  const both = record({ file: FILE, refuse: "both", lookup: { fails: true } });
+  await expect(both.instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
+});
+
 test("reads the file the store has, which a keeper of an earlier run may have kept after this one began", async () => {
-  const { instance, keep } = record();
+  const { instance, keep } = record({ lookup: { fails: true } });
   expect(instance.opensFromFile()).toBe(false);
   keep(FILE);
   expect(instance.opensFromFile()).toBe(true);
@@ -131,8 +167,8 @@ test("reads the file the store has, which a keeper of an earlier run may have ke
   expect((await instance.openSession(engine, "stream")).playbackUrl).toContain("/play/file/");
 });
 
-test("after a start from the file that brought no video, the next start goes by the identifier, and the one after from the file", async () => {
-  const { instance, tries } = record({ file: FILE });
+test("after a start from the file that brought no video, the next start goes by the identifier alone, and the one after uses the file again", async () => {
+  const { instance, tries } = record({ file: FILE, lookup: { fails: true } });
   const first = await instance.openSession(engine, "stream");
   // No video came from it: maybe the broadcast started over under another infohash.
   await instance.sawVideo(pipeline(first.playbackUrl, false), 0, { engine, stats: undefined });
@@ -145,10 +181,19 @@ test("after a start from the file that brought no video, the next start goes by 
   expect(instance.opensFromFile()).toBe(true);
   expect((await instance.openSession(engine, "stream")).playbackUrl).toContain("/play/file/");
   expect(tries.filter(({ by }) => by === "stream").map(({ via }) => via)).toEqual(["kept-file", "id", "kept-file"]);
+
+  // So with the file as the fallback: the start after one from it that brought no video gives the
+  // identifier's failure.
+  const fallback = record({ file: FILE, refuse: "id" });
+  const fromFile = await fallback.instance.openSession(engine, "stream");
+  await fallback.instance.sawVideo(pipeline(fromFile.playbackUrl, false), 0, { engine, stats: undefined });
+  await expect(fallback.instance.openSession(engine, "stream")).rejects.toThrow("failed to load content");
+  expect((await fallback.instance.openSession(engine, "stream")).playbackUrl).toContain("/play/file/");
+  expect(fallback.tries.map(({ via }) => via)).toEqual(["id", "kept-file", "id", "id", "kept-file"]);
 });
 
 test("a start from the file that brought video keeps the next ones on the file", async () => {
-  const { instance, tries } = record({ file: FILE });
+  const { instance, tries } = record({ file: FILE, lookup: { fails: true } });
   const first = await instance.openSession(engine, "stream");
   // Video from another source (the start before it, still read) says nothing about the file.
   await instance.sawVideo(pipeline(`${engine.baseUrl}/play/earlier`, true), 0, { engine, stats: undefined });
@@ -160,7 +205,7 @@ test("a start from the file that brought video keeps the next ones on the file",
 });
 
 test("a move or a failover that brought video ends the rule for a start from the file that brought none", async () => {
-  const { instance, tries } = record({ file: FILE });
+  const { instance, tries } = record({ file: FILE, lookup: { fails: true } });
   const first = await instance.openSession(engine, "stream");
   await instance.sawVideo(pipeline(first.playbackUrl, false), 0, { engine, stats: undefined });
   expect(instance.opensFromFile()).toBe(false);
