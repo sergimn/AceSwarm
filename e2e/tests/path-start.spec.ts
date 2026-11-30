@@ -337,6 +337,8 @@ test("the stream that played on the direct path starts there again on a new engi
   expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
   const fromFile = await directOpens(request, "opened", "stream", "kept-file");
   const loadFailures = await directOpens(request, "load-failed", "stream");
+  const timed = 'path="direct",result="opened",via="kept-file"';
+  const timedBefore = await counted(request, "aceswarm_path_session_open_seconds_count", timed);
   // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
   await setEnabled(request, run.playingId, false);
   await expect.poll(() => engineContainers(run.playingId), { timeout: 60_000 }).toEqual([]);
@@ -356,8 +358,7 @@ test("the stream that played on the direct path starts there again on a new engi
   expect(await directOpens(request, "opened", "stream", "kept-file"), timeline(shown)).toBeGreaterThan(fromFile);
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
   // How long it took is timed with the others.
-  const timed = 'path="direct",result="opened",via="kept-file"';
-  expect(await counted(request, "aceswarm_path_session_open_seconds_count", timed)).toBeGreaterThan(0);
+  expect(await counted(request, "aceswarm_path_session_open_seconds_count", timed)).toBeGreaterThan(timedBefore);
 
   // It needs no lookup, so the path still can't start a stream that has no kept file; it starts
   // the ones that have one, as the video from the file shows.

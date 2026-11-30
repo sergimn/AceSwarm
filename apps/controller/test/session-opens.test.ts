@@ -105,9 +105,11 @@ describe("SessionOpens", () => {
       opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
     ).rejects.toThrow();
     opens.observe([path("direct"), path("wg:one")]);
-    expect(await registry.metrics()).toContain(
+    const again = await registry.metrics();
+    expect(again).toContain(
       'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="stream",via="id"} 1',
     );
+    expect(again).toContain('aceswarm_path_session_open_seconds_count{path="direct",result="load-failed",via="id"} 1');
   });
 
   it("times each try it counts, by path, result and how it was asked for", async () => {
@@ -128,8 +130,8 @@ describe("SessionOpens", () => {
     const scrape = await registry.metrics();
     const seconds = "aceswarm_path_session_open_seconds";
     expect(scrape).toContain(`${seconds}_sum{path="direct",result="load-failed",via="id"} 90`);
-    expect(scrape).toContain(`${seconds}_bucket{le="60",path="direct",result="load-failed",via="id"} 0`);
-    expect(scrape).toContain(`${seconds}_bucket{le="90",path="direct",result="load-failed",via="id"} 1`);
+    expect(scrape).toContain(`${seconds}_bucket{le="80",path="direct",result="load-failed",via="id"} 0`);
+    expect(scrape).toContain(`${seconds}_bucket{le="100",path="direct",result="load-failed",via="id"} 1`);
     expect(scrape).toContain(`${seconds}_sum{path="direct",result="opened",via="kept-file"} 0.2`);
     expect(scrape).toContain(`${seconds}_bucket{le="0.25",path="direct",result="opened",via="kept-file"} 1`);
     expect(scrape).not.toContain(`${seconds}_count{path=""`);

@@ -290,7 +290,7 @@
     },
     {
       "type": "stat",
-      "title": "Paths that can't start every stream",
+      "title": "Paths limiting new streams",
       "id": 68,
       "datasource": {
         "type": "prometheus",
@@ -2669,7 +2669,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether each network path passes its probes (aceswarm_path_up), and for a path that is up, whether new streams start there (see \"Start health\"): \"Up, can't start new streams\" where engines could not load the content of streams that load on another path, as when the content lookup is blocked there; \"Up, starts only streams that played before\" where only streams with a kept transport file start, from that file. A suspect path shows as up.",
+      "description": "Whether each network path passes its probes (aceswarm_path_up), and for a path that is up, whether new streams start there (see \"Start health\"): \"Up, can't start new streams\" where engines could not load the content of streams that load on another path, as when the content lookup is blocked there; \"Up, starts only streams that played before\" where only streams with a kept transport file start, from that file. A suspect path shows as up, and a path that is down as down, whatever the controller last said of it.",
       "gridPos": {
         "h": 6,
         "w": 24,
@@ -2678,7 +2678,7 @@
       },
       "targets": [
         {
-          "expr": "max by (path) (aceswarm_path_up) + on (path) (max by (path) (aceswarm_path_start_health{state=\"failing\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"known-only\"}) or 0 * max by (path) (aceswarm_path_up))",
+          "expr": "max by (path) (aceswarm_path_up) * on (path) (1 + (max by (path) (aceswarm_path_start_health{state=\"failing\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"known-only\"}) or 0 * max by (path) (aceswarm_path_up)))",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}}",
@@ -2997,7 +2997,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say); and by how the session was asked for: id (the stream's content ID or infohash, which the engine looks up) or kept-file (the stream's kept transport file, which needs no lookup, so it opens where the lookup is blocked). The bars of all paths stack, failed tries in red (load-failed) and purple (other). A path whose tries by id only fail cannot start new streams; a path with none was not tried.",
+      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say); and by how the session was asked for: id (the stream's content ID or infohash, which the engine looks up) or kept-file (the stream's kept transport file, which needs no lookup, so it opens where the lookup is blocked). The bars of all paths stack, coloured by result: green (opened by id), blue (opened from a kept file), red (load-failed) and purple (other); hover to tell the paths apart. A path whose tries by id only fail cannot start new streams; a path with none was not tried.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -3030,6 +3030,36 @@
           }
         },
         "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: opened \\(id\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: opened \\(kept-file\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
           {
             "matcher": {
               "id": "byRegexp",

@@ -35,11 +35,12 @@ export class PathStartMetrics {
       help:
         "How long each try to open an engine session took, from the request to the engine's answer, per " +
         "network path of the engine, by result and by how it was asked for (as aceswarm_path_session_opens_total); " +
-        "a try by identifier that tried both kinds of id counts both",
+        "a try by identifier that tried both kinds of id is one try, timed over both",
       labelNames: ["path", "result", "via"],
-      // A tenth of a second to two minutes: an engine whose lookup is blocked answers after 45 s per
-      // kind of id, or at once when the lookup's servers refuse it.
-      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 45, 60, 90, 120],
+      // A tenth of a second to three minutes, with bounds on either side of the times a blocked
+      // lookup takes: an engine answers after about 45 s per kind of id (or at once when the lookup's
+      // servers refuse it), and a request times out after 90 s per kind.
+      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40, 50, 60, 80, 100, 120, 180],
       registers,
     });
     this.canaryRuns = new Counter({
