@@ -2,7 +2,6 @@ import type { PathStatus, PathStrategyName, StartHealthState } from "@aceswarm/s
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Health } from "./health.ts";
 import { initialPath, pathScore, rememberHealth, switchTarget, type PathMemory } from "./path-selector.ts";
-import type { RecoveryAction } from "./recovery.ts";
 
 export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
@@ -15,6 +14,8 @@ export interface StreamPathsDeps {
   favouritePath?: (() => string | null) | undefined;
   /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
   startHealth?: ((path: string) => StartHealthState) | undefined;
+  /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
+  canaryChecks?: ((path: string) => boolean) | undefined;
   strategy: PathStrategyName;
   logger: Logger;
 }
@@ -25,8 +26,8 @@ export interface StreamPathsDeps {
  *
  * A path that is up but can't start streams (`failing`: engines there could not load the content
  * of streams that load on another path) is left out of every choice that needs a new session
- * there: a start, a path switch, a standby and the favourite path, as long as another path that
- * is up can start streams. A stream that plays there plays on.
+ * there (see `avoided`): a start, a path switch, a standby and the favourite path. A stream that
+ * plays there plays on.
  */
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
@@ -60,21 +61,24 @@ export class StreamPaths {
     return path !== null && this.startHealth(path) === "failing";
   }
 
-  /** The stream is on a path that can't start streams, and another one it may use is up and can. */
-  shouldLeave(current: string | null): boolean {
+  /**
+   * The path can't start streams, and no new session goes there: another path the stream may use
+   * is up and can, and the canary checks this one again, as no stream would try it. Without a
+   * canary check (it is off, or no stream plays on another path to check with) the path is chosen
+   * like any other, so that a stream's own try there finds when it works again.
+   */
+  avoided(path: string | null): boolean {
     return (
-      this.failing(current) && this.usable().some((path) => path.up && path.id !== current && !this.failing(path.id))
+      path !== null &&
+      this.failing(path) &&
+      this.deps.canaryChecks?.(path) === true &&
+      this.usable().some((other) => other.up && other.id !== path && !this.failing(other.id))
     );
   }
 
-  /**
-   * The paths the stream may use for a new session: those that can start streams, or every one
-   * when none that is up can. A path that can't is still better than waiting with nothing.
-   */
+  /** The paths the stream may use for a new session; one of them is up whenever one it may use is. */
   private startable(): PathStatus[] {
-    const usable = this.usable();
-    const starting = usable.filter((path) => !this.failing(path.id));
-    return starting.some((path) => path.up) ? starting : usable;
+    return this.usable().filter((path) => !this.avoided(path.id));
   }
 
   /** The gateway's paths are known, but none that the stream may use is up. */
@@ -115,8 +119,7 @@ export class StreamPaths {
 
   /**
    * The favourite path, while the stream may move to it: the gateway has it, the policy allows it,
-   * it is up, and it can start streams (or no path that is up can). Undefined otherwise, and with
-   * no favourite.
+   * it is up, and it is not `avoided`. Undefined otherwise, and with no favourite.
    */
   favourite(): string | undefined {
     const favourite = this.deps.favouritePath?.() ?? null;
@@ -125,14 +128,14 @@ export class StreamPaths {
 
   /**
    * The paths a stream on `current` keeps standbys on: the other ones it may use that are up and
-   * can start streams, best first (the gateway's probes and the stream's own history on each, as
+   * not `avoided`, best first (the gateway's probes and the stream's own history on each, as
    * for a path switch). The favourite path comes before the others, whatever its score: the stream
    * is to move there.
    */
   standbyCandidates(current: string | null): string[] {
     const favourite = this.favourite();
     return this.usable()
-      .filter((path) => path.up && path.id !== current && !this.failing(path.id))
+      .filter((path) => path.up && path.id !== current && !this.avoided(path.id))
       .map((path) => ({ id: path.id, score: path.id === favourite ? Infinity : pathScore(path, this.memory) }))
       .toSorted((a, b) => b.score - a.score)
       .map(({ id }) => id);
@@ -143,30 +146,18 @@ export class StreamPaths {
     return path !== null && this.known && this.deps.paths().find((candidate) => candidate.id === path)?.up !== true;
   }
 
-  /**
-   * Why a stream that stalls on `current` leaves it now instead of taking the ladder's `step` there:
-   * the path is down, or it can't start streams and the step is an engine restart, whose new engine
-   * (or new session of a shared one) would need the content lookup there. Undefined otherwise.
-   */
-  leaveNow(current: string | null, step: RecoveryAction): string | undefined {
-    if (this.isDown(current)) {
-      return "is down";
-    }
-    return step === "restart-engine" && this.shouldLeave(current) ? "can't start new streams" : undefined;
-  }
-
-  /** Another path the stream may use is up, and can start streams if one that is up can. */
+  /** Another path the stream may use is up, and not `avoided`. */
   hasAlternative(current: string | null): boolean {
     return this.startable().some((path) => path.up && path.id !== current);
   }
 
   /**
    * The stream may leave `current`: another path is up, and it stayed long enough, or `current` is
-   * down, or can't start streams while the other can.
+   * down, or `avoided`: a stream that stalls there may need a new session, which can't open there.
    */
   canSwitch(current: string | null, sinceSwitchMs: number, minDwellMs: number): boolean {
     return (
-      this.hasAlternative(current) && (sinceSwitchMs >= minDwellMs || this.isDown(current) || this.shouldLeave(current))
+      this.hasAlternative(current) && (sinceSwitchMs >= minDwellMs || this.isDown(current) || this.avoided(current))
     );
   }
 

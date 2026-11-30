@@ -325,7 +325,7 @@ describe("PathCanary", () => {
     expect(await setup.registry.metrics()).toContain('aceswarm_path_canary_runs_total{path="direct",result="error"} 1');
   });
 
-  it("removes a canary engine that could not be removed at the next read of the paths, also once the path is ok", async () => {
+  it("removes a canary engine that could not be removed a delay later, also once the path is ok", async () => {
     const setup = rig();
     await directSuspect(setup);
     setup.failedRemovals.left = 2;
@@ -334,15 +334,31 @@ describe("PathCanary", () => {
     expect(direct(setup)).toBe("ok");
     const removals = (): string[] => setup.calls.filter((call) => call.startsWith("remove "));
     expect(removals()).toEqual(["remove test-engine-canary-direct checked"]);
-    // The engines can't be reached yet: it tries again at the next read, and the one after.
-    await tickAt(setup, 5000);
+    // Not at every read of the paths: once the canary's delay passed, and again a delay later.
+    await tickAt(setup, MINUTE - 1);
+    expect(removals()).toHaveLength(1);
+    await tickAt(setup, 1);
     expect(removals()).toHaveLength(2);
-    await tickAt(setup, 5000);
+    await tickAt(setup, MINUTE);
     expect(removals()).toHaveLength(3);
     // Removed: nothing more to do.
-    await tickAt(setup, 5000);
+    await tickAt(setup, MINUTE);
     expect(removals()).toHaveLength(3);
     expect(setup.calls.filter((call) => call.startsWith("create "))).toEqual(["create direct"]);
+  });
+
+  it("can check a path while a stream plays on another one", () => {
+    const setup = rig();
+    setup.canary.tick();
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    setup.playing.push({ stream: "a", path: "direct", aceId: content("a"), kind: "content-id" });
+    setup.canary.tick();
+    // It needs a stream that loads elsewhere: one on the path itself may have loaded there before.
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    expect(setup.canary.canCheck("wg:one")).toBe(true);
+    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "content-id" });
+    setup.canary.tick();
+    expect(setup.canary.canCheck("direct")).toBe(true);
   });
 
   it("counts another failure of the engine as an error, which says nothing about the path", async () => {

@@ -166,8 +166,8 @@ function canaryEngines(): string[] {
 
 /**
  * Waits until the direct path's start health is `state`, and returns the path. A check takes the
- * canary engine's start and a try to open a session (up to about 45 s each), after the wait before
- * it (60 s at most here): up to four minutes leaves room for a check that could not run.
+ * canary engine's start and one or two tries to open a session (up to about 45 s each), after the
+ * wait before it (60 s at most here): up to four minutes leaves room for a check that could not run.
  */
 async function directBecomes(request: APIRequestContext, state: string): Promise<PathView> {
   await expect
@@ -310,6 +310,7 @@ test("a new stream added while the direct path can't start streams starts on the
   request,
 }) => {
   test.setTimeout(300_000);
+  expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
   const loadFailures = await directOpens(request, "load-failed", "stream");
   const stream = await addStream(request, run.broadcasts[2]!.contentId, "Added while the direct path fails");
   run.laterId = stream.id;
@@ -329,7 +330,8 @@ test("a new stream added while the direct path can't start streams starts on the
 test("once the lookup works again, the canary's next check opens a session on the direct path, which starts streams again", async ({
   request,
 }) => {
-  test.setTimeout(300_000);
+  // The default 480 s: a check in progress as the block is lifted may try two streams before the
+  // next one, and three streams then have to play steadily.
   setDirectLookupBlocked(false);
   // The canary checks a path that can't start streams again after a wait that doubles each time, up
   // to PATH_CANARY_MAX_WAIT_SECONDS (60 s here).

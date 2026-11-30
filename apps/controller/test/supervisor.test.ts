@@ -154,9 +154,11 @@ interface Fakes {
   /** While on, the stream keeps hot standbys on the other paths (off by default). */
   hotStandby?: { on: boolean };
   standby?: Partial<StandbySettings>;
-  /** The favourite path from the settings (none by default); a test can change it. */
   /** Whether sessions start on each path (`ok` for one it doesn't name); no count of the tries without it. */
   startHealth?: Record<string, StartHealthState>;
+  /** Whether the canary checks a path that doesn't start streams (on by default, with `startHealth`). */
+  canaryChecks?: { on: boolean };
+  /** The favourite path from the settings (none by default); a test can change it. */
   favourite?: { path: string | null };
   /** Slots shared by every stream's starting standbys. */
   standbyStarts?: MoveSlots;
@@ -186,7 +188,6 @@ interface Hold {
   stats?: Map<string, Promise<unknown>>;
 }
 
-/** A supervisor whose dependencies are fakes; `paths` is what the gateway reports. */
 /** Tries to open a session that count for nothing, on paths where sessions start as `health` says. */
 function opensWith(health: Readonly<Record<string, StartHealthState>>): SessionOpens {
   return {
@@ -196,6 +197,7 @@ function opensWith(health: Readonly<Record<string, StartHealthState>>): SessionO
   } as unknown as SessionOpens;
 }
 
+/** A supervisor whose dependencies are fakes; `paths` is what the gateway reports. */
 function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   const assigned: PathAssignment[] = [];
   const unassigned: string[] = [];
@@ -457,7 +459,10 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.spareSlots !== undefined && { spareSlots: fakes.spareSlots }),
     ...(fakes.shared !== undefined && { shared: fakes.shared }),
     ...(fakes.standbyStarts !== undefined && { standbyStarts: fakes.standbyStarts }),
-    ...(fakes.startHealth !== undefined && { opens: opensWith(fakes.startHealth) }),
+    ...(fakes.startHealth !== undefined && {
+      opens: opensWith(fakes.startHealth),
+      canaryChecks: () => fakes.canaryChecks?.on !== false,
+    }),
     sharedEngines: () => fakes.sharing?.on === true,
     hotStandby: () => fakes.hotStandby?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
@@ -2346,6 +2351,24 @@ describe("sharing one engine per path", () => {
     expect(pool.reports).toEqual([]);
   });
 
+  test("doesn't have the shared engine replaced on a path that can't start streams, while another can", async () => {
+    const pool = sharedEngines();
+    const video = { on: true };
+    const health: Record<string, StartHealthState> = {};
+    const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
+    const sharing = { shared: pool.shared, sharing: { on: true }, viewers: 1, video, startHealth: health };
+    const fake = supervisor([direct, vpn], sharing);
+    await fake.instance.tick();
+    await fake.instance.tick();
+    expect(fake.instance.view().state).toBe("playing");
+    // A new engine could load nothing there: the streams on this one would all go with it.
+    health["direct"] = "failing";
+    video.on = false;
+    await stallAndRecover(fake, 1);
+    expect(pool.reports).toEqual([]);
+    expect(fake.instance.view().message).not.toContain("replacing the shared engine");
+  });
+
   test("starting again on the same shared engine checks that it still answers", async () => {
     const pool = sharedEngines();
     const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, failFirstSession: true });
@@ -3989,27 +4012,30 @@ describe("a path that can't start streams", () => {
     expect(fake.instance.path).toBe("direct");
   });
 
-  test("a stream that stalls there moves to another path where its engine would have restarted", async () => {
+  test("a stream that stalls there restarts its engine in place, then moves to another path without waiting for the dwell time", async () => {
     const health: Record<string, StartHealthState> = {};
     const fake = supervisor([direct, vpn], { created: [main, own(2)], startHealth: health, handover: "delivers" });
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
     health["direct"] = "failing";
-    // The ladder's first two steps restart the pipeline, with a session of a content the engine has.
+    // Two pipeline restarts and an engine restart in its container: their sessions are of a
+    // content the engine has, which needs no lookup.
     await stallAndRecover(fake, 3);
-    expect(fake.restarted).toEqual([]);
+    expect(fake.restarted).toEqual([engine.containerId]);
+    expect(fake.instance.path).toBe("direct");
+    // It played there for less than PATH_MIN_DWELL_SECONDS.
+    await stallAndRecover(fake, 1);
     expect(fake.instance.path).toBe("wg:a");
     expect(await pathSwitches(fake)).toEqual([{ stream: "s1", from: "direct", to: "wg:a", value: 1 }]);
   });
 
-  test("a stream that stalls there restarts its engine as before when no other path can start streams", async () => {
+  test("a stream that stalls there waits for the dwell time as before while the canary doesn't check the path", async () => {
     const health: Record<string, StartHealthState> = {};
-    const fake = supervisor([direct, vpn], { startHealth: health });
+    const fake = supervisor([direct, vpn], { startHealth: health, canaryChecks: { on: false } });
     await fake.instance.tick();
     health["direct"] = "failing";
-    health["wg:a"] = "failing";
-    await stallAndRecover(fake, 3);
-    expect(fake.restarted).toEqual([engine.containerId]);
+    await stallAndRecover(fake, 4);
+    expect(fake.restarted).toEqual([engine.containerId, engine.containerId]);
     expect(fake.instance.path).toBe("direct");
   });
 });

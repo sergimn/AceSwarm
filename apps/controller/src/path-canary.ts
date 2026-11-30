@@ -98,8 +98,11 @@ export class PathCanary {
   private assignment: PathAssignment | undefined;
   /** Moves the first stream a check tries, so that one stream doesn't stand for every check. */
   private turn = 0;
-  /** The paths whose canary engine could not be removed: it is removed again before the next check. */
+  /** The paths whose canary engine could not be removed, and when it is tried again. */
   private readonly unremoved = new Set<string>();
+  private retryRemovalAt = 0;
+  /** The paths streams played from at the last read of the paths. */
+  private playingPaths: ReadonlySet<string> = new Set();
 
   constructor(deps: PathCanaryDeps) {
     this.deps = deps;
@@ -118,11 +121,22 @@ export class PathCanary {
   }
 
   /**
+   * Whether the path, while it doesn't start streams, gets checked: a stream played on another path
+   * at the last read of the paths, to check it with. Only then are new sessions kept off a path
+   * that can't start streams (see `StreamPaths.avoided`): nothing else would find that it works
+   * again, as no stream tries it.
+   */
+  canCheck(path: string): boolean {
+    return this.playingPaths.values().some((playing) => playing !== path);
+  }
+
+  /**
    * Called every time the gateway's paths are read: notes the paths that don't start streams, and
    * starts the check that is due, unless one is in progress. Resolves at once; `settled` waits.
    */
   tick(): void {
     const now = this.now();
+    this.playingPaths = new Set(this.deps.playing().map((stream) => stream.path));
     const candidates = this.deps
       .paths()
       .filter((path) => path.up && path.startHealth !== "ok" && this.deps.pathAllowed(path.id));
@@ -140,7 +154,7 @@ export class PathCanary {
     if (this.running !== undefined) {
       return;
     }
-    if (this.unremoved.size > 0) {
+    if (this.unremoved.size > 0 && now >= this.retryRemovalAt) {
       // A canary engine holds an engine's memory, and the check of a path that is ok now won't come.
       this.running = this.removeUnremoved().finally(() => {
         this.running = undefined;
@@ -244,7 +258,7 @@ export class PathCanary {
 
   /**
    * Removes the canary engine and its path at the gateway; also one that never answered. An engine
-   * that can't be removed now is removed again at the next read of the paths.
+   * that can't be removed now is removed again at the first read of the paths `delayMs` later.
    */
   private async removeEngine(path: string): Promise<void> {
     const assignment = this.assignment;
@@ -257,11 +271,12 @@ export class PathCanary {
       await this.deps.engines.remove({ containerId: name, name }, "checked", "it checked its path");
       this.unremoved.delete(path);
     } catch (error) {
-      // Once, rather than at every read of the paths while the engines can't be reached.
+      // Once, rather than at every try while the engines can't be reached.
       if (!this.unremoved.has(path)) {
         this.logger.warn({ err: error, engine: name }, "could not remove the canary engine; trying again");
       }
       this.unremoved.add(path);
+      this.retryRemovalAt = this.now() + this.deps.delayMs;
     }
   }
 

@@ -509,12 +509,15 @@ export class StreamStandbys {
       return false;
     }
     // The path gets a new standby later, after a longer wait each time, and none after a few rounds.
-    const failures = (this.pathRetries.get(standby.path)?.failures ?? 0) + STANDBY_MAX_FAILURES;
+    const previous = this.pathRetries.get(standby.path);
+    const failures = (previous?.failures ?? 0) + STANDBY_MAX_FAILURES;
     const done = failures >= STANDBY_MAX_FAILURES * STANDBY_MAX_PATH_ROUNDS;
     this.pathRetries.set(standby.path, {
       failures,
       retryAt: done ? Infinity : this.retryAfter(failures),
       reason: shown,
+      // Still given up while the path did not start streams, as `forgetPathRetries` last saw.
+      notStarting: previous?.notStarting === true,
     });
     if (done) {
       this.logger.warn({ path: standby.path }, "no new standby on the path until it goes down or the stream moves");

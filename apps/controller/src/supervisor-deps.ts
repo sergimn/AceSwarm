@@ -29,6 +29,8 @@ export interface SupervisorDeps extends StreamEnginesDeps {
   pathLoad: () => ReadonlyMap<string, number>;
   /** Records every try to open a session, per network path (shared by every stream). */
   opens?: SessionOpens;
+  /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
+  canaryChecks?: (path: string) => boolean;
   /** Whether streams share one engine per path (the setting can change at any time). */
   sharedEngines?: () => boolean;
   /** Whether streams keep hot standbys on the other paths (the setting can change at any time). */
