@@ -43,11 +43,11 @@ export class StreamStandbys {
   private readonly leaving = new Set<StandbyEngine>();
   /**
    * Failed standbys per path, when the path may get a new one, why the last one failed, and whether
-   * sessions did not start on the path since (`forgetPathRetries`).
+   * the path could not start streams since (`forgetPathRetries`).
    */
   private readonly pathRetries = new Map<
     string,
-    { failures: number; retryAt: number; reason: string; notStarting?: boolean }
+    { failures: number; retryAt: number; reason: string; wasFailing?: boolean }
   >();
   /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
   private wanted = false;
@@ -425,13 +425,18 @@ export class StreamStandbys {
 
   /**
    * A path that went down, or a stream that moved, gives every path a new chance. So does making a
-   * path the favourite, for that path, and a path that starts streams again after its standbys
-   * failed while it did not (see `PathStartHealth`): they could not load the content there.
+   * path the favourite, for that path, unless it can't start streams: the favourite is left out
+   * while new sessions are kept off it, and is no new favourite when it is back.
+   *
+   * A path that could not start streams (`failing`, see `PathStartHealth`) after its standbys
+   * failed gets its next round at once when it can again: they may have failed for that. Only the
+   * next round, with the failures it had: one stream's content may not load there whatever the
+   * path's state says, and its standbys would otherwise start over each time the state changes.
    */
   private forgetPathRetries(context: StandbyContext): void {
     if (context.favourite !== this.lastFavourite) {
       this.lastFavourite = context.favourite;
-      if (context.favourite !== undefined) {
+      if (context.favourite !== undefined && context.startHealth?.(context.favourite) !== "failing") {
         this.pathRetries.delete(context.favourite);
       }
     }
@@ -441,11 +446,13 @@ export class StreamStandbys {
       return;
     }
     for (const [path, retry] of this.pathRetries) {
-      const starts = (context.startHealth?.(path) ?? "ok") === "ok";
-      if (!context.up(path) || (starts && retry.notStarting === true)) {
+      if (!context.up(path)) {
         this.pathRetries.delete(path);
-      } else if (!starts) {
-        retry.notStarting = true;
+      } else if (context.startHealth?.(path) === "failing") {
+        retry.wasFailing = true;
+      } else if (retry.wasFailing === true) {
+        retry.wasFailing = false;
+        retry.retryAt = 0;
       }
     }
   }
@@ -516,8 +523,8 @@ export class StreamStandbys {
       failures,
       retryAt: done ? Infinity : this.retryAfter(failures),
       reason: shown,
-      // Still given up while the path did not start streams, as `forgetPathRetries` last saw.
-      notStarting: previous?.notStarting === true,
+      // The path could not start streams, as `forgetPathRetries` last saw.
+      wasFailing: previous?.wasFailing === true,
     });
     if (done) {
       this.logger.warn({ path: standby.path }, "no new standby on the path until it goes down or the stream moves");

@@ -167,7 +167,8 @@ function canaryEngines(): string[] {
 /**
  * Waits until the direct path's start health is `state`, and returns the path. A check takes the
  * canary engine's start and one or two tries to open a session (up to about 45 s each), after the
- * wait before it (60 s at most here): up to four minutes leaves room for a check that could not run.
+ * wait before it (60 s at most here): about three minutes at worst, with a check in progress when
+ * the state can change. Four minutes leave room for slow engine starts.
  */
 async function directBecomes(request: APIRequestContext, state: string): Promise<PathView> {
   await expect

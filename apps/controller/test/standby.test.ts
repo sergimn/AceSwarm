@@ -155,6 +155,36 @@ test("a path given up while it could not start streams gets a new standby once i
   expect(created()).toBe(tried + 1);
 });
 
+test("a path given up gets only its next round once it can start streams again, however often its state changes", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { wg: "ok" | "suspect" | "failing" } = { wg: "ok" };
+  // This stream's content doesn't load there, whatever the path's state.
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: failed to load content")),
+    startHealth: () => health.wg,
+  });
+  await check(blocked, 40);
+  const tried = created();
+  // Three rounds of three tries, each on a new engine.
+  expect(tried).toBe(9);
+  // Its failures make the path suspect, and another stream's session makes it ok: no new round.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    health.wg = "suspect";
+    await check(blocked, 5);
+    health.wg = "ok";
+    await check(blocked, 5);
+  }
+  expect(created()).toBe(tried);
+  // Each time it could not start streams and can again, one round, which fails as well.
+  for (let cycle = 1; cycle <= 3; cycle += 1) {
+    health.wg = "failing";
+    await check(blocked, 5);
+    health.wg = "ok";
+    await check(blocked, 40);
+    expect(created()).toBe(tried + 3 * cycle);
+  }
+});
+
 test("a path given up while it started streams stays given up", async () => {
   const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
   const blocked = context(["wg:a"], {
@@ -164,5 +194,20 @@ test("a path given up while it started streams stays given up", async () => {
   await check(blocked, 40);
   const tried = created();
   await check(context(["wg:a"], { startHealth: () => "ok" }), 5);
+  expect(created()).toBe(tried);
+});
+
+const openSession = (): Promise<never> => Promise.reject(new Error("start session: failed to load content"));
+const startHealth = (): "failing" => "failing";
+
+test("a favourite path that can't start streams gets no new round when it is the favourite again", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  await check(context(["wg:fav"], { favourite: "wg:fav", openSession, startHealth }), 40);
+  const tried = created();
+  // It is left out of the favourite while the canary checks it, and back while it doesn't.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await check(context(["wg:fav"], { openSession, startHealth }), 2);
+    await check(context(["wg:fav"], { favourite: "wg:fav", openSession, startHealth }), 5);
+  }
   expect(created()).toBe(tried);
 });
