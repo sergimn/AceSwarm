@@ -265,7 +265,7 @@ test("tells where a start from the file played, and whether the identifier faile
   expect(byId.played).toEqual([]);
 });
 
-test("a move or a failover that brought video ends the rule for a start from the file that brought none", async () => {
+test("a move or a failover ends the rule for a start from the file that brought no video, which no longer plays", async () => {
   const { instance, tries } = record({ file: FILE, lookup: { fails: true } });
   const first = await instance.openSession(engine, "stream");
   await instance.sawVideo(pipeline(first.playbackUrl, false), 0, { engine, stats: undefined });

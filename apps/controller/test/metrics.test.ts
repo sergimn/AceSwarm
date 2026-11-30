@@ -617,3 +617,21 @@ test("counts how long engines ran by kind and reason, with every reason there fr
   expect(after).toContain('aceswarm_engine_lifetime_seconds_bucket{le="+Inf",kind="own",reason="moved"} 4');
   expect(after).toContain('aceswarm_engine_lifetime_seconds_count{kind="own",reason="moved"} 4');
 });
+
+test("exports when each stream's transport file was kept, and nothing for a stream without one", async () => {
+  const registry = new Registry();
+  const kept = { ...streamOnSharedEngine("s1"), transportFileKeptAt: "2026-11-30T12:00:00.000Z" };
+  const disabled = { ...streamOnSharedEngine("s2"), enabled: false, transportFileKeptAt: "2026-11-29T12:00:00.000Z" };
+  const streams = [kept, disabled, streamOnSharedEngine("s3")];
+  new ControllerMetrics(
+    registry,
+    () => ({ streams }),
+    () => [],
+  );
+  const scrape = await registry.metrics();
+  expect(scrape).toContain(
+    `aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s1"} ${String(Date.parse("2026-11-30T12:00:00.000Z") / 1000)}`,
+  );
+  expect(scrape).toContain('aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s2"}');
+  expect(scrape).not.toContain('aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s3"}');
+});

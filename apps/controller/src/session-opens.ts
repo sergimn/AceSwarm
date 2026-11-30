@@ -69,7 +69,8 @@ export function failedOpenResult(error: unknown): OpenResult {
  * opens another session of it without the content lookup, also on a path where the lookup is
  * blocked. Such an open still counts in the metrics, but says nothing about the path, nor that the
  * stream loads there. Neither does an open from a stream's kept transport file, which needs no
- * lookup either: it shows that such streams start on the path (`known-only`, see `PathStartHealth`).
+ * lookup either, and which the engine accepts for a stale file too: a stream that played from it
+ * shows that such streams start on the path (`playedFromFile`, `known-only`, see `PathStartHealth`).
  */
 export class SessionOpens {
   private readonly deps: SessionOpensDeps;
@@ -217,7 +218,9 @@ export class SessionOpens {
   ): void {
     const endedAt = this.now();
     const via = open.via ?? "id";
+    const { startedAt } = attempt;
     this.deps.metrics.opens.inc({ path, result, by: open.by, via });
+    this.deps.metrics.openSeconds.observe({ path, result, via }, (endedAt - startedAt) / 1000);
     if (result === "opened" && attempt.hadContent) {
       return;
     }
@@ -226,7 +229,6 @@ export class SessionOpens {
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);
     }
     const playingOn = this.deps.playingOn(open.stream);
-    const { startedAt } = attempt;
     const decisive = open.decisive === true;
     this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive, via });
   }

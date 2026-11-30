@@ -1,11 +1,13 @@
 import type { PathView, StartHealthState } from "@aceswarm/shared/api-types";
-import { Counter, Gauge, type Registry } from "@prometheus-io/client";
+import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client";
 
 const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing", "known-only"];
 
 /** Whether sessions start on each network path, and every try to open one (see `PathStartHealth`). */
 export class PathStartMetrics {
   readonly opens: Counter<"path" | "result" | "by" | "via">;
+  /** How long each of those tries took. */
+  readonly openSeconds: Histogram<"path" | "result" | "via">;
   readonly lastOpen: Gauge<"path">;
   /** The canary engine's checks (see `PathCanary`). */
   readonly canaryRuns: Counter<"path" | "result">;
@@ -21,6 +23,18 @@ export class PathStartMetrics {
         "stream's content ID or infohash, which the engine looks up; kept-file: from the stream's kept " +
         "transport file, which needs no lookup)",
       labelNames: ["path", "result", "by", "via"],
+      registers,
+    });
+    this.openSeconds = new Histogram({
+      name: "aceswarm_path_session_open_seconds",
+      help:
+        "How long each try to open an engine session took, from the request to the engine's answer, per " +
+        "network path of the engine, by result and by how it was asked for (as aceswarm_path_session_opens_total); " +
+        "a try by identifier that tried both kinds of id counts both",
+      labelNames: ["path", "result", "via"],
+      // A tenth of a second to two minutes: an engine whose lookup is blocked answers after 45 s per
+      // kind of id, or at once when the lookup's servers refuse it.
+      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 45, 60, 90, 120],
       registers,
     });
     this.canaryRuns = new Counter({

@@ -87,6 +87,32 @@ describe("SessionOpens", () => {
     );
   });
 
+  it("times each try it counts, by path, result and how it was asked for", async () => {
+    const { opens, registry, clock } = setup();
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, () => {
+        clock.now += 90_000;
+        return loadFailed();
+      }),
+    ).rejects.toThrow();
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream", via: "kept-file" }, () => {
+      clock.now += 200;
+      return opened();
+    });
+    // An engine without a path is not counted, so not timed either.
+    const none = { containerId: "c-none", ip: "172.30.0.99" };
+    await opens.run({ stream: "a", engine: none, aceId: ACE_ID, by: "stream" }, opened);
+    const scrape = await registry.metrics();
+    const seconds = "aceswarm_path_session_open_seconds";
+    expect(scrape).toContain(`${seconds}_sum{path="direct",result="load-failed",via="id"} 90`);
+    expect(scrape).toContain(`${seconds}_bucket{le="60",path="direct",result="load-failed",via="id"} 0`);
+    expect(scrape).toContain(`${seconds}_bucket{le="90",path="direct",result="load-failed",via="id"} 1`);
+    expect(scrape).toContain(`${seconds}_sum{path="direct",result="opened",via="kept-file"} 0.2`);
+    expect(scrape).toContain(`${seconds}_bucket{le="0.25",path="direct",result="opened",via="kept-file"} 1`);
+    expect(scrape).not.toContain(`${seconds}_count{path=""`);
+    expect(scrape.match(new RegExp(`^${seconds}_count`, "gm"))).toHaveLength(2);
+  });
+
   it("throws what the try threw, and holds the engine's answer against the path of a stream that plays elsewhere", async () => {
     const { opens, registry, clock, playing } = setup();
     playing.set("a", "wg:one");

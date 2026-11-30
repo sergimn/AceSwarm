@@ -56,6 +56,13 @@ function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: Str
   }
 }
 
+/** When the stream's transport file was kept, for a stream that has one. */
+function setKeptAt(kept: Gauge<"stream">, stream: StreamView): void {
+  if (stream.transportFileKeptAt !== null) {
+    kept.set({ stream: stream.id }, Date.parse(stream.transportFileKeptAt) / 1000);
+  }
+}
+
 /**
  * How long ago players could last get a new frame of a stream. A stopped stream keeps that time for
  * the UI, but it isn't expected to have video, so it has no age here. Nor has a stream that was
@@ -269,7 +276,7 @@ export class ControllerMetrics {
         const current = snapshot();
         const liveEdge = [liveEdgeAge, liveEdgeStill, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, path];
-        const others = [memory, memoryLimit, viewers, cache, cacheLimit, watching, sharedStreams, sharedStandbys];
+        const others = [memory, memoryLimit, viewers, cache, cacheLimit, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
         }
@@ -309,6 +316,7 @@ export class ControllerMetrics {
             path.set({ ...labels, path: stream.path }, 1);
           }
           viewers.set(labels, stream.viewers);
+          setKeptAt(kept, stream);
         }
         setStandbyGauge(standbys, current.streams);
         setEngineCount(engines, sources.engines);
@@ -335,6 +343,14 @@ export class ControllerMetrics {
       },
     });
 
+    const kept = new Gauge({
+      name: "aceswarm_stream_transport_file_kept_timestamp_seconds",
+      help:
+        "When the controller kept the transport file of each stream that has one, from an engine that looked " +
+        "the stream up: its later sessions open from it where the lookup fails; no value for a stream without one",
+      labelNames: ["stream"],
+      registers,
+    });
     const info = new Gauge({
       name: "aceswarm_stream_info",
       help: "Configured streams (value is always 1)",

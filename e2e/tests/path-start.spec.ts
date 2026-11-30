@@ -216,6 +216,9 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
   await expect
     .poll(async () => (await streamById(request, stream.id))?.transportFileKeptAt ?? null, { timeout: 60_000 })
     .not.toBeNull();
+  expect(
+    await counted(request, "aceswarm_stream_transport_file_kept_timestamp_seconds", `stream="${stream.id}"`),
+  ).toBeGreaterThan(0);
 
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
@@ -352,6 +355,9 @@ test("the stream that played on the direct path starts there again on a new engi
   ).toEqual([]);
   expect(await directOpens(request, "opened", "stream", "kept-file"), timeline(shown)).toBeGreaterThan(fromFile);
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
+  // How long it took is timed with the others.
+  const timed = 'path="direct",result="opened",via="kept-file"';
+  expect(await counted(request, "aceswarm_path_session_open_seconds_count", timed)).toBeGreaterThan(0);
 
   // It needs no lookup, so the path still can't start a stream that has no kept file; it starts
   // the ones that have one, as the video from the file shows.
