@@ -17,15 +17,15 @@ const MB = 1024 * 1024;
 /**
  * How long a test of this file may take, and how long it waits for what the pipeline does once a
  * file system call is done (a run starts once its directory is made). The tests make real files,
- * up to 750 calls in one, and a busy runner takes milliseconds over each call and sometimes
- * seconds over one: the 5 seconds vitest gives a test and the 1 second it gives a wait are not
- * enough there, though the pipeline did nothing wrong.
+ * up to 750 calls in one, and on a slow CI runner the longest took more than the 5 seconds vitest
+ * gives a test, though the pipeline did nothing wrong. A wait ends sooner than its test does, so
+ * that its failure says what it waited for, not only that the test ran out of time.
  */
 const SLOW_RUNNER_MS = 20_000;
 vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
 
-/** Waits until `check` stops throwing, for as long as `SLOW_RUNNER_MS`. */
-const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS });
+/** Waits until `check` stops throwing, for half as long as a test may take. */
+const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS / 2 });
 
 /** An ffmpeg process that runs until the test ends it, and notes how it was stopped. */
 function fakeFfmpeg(pid: number, signals: string[]): ChildProcess {

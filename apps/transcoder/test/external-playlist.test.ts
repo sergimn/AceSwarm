@@ -1615,17 +1615,18 @@ describe("ExternalPlaylist", () => {
     }
   });
 
-  // One test for each time the stream came back late and each pause: all together they take seconds
-  // of processor time, which is more than the 5 seconds a test may take on a slow runner, and a
-  // test of its own for each tells which of them failed.
+  // One test for each time the stream came back late and each pause. Together they take about 1.5
+  // seconds of processor time, so one test for all of them ran out of the 5 seconds a test gets on
+  // a runner a few times slower. Each of these takes a fifth of a second, and a failure names its
+  // case.
   it.each(AT_ONCE_CASES)(
     "waits for all a stream that is behind delivers at once after a pause, and lists the newest of it: $behind s late, a pause of $pause s",
     ({ behind, pause }) => {
-      // The stream stops at 20 and comes back 17 or 30 seconds late, and stays so. At 99 the engine
-      // sends nothing for 6 to 12 seconds, and then all the stream is behind at once: ffmpeg writes it
-      // at 7 to 15 times real time, or as it comes in lots of 9 seconds 1 to 3 seconds apart, or 9
-      // seconds of it and the rest 1 to 4 seconds later at 3 or 13 times real time, and then in its
-      // own time.
+      // The stream stops at 20 and comes back `behind` (17 or 30) seconds late, and stays so. At 99
+      // the engine sends nothing for `pause` (6 to 12) seconds, and then all the stream is behind at
+      // once: ffmpeg writes it at 7 to 15 times real time, or as it comes in lots of 9 seconds 1 to
+      // 3 seconds apart, or 9 seconds of it and the rest 1 to 4 seconds later at 3 or 13 times real
+      // time, and then in its own time.
       const ways: AtOnce[] = [
         ...[7, 9, 11, 13, 15].map((rate) => ({ behind, pause, rate })),
         ...[1, 1.5, 2, 2.5, 3].map((gap) => ({ behind, pause, rate: 0, lot: 9, gap })),

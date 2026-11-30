@@ -17,16 +17,16 @@ const UNNAMED = 0x06;
 
 /**
  * How long a test of this file may take, and how long it waits for what the pipeline does once a
- * file system call is done (a run starts once its directory is made). A busy runner takes
- * milliseconds over each call and sometimes seconds over one: the 1 second vitest gives a wait is
- * not enough there, though the pipeline did nothing wrong, and a test that waits for longer needs
- * more than the 5 seconds it gets.
+ * file system call is done (a run starts once its directory is made). On a slow CI runner such a
+ * run took more than the 1 second vitest gives a wait, though the pipeline did nothing wrong, and
+ * a test that waits for longer needs more than the 5 seconds it gets. A wait ends sooner than its
+ * test does, so that its failure says what it waited for, not only that the test ran out of time.
  */
 const SLOW_RUNNER_MS = 20_000;
 vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
 
-/** Waits until `check` stops throwing, for as long as `SLOW_RUNNER_MS`. */
-const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS });
+/** Waits until `check` stops throwing, for half as long as a test may take. */
+const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS / 2 });
 
 /** A fake ffmpeg, and whether it was signalled while its input was still open. */
 type FakeChild = ChildProcess & { signalledWhileReading: boolean };
