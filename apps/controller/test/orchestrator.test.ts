@@ -2,10 +2,10 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "@prometheus-io/client";
-import type { PathStatus, PipelineStatus } from "@aceswarm/shared/api-types";
+import type { PathAssignment, PathStatus, PipelineStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, onTestFinished, test, vi } from "vitest";
-import type { AcestreamClient } from "../src/acestream.ts";
+import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
@@ -18,6 +18,7 @@ import { Viewers } from "../src/viewers.ts";
 import { WireguardStore } from "../src/wireguard-store.ts";
 
 const ACE_ID = "6d325cda6ed591647ef5e91edd043147bce8be30";
+const LOAD_FAILED = "start session: failed to load content";
 
 const direct: PathStatus = {
   id: "direct",
@@ -42,12 +43,23 @@ const engine: EngineHandle = {
   sharedPath: null,
 };
 
+/** What a test can change in the fakes of `harness`. */
+interface HarnessOptions {
+  /** The gateway's paths (the direct path alone by default). */
+  paths?: PathStatus[];
+  /** Each engine gets an address of its own, by its generation (they all share one by default). */
+  ownAddresses?: boolean;
+  /** Answers a request for a session instead of the engine, when it returns one. */
+  session?: (baseUrl: string) => Promise<EngineSession> | undefined;
+}
+
 /**
  * Orchestrators with real stores in one temporary data directory and fakes for everything they
  * talk to: engines that start at once, and a transcoder whose pipelines have video from the moment
  * they start (or never, without `video`). `start()` gives a new one, as a controller restart does.
+ * `syncs` has every list of engine paths sent to the gateway.
  */
-async function harness(video = true) {
+async function harness(video = true, options: HarnessOptions = {}) {
   // Every store write flushes its file to the disk, which takes as long as the disk does: seconds
   // on a slow one, and these tests make a dozen writes and wait for them. They don't test the flush
   // (json-file.test.ts does), so it is skipped here.
@@ -117,6 +129,13 @@ async function harness(video = true) {
     },
     setStandbys: () => Promise.resolve(undefined),
   } as unknown as TranscoderClient;
+  const addressed = (generation: number, more: Partial<EngineHandle> = {}): EngineHandle => {
+    if (options.ownAddresses !== true) {
+      return { ...engine, ...more, generation };
+    }
+    const ip = `172.31.250.${String(10 + generation)}`;
+    return { ...engine, ...more, generation, ip, baseUrl: `http://${ip}:6878` };
+  };
   const engines = {
     ensureImage: () => Promise.resolve(),
     removeOrphans: (keep: ReadonlySet<string>) => {
@@ -132,7 +151,14 @@ async function harness(video = true) {
     remove: () => Promise.resolve(),
     create: async (streamId: string, generation: number, onAddress?: OnEngineAddress) => {
       events.push(`create engine ${streamId}`);
-      const handle = { ...engine, streamId, generation };
+      const handle = addressed(generation, { streamId, containerId: `c-${streamId}-${String(generation)}` });
+      await onAddress?.(handle);
+      return handle;
+    },
+    canaryName: (path: string) => `aceswarm-engine-canary-${path}`,
+    createCanary: async (path: string, onAddress?: OnEngineAddress) => {
+      events.push(`create canary ${path}`);
+      const handle = addressed(99, { streamId: "", containerId: "c-canary", name: `aceswarm-engine-canary-${path}` });
       await onAddress?.(handle);
       return handle;
     },
@@ -140,6 +166,7 @@ async function harness(video = true) {
   } as unknown as EngineManager;
   const ace = {
     startSession: (baseUrl: string) =>
+      options.session?.(baseUrl) ??
       Promise.resolve({ playbackUrl: `${baseUrl}/play`, statUrl: `${baseUrl}/stat`, commandUrl: `${baseUrl}/cmd` }),
     stopSession: () => Promise.resolve(),
     stats: async () => {
@@ -150,18 +177,22 @@ async function harness(video = true) {
       return { status: "dl", peers: 3, speedDown: 400, speedUp: 0, downloaded: 0, uploaded: 0 };
     },
   } as unknown as AcestreamClient;
+  const syncs: PathAssignment[][] = [];
   const netgw = {
-    paths: () => Promise.resolve([direct]),
+    paths: () => Promise.resolve(options.paths ?? [direct]),
     assign: () => Promise.resolve(),
     unassign: () => Promise.resolve(),
-    sync: () => Promise.resolve([]),
+    sync: (assignments: PathAssignment[]) => {
+      syncs.push(assignments);
+      return Promise.resolve([]);
+    },
     reload: () => Promise.resolve(),
     peers: () => Promise.reject(new Error("no peers")),
   } as unknown as NetgwClient;
   const metrics = new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] }));
   const logger = createLogger("test", "silent");
   const start = async (
-    options: Pick<OrchestratorDeps, "thumbnailsOnly"> = {},
+    more: Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs"> = {},
   ): Promise<{ orchestrator: Orchestrator; store: StreamStore }> => {
     const wireguard = new WireguardStore(dataDir);
     const store = new StreamStore(dataDir);
@@ -195,13 +226,13 @@ async function harness(video = true) {
         pathMinDwellMs: 300_000,
       },
       stopWaitMs: 500,
-      ...options,
+      ...more,
     });
     started.push(orchestrator);
     await orchestrator.start();
     return { orchestrator, store };
   };
-  return { start, pipelines, reported, events, removalReasons, holds, orphanChecks };
+  return { start, pipelines, reported, events, removalReasons, holds, orphanChecks, syncs, metrics };
 }
 
 test("tells every screen whether the admin allows thumbnails only in the tiles", async () => {
@@ -535,4 +566,73 @@ test("a starting controller removes the engines of disabled streams as well as d
   setup.orphanChecks.length = 0;
   await setup.start();
   expect(setup.orphanChecks).toEqual([[one.id]]);
+});
+
+test("a canary engine checks a path where a standby could not load the stream's content, routed by the gateway all along", async () => {
+  const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
+  /** The canary's request for a session waits for this. */
+  const { promise: held, resolve: release } = Promise.withResolvers<undefined>();
+  const canaryIp = "172.31.250.109";
+  const setup = await harness(true, {
+    paths: [direct, vpn],
+    ownAddresses: true,
+    session: (baseUrl) => {
+      if (baseUrl.includes(canaryIp)) {
+        return held.then(() => ({ playbackUrl: `${baseUrl}/play`, statUrl: `${baseUrl}/stat`, commandUrl: "c" }));
+      }
+      // Every engine but the first, which plays on the direct path: the standby on the VPN.
+      return baseUrl.endsWith(".11:6878") ? undefined : Promise.reject(new EngineError(LOAD_FAILED));
+    },
+  });
+  const { orchestrator } = await setup.start({ canary: { delayMs: 20, maxWaitMs: 1000 }, pathPollMs: 5 });
+  const added = await orchestrator.addStream({ aceId: ACE_ID });
+  await vi.waitFor(() => {
+    expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
+  });
+  // The standby on the VPN can't load the content there, while the stream loads on the direct path.
+  await vi.waitFor(() => {
+    expect(orchestrator.pathViews().find((path) => path.id === "wg:a")?.startHealth).toBe("suspect");
+  });
+  await vi.waitFor(() => {
+    expect(setup.events).toContain("create canary wg:a");
+  });
+  // While its session is being opened, every list of engine paths sent to the gateway has it.
+  const from = setup.syncs.length;
+  await vi.waitFor(() => {
+    expect(setup.syncs.length).toBeGreaterThan(from + 1);
+  });
+  for (const assignments of setup.syncs.slice(from)) {
+    expect(assignments).toContainEqual({ ip: canaryIp, path: "wg:a" });
+  }
+  release(undefined);
+  // The canary's session opened, counted on the VPN: the path starts streams. (Later checks may
+  // follow, once the standby failed again.)
+  const counted = async (metric: "canaryRuns" | "opens", labels: Record<string, string>): Promise<number> => {
+    const { values } = await setup.metrics.pathStarts[metric].get();
+    return values.find((value) => JSON.stringify(value.labels) === JSON.stringify(labels))?.value ?? 0;
+  };
+  await vi.waitFor(async () => {
+    expect(await counted("canaryRuns", { path: "wg:a", result: "opened" })).toBeGreaterThan(0);
+  });
+  expect(await counted("opens", { path: "wg:a", result: "opened", by: "canary" })).toBeGreaterThan(0);
+  // Once its engine is gone, the gateway no longer routes its address.
+  await vi.waitFor(() => {
+    expect(setup.syncs.at(-1)).not.toContainEqual({ ip: canaryIp, path: "wg:a" });
+  });
+});
+
+test("no canary engine starts with a delay of 0", async () => {
+  const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
+  const setup = await harness(true, {
+    paths: [direct, vpn],
+    ownAddresses: true,
+    session: (baseUrl) => (baseUrl.endsWith(".11:6878") ? undefined : Promise.reject(new EngineError(LOAD_FAILED))),
+  });
+  const { orchestrator } = await setup.start({ canary: { delayMs: 0, maxWaitMs: 1000 }, pathPollMs: 5 });
+  await orchestrator.addStream({ aceId: ACE_ID });
+  await vi.waitFor(() => {
+    expect(orchestrator.pathViews().find((path) => path.id === "wg:a")?.startHealth).toBe("suspect");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(setup.events).not.toContain("create canary wg:a");
 });

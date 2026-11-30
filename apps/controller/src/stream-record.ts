@@ -5,7 +5,7 @@ import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
-import { SavedPlayback } from "./saved-playback.ts";
+import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import type { OpenBy, SessionOpens } from "./session-opens.ts";
 import type { StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
@@ -115,6 +115,18 @@ export class StreamRecord {
       await this.deps.store.update(this.config.id, { aceIdKind: kind });
     }
     return session;
+  }
+
+  /**
+   * The playback a previous run of the controller left on the engine, if it can be taken over (see
+   * `SavedPlayback.takeOver`). The engine then has the stream's content already.
+   */
+  async takeOver(engine: EngineHandle, now: number): Promise<RunningPlayback | undefined> {
+    const running = await this.playback.takeOver(engine, now);
+    if (running !== undefined) {
+      this.deps.opens?.tookOver({ engine, aceId: this.config.aceId });
+    }
+    return running;
   }
 
   /** Routes an engine of the stream's own through `path` at the gateway, and saves it as the stream's path. */

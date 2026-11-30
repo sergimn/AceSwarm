@@ -1,6 +1,14 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import type { PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types";
-import { addStream, metricValue, resetStack, snapshot, waitForPlaying, waitForSteadyPlaying } from "./helpers.ts";
+import {
+  addStream,
+  docker,
+  metricValue,
+  resetStack,
+  snapshot,
+  waitForPlaying,
+  waitForSteadyPlaying,
+} from "./helpers.ts";
 import {
   MESH,
   broadcasts,
@@ -15,7 +23,8 @@ import {
  * engines' content lookup is blocked on it, as on a connection that blocks Acestream's lookup
  * servers and nothing else. A stream that already plays there plays on, and a new one can't load
  * its content there. The controller notices, from the failed starts, and calls the path suspect.
- * See e2e/README.md.
+ * Its canary engine then can't load the content there either, so the path can't start streams,
+ * until the lookup works again and the canary's next check opens a session. See e2e/README.md.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -26,6 +35,10 @@ const run = {
   broadcasts: [] as Broadcast[],
   /** The stream that plays on the direct path before the lookup is blocked. */
   playingId: "",
+  /** The stream added during the block, which plays on the VPN. */
+  vpnId: "",
+  /** What the canary counted on the direct path before the block (earlier specs may have counted). */
+  canary: { opened: 0, loadFailed: 0, opens: 0, loadFailures: 0 },
   recoveries: 0,
 };
 
@@ -43,6 +56,12 @@ test.beforeAll(async ({ request }) => {
 test.afterAll(async ({ request }) => {
   setDirectLookupBlocked(false);
   await patchSettings(request, { favouritePath: null });
+  // What is held against the direct path stays in the controller's memory through the next spec's
+  // reset: a test that failed before the canary cleared it would have canaries start there.
+  await expect
+    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 240_000, intervals: [2000] })
+    .toBe("ok");
+  await expect.poll(() => canaryEngines(), { timeout: 120_000 }).toEqual([]);
 });
 
 /** What a stream showed, each time it changed. */
@@ -106,12 +125,53 @@ async function pathView(request: APIRequestContext, id: string): Promise<PathVie
   return (await snapshot(request)).paths.find((path) => path.id === id);
 }
 
-/** How many tries to open a session for a stream's start ended with "failed to load content" on the direct path. */
-async function directLoadFailures(request: APIRequestContext): Promise<number> {
+/** A counter of the controller's, with these labels; 0 before it counted anything. */
+async function counted(request: APIRequestContext, name: string, labels: string): Promise<number> {
   const response = await request.get("/metrics");
   expect(response.ok()).toBe(true);
-  const labels = 'path="direct",result="load-failed",by="stream"';
-  return metricValue(await response.text(), "aceswarm_path_session_opens_total", labels) ?? 0;
+  return metricValue(await response.text(), name, labels) ?? 0;
+}
+
+/**
+ * How many tries to open a session on the direct path ended so, for what: `result` is opened or
+ * load-failed ("failed to load content"), `by` stream (a stream's start) or canary.
+ */
+async function directOpens(request: APIRequestContext, result: string, by: string): Promise<number> {
+  return counted(request, "aceswarm_path_session_opens_total", `path="direct",result="${result}",by="${by}"`);
+}
+
+/** How many of the canary's checks of the direct path ended with this result. */
+async function directCanaryRuns(request: APIRequestContext, result: string): Promise<number> {
+  return counted(request, "aceswarm_path_canary_runs_total", `path="direct",result="${result}"`);
+}
+
+/** What the canary counted on the direct path: its checks by result, and its tries to open a session. */
+async function directCanary(request: APIRequestContext): Promise<typeof run.canary> {
+  return {
+    opened: await directCanaryRuns(request, "opened"),
+    loadFailed: await directCanaryRuns(request, "load-failed"),
+    opens: await directOpens(request, "opened", "canary"),
+    loadFailures: await directOpens(request, "load-failed", "canary"),
+  };
+}
+
+/** Names of the canary engine containers, stopped ones too. */
+function canaryEngines(): string[] {
+  return docker("ps", "-a", "--filter", "label=aceswarm.canary", "--format", "{{.Names}}")
+    .split("\n")
+    .filter((name) => name.length > 0);
+}
+
+/**
+ * Waits until the direct path's start health is `state`, and returns the path. A check takes the
+ * canary engine's start and a try to open a session (up to about 45 s each), after the wait before
+ * it (60 s at most here): up to four minutes leaves room for a check that could not run.
+ */
+async function directBecomes(request: APIRequestContext, state: string): Promise<PathView> {
+  await expect
+    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 240_000, intervals: [2000] })
+    .toBe(state);
+  return (await pathView(request, "direct"))!;
 }
 
 /** Prints a line into the job's log, like the other specs' measurements. */
@@ -126,10 +186,12 @@ function timeline(shown: readonly Shown[]): string {
 }
 
 test("plays a stream on the direct path, with a WireGuard path up beside it", async ({ request }) => {
+  const opened = await directOpens(request, "opened", "stream");
   const stream = await addStream(request, run.broadcasts[0]!.infohash, "Playing before the block");
   run.playingId = stream.id;
   expect((await waitForPlaying(request, stream.id)).path).toBe("direct");
   // Its session opened there, on an engine that had to load the content: the path starts streams.
+  expect(await directOpens(request, "opened", "stream")).toBeGreaterThan(opened);
   expect((await pathView(request, "direct"))?.startHealth).toBe("ok");
 
   const profile = await request.post("/api/wireguard", {
@@ -149,7 +211,8 @@ test("a new stream cannot load its content on the direct path while its lookup i
   test.setTimeout(600_000);
   const added = run.broadcasts[1]!;
   run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
-  const loadFailures = await directLoadFailures(request);
+  const loadFailures = await directOpens(request, "load-failed", "stream");
+  run.canary = await directCanary(request);
 
   const announced = {
     self: await lastAnnounce(added.infohash, MESH.self),
@@ -157,6 +220,7 @@ test("a new stream cannot load its content on the direct path while its lookup i
   };
   setDirectLookupBlocked(true);
   const stream = await addStream(request, added.contentId, "Added during the block");
+  run.vpnId = stream.id;
   // Each failed start takes about 90 s: the engine gives up on each kind of id after about 45 s.
   // It plays on the VPN a little over three minutes after it was added.
   const shown = await followUntilPlaying(request, stream.id, 360_000);
@@ -168,7 +232,7 @@ test("a new stream cannot load its content on the direct path while its lookup i
   // so an engine that had it would have announced from this runner's address. Every second failed
   // start tries the next path: the VPN, where the lookup works. The controller counts every start
   // that failed so; the stream shows each one for only a second or two.
-  expect(await directLoadFailures(request), timeline(shown)).toBe(loadFailures + 2);
+  expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures + 2);
   const failed = shown.filter(({ state, path }) => state === "error" && path === "direct");
   expect(failed.length, timeline(shown)).toBeGreaterThan(0);
   for (const { message } of failed) {
@@ -181,18 +245,20 @@ test("a new stream cannot load its content on the direct path while its lookup i
   const playing = await waitForPlaying(request, stream.id, 30_000);
   expect(playing.path, timeline(shown)).toBe(VPN_PATH);
   expect(playing.aceIdKind).toBe("content-id");
-  await expect
-    .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })
-    .toBe(true);
 
   // The controller holds the two failed starts against the direct path, since the stream loads on
-  // the VPN: one stream, so the path is suspect. It still answers its probes, and it stays up.
+  // the VPN: one stream, so the path is suspect. It still answers its probes, and it stays up. Read
+  // at once: the canary's check (the next test) can make it failing from 15 s on.
   const direct = await pathView(request, "direct");
   expect(direct?.up).toBe(true);
   expect(direct?.startHealth, timeline(shown)).toBe("suspect");
   expect(direct?.startHealthReason).toContain("could not load its content here");
   expect(direct?.startHealthSince).not.toBeNull();
   expect((await pathView(request, VPN_PATH))?.startHealth).toBe("ok");
+
+  await expect
+    .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })
+    .toBe(true);
 });
 
 test("the stream that played on the direct path before the block plays on there, and the path stays up", async ({
@@ -205,5 +271,55 @@ test("the stream that played on the direct path before the block plays on there,
   const direct = await pathView(request, "direct");
   expect(direct?.up).toBe(true);
   // A stream that plays on opens no session, so nothing says that the path starts streams again.
-  expect(direct?.startHealth).toBe("suspect");
+  expect(direct?.startHealth).not.toBe("ok");
+});
+
+test("a canary engine can't load the VPN stream's content on the direct path either, so the path can't start streams", async ({
+  request,
+}) => {
+  test.setTimeout(300_000);
+  // PATH_CANARY_DELAY_SECONDS (compose.e2e.yaml) after the path became suspect, a canary engine of
+  // the controller's own starts on the direct path, and opens a session of the stream that plays on
+  // the VPN, with the kind of id its engine took. The engine gives up on it after about 45 s. The
+  // other stream plays on the direct path, so it tells nothing about it.
+  const direct = await directBecomes(request, "failing");
+  expect(direct.up).toBe(true);
+  expect(direct.startHealthReason).toContain("a canary engine could not load");
+  // The try counts as it ends, and the check once its engine is gone, which takes a few seconds:
+  // each check removes its engine once it is done.
+  await expect.poll(() => canaryEngines(), { timeout: 60_000 }).toEqual([]);
+  await expect
+    .poll(async () => (await directCanary(request)).loadFailed, { timeout: 30_000 })
+    .toBeGreaterThan(run.canary.loadFailed);
+  const canary = await directCanary(request);
+  // Counted on the direct path: the gateway routed the canary engine through it.
+  expect(canary.loadFailures).toBeGreaterThan(run.canary.loadFailures);
+  expect(canary.opens).toBe(run.canary.opens);
+  expect(canary.opened).toBe(run.canary.opened);
+
+  // Neither stream noticed.
+  const playing = await waitForSteadyPlaying(request, run.playingId);
+  expect(playing.path).toBe("direct");
+  expect(playing.recoveries).toBe(run.recoveries);
+  expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
+});
+
+test("once the lookup works again, the canary's next check opens a session on the direct path, which starts streams again", async ({
+  request,
+}) => {
+  test.setTimeout(300_000);
+  setDirectLookupBlocked(false);
+  // The canary checks a path that can't start streams again after a wait that doubles each time, up
+  // to PATH_CANARY_MAX_WAIT_SECONDS (60 s here).
+  const direct = await directBecomes(request, "ok");
+  expect(direct.startHealthReason).toBeNull();
+  await expect.poll(() => canaryEngines(), { timeout: 60_000 }).toEqual([]);
+  await expect.poll(async () => (await directCanary(request)).opened, { timeout: 30_000 }).toBe(run.canary.opened + 1);
+  expect((await directCanary(request)).opens).toBe(run.canary.opens + 1);
+
+  // Sticky paths: the stream on the VPN stays there, and the other on the direct path.
+  expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
+  const playing = await waitForSteadyPlaying(request, run.playingId);
+  expect(playing.path).toBe("direct");
+  expect(playing.recoveries).toBe(run.recoveries);
 });

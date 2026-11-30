@@ -92,6 +92,31 @@ describe("PathStartHealth", () => {
     expect(changes.at(-1)).toMatchObject({ from: "suspect", to: "failing", streams: ["a", "b"] });
   });
 
+  it("says failing at once for a decisive try, such as a canary's, of a stream that plays elsewhere", () => {
+    const { health, changes } = ledger();
+    health.record({ ...attempt("a", "direct", "load-failed", 100, "wg:one"), decisive: true });
+    expect(health.get("direct")).toEqual({
+      state: "failing",
+      since: 100 * SECOND,
+      reason: "a canary engine could not load a stream's content here, while it loads on another path",
+    });
+    expect(changes).toEqual([
+      {
+        path: "direct",
+        from: "ok",
+        to: "failing",
+        why: "stream a could not load its content here (canary)",
+        streams: ["a"],
+      },
+    ]);
+  });
+
+  it("says nothing of a decisive try of a stream that doesn't load elsewhere", () => {
+    const { health } = ledger();
+    health.record({ ...attempt("a", "direct", "load-failed", 100), decisive: true });
+    expect(health.get("direct").state).toBe("ok");
+  });
+
   it("stays suspect when the second stream fails after the window", () => {
     const { health } = ledger();
     health.record(attempt("a", "direct", "load-failed", 100, "wg:one"));

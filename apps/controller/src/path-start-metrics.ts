@@ -7,6 +7,8 @@ const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing"];
 export class PathStartMetrics {
   readonly opens: Counter<"path" | "result" | "by">;
   readonly lastOpen: Gauge<"path">;
+  /** The canary engine's checks (see `PathCanary`). */
+  readonly canaryRuns: Counter<"path" | "result">;
 
   constructor(registry: Registry, paths: () => PathView[]) {
     const registers = [registry];
@@ -15,13 +17,24 @@ export class PathStartMetrics {
       help:
         "Tries to open an engine session, per network path of the engine, by result (opened, load-failed: " +
         "the engine could not load the content, other) and by what it was for (stream: a start or restart, " +
-        "standby, move)",
+        "standby, move, canary: a canary engine's check of the path)",
       labelNames: ["path", "result", "by"],
+      registers,
+    });
+    this.canaryRuns = new Counter({
+      name: "aceswarm_path_canary_runs_total",
+      help:
+        "Checks of a network path that may not start streams by a canary engine of its own, by result " +
+        "(opened, load-failed: the engine could not load the content, not-run: no stream played on another " +
+        "path to compare with, error: anything else, such as an engine that didn't start)",
+      labelNames: ["path", "result"],
       registers,
     });
     this.lastOpen = new Gauge({
       name: "aceswarm_path_last_session_open_timestamp_seconds",
-      help: "When an engine session last opened on each network path; no value until one did since the controller started",
+      help:
+        "When an engine session last opened on each network path on an engine that had to load its content; " +
+        "no value until one did since the controller started",
       labelNames: ["path"],
       registers,
     });
@@ -29,7 +42,8 @@ export class PathStartMetrics {
       name: "aceswarm_path_start_health",
       help:
         "Whether sessions start on each network path (1 for the current state): ok, suspect (one stream could " +
-        "not load its content there while it loads on another path) or failing (several streams could not); " +
+        "not load its content there while it loads on another path) or failing (several streams could not, or " +
+        "a canary engine could not); " +
         "no value while the path is down",
       labelNames: ["path", "state"],
       registers,

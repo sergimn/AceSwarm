@@ -1,12 +1,15 @@
 import type { PathStatus, PathView } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { EngineError } from "./acestream.ts";
+import { EngineError, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
 import { PathStartHealth, type OpenResult } from "./path-start-health.ts";
 
-/** What a session is opened for: a stream's start or restart, a standby, or a move to another engine. */
-export type OpenBy = "stream" | "standby" | "move";
+/**
+ * What a session is opened for: a stream's start or restart, a standby, a move to another engine,
+ * or a canary engine's check of a path (see `PathCanary`).
+ */
+export type OpenBy = "stream" | "standby" | "move" | "canary";
 
 /** A try to open a session of a stream's content on an engine. */
 export interface SessionOpen {
@@ -15,6 +18,8 @@ export interface SessionOpen {
   aceId: string;
   engine: Pick<EngineHandle, "containerId" | "ip">;
   by: OpenBy;
+  /** A failure to load the content here, while the stream loads elsewhere, settles that the path fails (see `OpenAttempt`). */
+  decisive?: boolean;
 }
 
 export interface SessionOpensDeps {
@@ -33,9 +38,17 @@ const LOAD_FAILED = "failed to load content";
 /** Engines whose loaded contents are remembered; the oldest is forgotten past this. */
 const REMEMBERED_ENGINES = 256;
 
-/** How a failed try to open a session ended, from its error (see `OpenResult`). */
+/**
+ * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
+ * both kinds of id only failed to load the content when the engine said so for each of them: the
+ * wrong kind is refused with the same words, quickly.
+ */
 export function failedOpenResult(error: unknown): OpenResult {
-  return error instanceof EngineError && error.message.includes(LOAD_FAILED) ? "load-failed" : "other";
+  if (!(error instanceof EngineError)) {
+    return "other";
+  }
+  const refusals = error instanceof SessionRefusedError ? error.refusals : [error.message];
+  return refusals.length > 0 && refusals.every((refusal) => refusal.includes(LOAD_FAILED)) ? "load-failed" : "other";
 }
 
 /**
@@ -45,7 +58,8 @@ export function failedOpenResult(error: unknown): OpenResult {
  * A session that opens shows that the path starts streams only when the engine loaded the content
  * for it. An engine that already loaded the content (in the same container, which a restart keeps)
  * opens another session of it without the content lookup, also on a path where the lookup is
- * blocked. Such an open still counts in the metrics, but says nothing about the path.
+ * blocked. Such an open still counts in the metrics, but says nothing about the path, nor that the
+ * stream loads there.
  */
 export class SessionOpens {
   private readonly deps: SessionOpensDeps;
@@ -81,13 +95,26 @@ export class SessionOpens {
       result = failedOpenResult(error);
       throw error;
     } finally {
-      if (result === "opened") {
-        this.remember(open);
-      }
-      if (path !== undefined && path === this.deps.enginePath(open.engine.ip)) {
-        this.record(open, path, result, { startedAt, hadContent });
+      // Keeping count must never change how the try ends.
+      try {
+        if (result === "opened") {
+          this.remember(open);
+        }
+        if (path !== undefined && path === this.deps.enginePath(open.engine.ip)) {
+          this.record(open, path, result, { startedAt, hadContent });
+        }
+      } catch (error) {
+        this.deps.logger.warn({ err: error }, "could not count a try to open a session");
       }
     }
+  }
+
+  /**
+   * The engine has this content already: a stream took over the session a previous run of the
+   * controller left on it. Its next sessions of it open without the lookup.
+   */
+  tookOver(open: Pick<SessionOpen, "engine" | "aceId">): void {
+    this.remember(open);
   }
 
   /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
@@ -108,7 +135,7 @@ export class SessionOpens {
     });
   }
 
-  private remember({ engine, aceId }: SessionOpen): void {
+  private remember({ engine, aceId }: Pick<SessionOpen, "engine" | "aceId">): void {
     const contents = this.loaded.get(engine.containerId) ?? new Set<string>();
     contents.add(aceId);
     // Newest last, so the first is the engine heard of longest ago.
@@ -130,14 +157,15 @@ export class SessionOpens {
   ): void {
     const endedAt = this.now();
     this.deps.metrics.opens.inc({ path, result, by: open.by });
+    if (result === "opened" && attempt.hadContent) {
+      return;
+    }
     if (result === "opened") {
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);
-      if (attempt.hadContent) {
-        return;
-      }
     }
     const playingOn = this.deps.playingOn(open.stream);
     const { startedAt } = attempt;
-    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn });
+    const decisive = open.decisive === true;
+    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive });
   }
 }

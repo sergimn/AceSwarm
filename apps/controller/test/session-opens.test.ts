@@ -2,7 +2,7 @@ import type { PathStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { Registry } from "@prometheus-io/client";
 import { describe, expect, it } from "vitest";
-import { EngineError } from "../src/acestream.ts";
+import { EngineError, SessionRefusedError } from "../src/acestream.ts";
 import { PathStartMetrics } from "../src/path-start-metrics.ts";
 import { SessionOpens, failedOpenResult } from "../src/session-opens.ts";
 
@@ -60,6 +60,15 @@ describe("failedOpenResult", () => {
     expect(failedOpenResult(new EngineError("start session: empty response"))).toBe("other");
     // Not the engine's own answer: a timeout of the request, say.
     expect(failedOpenResult(new Error("failed to load content"))).toBe("other");
+  });
+
+  it("only says the content failed to load when the engine said so for every kind of id it was asked for", () => {
+    const loadFailedBoth = ["start session: failed to load content", "start session: failed to load content"];
+    expect(failedOpenResult(new SessionRefusedError(loadFailedBoth))).toBe("load-failed");
+    // The known kind failed some other way, and the wrong kind was refused with the same words as a block.
+    const mixed = ["start session: empty response", "start session: failed to load content"];
+    expect(failedOpenResult(new SessionRefusedError(mixed))).toBe("other");
+    expect(failedOpenResult(new SessionRefusedError([]))).toBe("other");
   });
 });
 
@@ -145,6 +154,63 @@ describe("SessionOpens", () => {
     const replaced = { containerId: "c-direct-2", ip: DIRECT_ENGINE.ip };
     await opens.run({ stream: "a", engine: replaced, aceId: ACE_ID, by: "stream" }, opened);
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
+  });
+
+  it("does not move the time of the last open for a session of a content the engine already loaded", async () => {
+    const { opens, registry, clock } = setup();
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
+    const first = clock.now / 1000;
+    clock.now += 60_000;
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
+    const scrape = await registry.metrics();
+    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="stream"} 2');
+    expect(scrape).toContain(`aceswarm_path_last_session_open_timestamp_seconds{path="direct"} ${String(first)}`);
+  });
+
+  it("knows the content of a session a stream took over, after a controller restart", async () => {
+    const { opens, playing } = setup();
+    playing.set("b", "wg:one");
+    playing.set("c", "wg:one");
+    await expect(
+      opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "standby" }, loadFailed),
+    ).rejects.toThrow();
+    await expect(
+      opens.run({ stream: "c", engine: DIRECT_ENGINE, aceId: "c".repeat(40), by: "standby" }, loadFailed),
+    ).rejects.toThrow();
+    opens.tookOver({ engine: DIRECT_ENGINE, aceId: ACE_ID });
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
+  });
+
+  it("never lets its own count change how a try ends", async () => {
+    const { opens } = setup();
+    const broken = new SessionOpens({
+      metrics: new PathStartMetrics(new Registry(), () => []),
+      enginePath: () => "direct",
+      playingOn: () => {
+        throw new Error("no view");
+      },
+      logger: createLogger("test", "silent"),
+    });
+    await expect(broken.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened)).resolves.toBe(
+      "session",
+    );
+    await expect(
+      broken.run({ stream: "a", engine: VPN_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
+    ).rejects.toThrow("failed to load content");
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
+  });
+
+  it("makes the path failing with a canary's decisive try", async () => {
+    const { opens, registry, playing } = setup();
+    playing.set("a", "wg:one");
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "canary", decisive: true }, loadFailed),
+    ).rejects.toThrow();
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
+    expect(await registry.metrics()).toContain(
+      'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="canary"} 1',
+    );
   });
 
   it("clears the path with a content the engine loads for the first time", async () => {
