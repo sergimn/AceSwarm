@@ -14,6 +14,19 @@ const H264 = "  Stream #0:0[0x100]: Video: h264 (High), yuv420p(progressive), 19
 const HEVC = "  Stream #0:0[0x100]: Video: hevc (Main), yuv420p(tv), 1920x1080, 25 fps\n";
 const MB = 1024 * 1024;
 
+/**
+ * How long a test of this file may take, and how long it waits for what the pipeline does once a
+ * file system call is done (a run starts once its directory is made). The tests make real files,
+ * up to 750 calls in one, and a busy runner takes milliseconds over each call and sometimes
+ * seconds over one: the 5 seconds vitest gives a test and the 1 second it gives a wait are not
+ * enough there, though the pipeline did nothing wrong.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
+
+/** Waits until `check` stops throwing, for as long as `SLOW_RUNNER_MS`. */
+const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS });
+
 /** An ffmpeg process that runs until the test ends it, and notes how it was stopped. */
 function fakeFfmpeg(pid: number, signals: string[]): ChildProcess {
   const child = new EventEmitter() as ChildProcess;
@@ -180,7 +193,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 1; at <= 40 && runs.length === before; at += 1) {
       await second(run, false, frames(at));
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(before + 1);
     });
   }
@@ -222,7 +235,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     expect(runs).toHaveLength(1);
     await second(0, false, 50 * 25);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     expect(reasons).toEqual(["start", "full-output-stalled"]);
@@ -261,13 +274,13 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 11; at <= 40; at += 1) {
       await second(0, false, at * 25);
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     exit(children[1]);
     clock.now += 1000;
     await instance.sync();
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(3);
     });
     expect(reasons).toEqual(["start", "full-output-stalled", "reopen"]);
@@ -287,7 +300,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 11; at <= 40; at += 1) {
       await second(0, false, at * 25);
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     // The broadcast still sends no key frame: ffmpeg drops the copied video's frames before the
@@ -298,7 +311,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     expect(runs).toHaveLength(2);
     await second(1, false, 0);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(3);
     });
     expect(reasons).toEqual(["start", "full-output-stalled", "full-output-stalled"]);
@@ -323,7 +336,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     expect(runs).toHaveLength(3);
     memory.set(1002, 2000 * MB);
     await second(2, true, 71 * 25);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(4);
     });
     expect(reasons.at(-1)).toBe("memory");
@@ -344,7 +357,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 11; at <= 40; at += 1) {
       await second(0, false, at * 25, false);
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     expect(reasons).toEqual(["start", "full-output-stalled"]);
@@ -355,7 +368,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 1; at <= 31; at += 1) {
       await second(1, false, 0);
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(3);
     });
     expect(fullCodec(runs[2])).toBe("libx264");
@@ -372,7 +385,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     for (let at = 11; at <= 40; at += 1) {
       await second(0, false, at * 25);
     }
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     const { lastFrameAt, restartedAt } = instance.status();
@@ -380,11 +393,11 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     // The broadcast moved on to HEVC: the run is replaced by one that re-encodes it, which the
     // controller waits for as well.
     (children[1]?.stderr as PassThrough).write(HEVC);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(3);
     });
     expect(fullCodec(runs[2])).toBe("libx264");
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(instance.status()).toMatchObject({ mode: "transcode", lastFrameAt, restartedAt });
     });
   });
@@ -394,7 +407,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     await instance.start("http://engine-1/play", false);
     // The broadcast is HEVC: a run that re-encodes it takes over, and keeps the HEVC as it is too.
     (children[0]?.stderr as PassThrough).write(HEVC);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     expect(fullCodec(runs[1])).toBe("libx264");
@@ -412,7 +425,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     expect(runs).toHaveLength(2);
     await second(1, true, 40 * 25);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(3);
     });
     expect(reasons.at(-1)).toBe("original-output-stalled");
@@ -435,7 +448,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     // Another engine session, say.
     await instance.start("http://engine-2/play", false);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(4);
     });
     expect(runs[3]?.join(" ")).not.toContain("original");
@@ -468,7 +481,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     expect(runs).toHaveLength(1);
     memory.set(1000, 1700 * MB);
     await second(0, true, 71 * 25);
-    await vi.waitFor(() => {
+    await eventually(() => {
       expect(runs).toHaveLength(2);
     });
     expect(reasons).toEqual(["start", "memory"]);
@@ -490,7 +503,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       const source = readers.at(-1);
       expect(source?.request.cutPoints?.watching()).toBe(true);
       expect(keyFrames(source, 5_000_000, 120)).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(run + 2);
       });
       expect(reasons.at(-1)).toBe("key-frames");
@@ -520,7 +533,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       await instance.start("http://engine-1/play", false);
       const run = await reencoded(0);
       expect(keyFrames(readers.at(-1), 0, 120, "recovery-point")).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(run + 2);
       });
       expect(fullCodec(runs[run + 1])).toBe("copy");
@@ -534,7 +547,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       await instance.start("http://engine-1/play", false);
       const run = await reencoded(0);
       expect(keyFrames(readers.at(-1), 0, 120)).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(run + 2);
       });
       // The copy plays a while, then the key frames stop again: two stalls, and a re-encode.
@@ -542,7 +555,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       expect(reasons.slice(run + 1)).toEqual(["key-frames", "full-output-stalled", "full-output-stalled"]);
       expect(instance.status().mode).toBe("transcode");
       expect(keyFrames(readers.at(-1), 0, 200)).toBe(120);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(again + 2);
       });
       expect(fullCodec(runs.at(-1))).toBe("copy");
@@ -587,7 +600,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       (children.at(-1)?.stderr as PassThrough).write(H264);
       await nextTurn();
       expect(keyFrames(active, 0, 120)).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(reasons.at(-1)).toBe("key-frames");
       });
       expect(instance.status().mode).toBe("copy");
@@ -595,7 +608,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       const before = runs.length;
       expect(pending?.request.cutPoints?.watching()).toBe(true);
       expect(keyFrames(pending, 3_000_000, 120)).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(before + 1);
       });
       expect(reasons.at(-1)).toBe("key-frames");
@@ -620,7 +633,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
         expect(pending?.cutPoint(1_090_000 + at * 90_000)).toBe(false);
       }
       expect(keyFrames(active, 1_000_000 + 122 * 90_000, 120)).toBe(60);
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(reasons.at(-1)).toBe("key-frames");
       });
       expect(fullCodec(runs.at(-1))).toBe("copy");
