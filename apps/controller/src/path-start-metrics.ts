@@ -42,7 +42,8 @@ export class PathStartMetrics {
       name: "aceswarm_path_start_health",
       help:
         "Whether sessions start on each network path (1 for the current state): ok, suspect (one stream could " +
-        "not load its content there while it loads on another path) or failing (several streams could not); " +
+        "not load its content there while it loads on another path) or failing (several streams could not, or " +
+        "a canary engine could not); " +
         "no value while the path is down",
       labelNames: ["path", "state"],
       registers,

@@ -166,6 +166,18 @@ describe("PathCanary", () => {
     await tickAt(setup, 0);
     await tickAt(setup, 10 * MINUTE);
     expect(setup.calls).toEqual([]);
+    expect(await setup.registry.metrics()).not.toContain("aceswarm_path_canary_runs_total{");
+  });
+
+  it("counts every result of a path from zero once it may not start streams, before its first check", async () => {
+    const setup = rig();
+    await directSuspect(setup);
+    await tickAt(setup, 0);
+    const scrape = await setup.registry.metrics();
+    for (const result of ["opened", "load-failed", "not-run", "error"]) {
+      expect(scrape).toContain(`aceswarm_path_canary_runs_total{path="direct",result="${result}"} 0`);
+    }
+    expect(scrape).not.toContain('aceswarm_path_canary_runs_total{path="wg:one"');
   });
 
   it("checks a suspect path once the delay passed, and says ok when a session of a stream that plays elsewhere opens", async () => {

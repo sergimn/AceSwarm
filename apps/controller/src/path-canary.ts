@@ -48,7 +48,10 @@ export interface PathCanaryDeps {
   /** Counts each check, by path and result. */
   runs: Counter<"path" | "result">;
   logger: Logger;
-  /** How long a path stays suspect before its first check, and the first wait between two checks. */
+  /**
+   * How long a path stays suspect before its first check. The wait before each next check doubles
+   * from it: twice this after the first check, four times after the second, and so on.
+   */
   delayMs: number;
   /** The longest wait between two checks of a path that still doesn't start streams. */
   maxWaitMs: number;
@@ -129,6 +132,7 @@ export class PathCanary {
     for (const path of candidates) {
       if (!this.due.has(path.id)) {
         this.due.set(path.id, { at: now + this.deps.delayMs, waitMs: this.deps.delayMs });
+        this.countFromZero(path.id);
       }
     }
     if (this.running !== undefined) {
@@ -152,6 +156,16 @@ export class PathCanary {
       .finally(() => {
         this.running = undefined;
       });
+  }
+
+  /**
+   * Starts the path's counts at zero before its first check: Prometheus sees no increase in a series
+   * that first shows up with a value, and the first check of a path is often the one that matters.
+   */
+  private countFromZero(path: string): void {
+    for (const result of CANARY_RESULTS) {
+      this.deps.runs.inc({ path, result }, 0);
+    }
   }
 
   /** Waits for the check in progress, if there is one. */

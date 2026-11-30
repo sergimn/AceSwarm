@@ -56,6 +56,12 @@ test.beforeAll(async ({ request }) => {
 test.afterAll(async ({ request }) => {
   setDirectLookupBlocked(false);
   await patchSettings(request, { favouritePath: null });
+  // What is held against the direct path stays in the controller's memory through the next spec's
+  // reset: a test that failed before the canary cleared it would have canaries start there.
+  await expect
+    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 240_000, intervals: [2000] })
+    .toBe("ok");
+  await expect.poll(() => canaryEngines(), { timeout: 120_000 }).toEqual([]);
 });
 
 /** What a stream showed, each time it changed. */
@@ -279,14 +285,17 @@ test("a canary engine can't load the VPN stream's content on the direct path eit
   const direct = await directBecomes(request, "failing");
   expect(direct.up).toBe(true);
   expect(direct.startHealthReason).toContain("a canary engine could not load");
+  // The try counts as it ends, and the check once its engine is gone, which takes a few seconds:
+  // each check removes its engine once it is done.
+  await expect.poll(() => canaryEngines(), { timeout: 60_000 }).toEqual([]);
+  await expect
+    .poll(async () => (await directCanary(request)).loadFailed, { timeout: 30_000 })
+    .toBeGreaterThan(run.canary.loadFailed);
   const canary = await directCanary(request);
-  expect(canary.loadFailed).toBeGreaterThan(run.canary.loadFailed);
   // Counted on the direct path: the gateway routed the canary engine through it.
   expect(canary.loadFailures).toBeGreaterThan(run.canary.loadFailures);
   expect(canary.opens).toBe(run.canary.opens);
   expect(canary.opened).toBe(run.canary.opened);
-  // Each check removes its engine once it is done.
-  await expect.poll(() => canaryEngines(), { timeout: 60_000 }).toEqual([]);
 
   // Neither stream noticed.
   const playing = await waitForSteadyPlaying(request, run.playingId);
@@ -304,10 +313,9 @@ test("once the lookup works again, the canary's next check opens a session on th
   // to PATH_CANARY_MAX_WAIT_SECONDS (60 s here).
   const direct = await directBecomes(request, "ok");
   expect(direct.startHealthReason).toBeNull();
-  const canary = await directCanary(request);
-  expect(canary.opened).toBe(run.canary.opened + 1);
-  expect(canary.opens).toBe(run.canary.opens + 1);
   await expect.poll(() => canaryEngines(), { timeout: 60_000 }).toEqual([]);
+  await expect.poll(async () => (await directCanary(request)).opened, { timeout: 30_000 }).toBe(run.canary.opened + 1);
+  expect((await directCanary(request)).opens).toBe(run.canary.opens + 1);
 
   // Sticky paths: the stream on the VPN stays there, and the other on the direct path.
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
