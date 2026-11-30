@@ -2997,7 +2997,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say); and by how the session was asked for: id (the stream's content ID or infohash, which the engine looks up) or kept-file (the stream's kept transport file, which needs no lookup, so it opens where the lookup is blocked). A path whose tries by id only fail cannot start new streams; a path with none was not tried.",
+      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say); and by how the session was asked for: id (the stream's content ID or infohash, which the engine looks up) or kept-file (the stream's kept transport file, which needs no lookup, so it opens where the lookup is blocked). The bars of all paths stack, failed tries in red (load-failed) and purple (other). A path whose tries by id only fail cannot start new streams; a path with none was not tried.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -3006,7 +3006,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (path, via, result) (increase(aceswarm_path_session_opens_total[1h]))",
+          "expr": "sum by (path, via, result) (increase(aceswarm_path_session_opens_total[1h])) > 0",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}}: {{result}} ({{via}})",
@@ -3022,10 +3022,45 @@
           "unit": "short",
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 60
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: load-failed .*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: other .*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
@@ -3168,7 +3203,7 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.5, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h])))",
+          "expr": "histogram_quantile(0.5, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h]))) > 0",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}} ({{via}}): median",
@@ -3179,7 +3214,7 @@
           }
         },
         {
-          "expr": "histogram_quantile(0.95, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h])))",
+          "expr": "histogram_quantile(0.95, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h]))) > 0",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}} ({{via}}): 95th percentile",
@@ -3241,7 +3276,7 @@
     },
     {
       "type": "stat",
-      "title": "Streams with a kept transport file",
+      "title": "Streams with a kept file",
       "id": 67,
       "datasource": {
         "type": "prometheus",
