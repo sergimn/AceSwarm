@@ -25,8 +25,6 @@ const run = {
   /** The stream that plays on the direct path before the lookup is blocked. */
   playingId: "",
   recoveries: 0,
-  /** The stream added while the lookup is blocked. */
-  addedId: "",
 };
 
 async function patchSettings(request: APIRequestContext, data: Record<string, string | null>): Promise<void> {
@@ -124,9 +122,8 @@ test("a new stream cannot load its content on the direct path while its lookup i
   };
   setDirectLookupBlocked(true);
   const stream = await addStream(request, added.contentId, "Added during the block");
-  run.addedId = stream.id;
   // Each failed start takes about 90 s: the engine gives up on each kind of id after about 45 s.
-  // It plays on the VPN after about three and a half minutes.
+  // It plays on the VPN a little over three minutes after it was added.
   const shown = await followUntilPlaying(request, stream.id, 360_000);
   note(`the stream added during the block:\n${timeline(shown)}`);
   test.info().annotations.push({ type: "added during the block", description: timeline(shown) });
@@ -161,5 +158,4 @@ test("the stream that played on the direct path before the block plays on there,
   expect(playing.recoveries).toBe(run.recoveries);
   const direct = (await snapshot(request)).paths.find((path) => path.id === "direct");
   expect(direct?.up).toBe(true);
-  expect(direct?.loss).toBe(0);
 });

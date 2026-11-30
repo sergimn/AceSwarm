@@ -124,7 +124,7 @@ const directLookup: { rule?: string[] | undefined } = {};
 /**
  * Drops the TCP connections that leave the gateway's own network (the direct path) for anything
  * outside the mesh, like a connection that blocks Acestream's lookup servers and nothing else. On
- * these runners the lookup service is the only thing an engine needs outside the mesh: the
+ * these runners the lookup service is the only TCP service an engine needs outside the mesh: the
  * broadcasts, the tracker and the gateway's probe target are on it. So the direct path keeps its
  * peers and its probe score, and an engine on it still can't load a content it doesn't have yet.
  * A WireGuard path keeps everything: its packets go to the WireGuard server's runner, on the mesh,
