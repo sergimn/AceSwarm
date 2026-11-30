@@ -1,11 +1,11 @@
 import type { PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import { Counter, Gauge, type Registry } from "@prometheus-io/client";
 
-const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing"];
+const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing", "known-only"];
 
 /** Whether sessions start on each network path, and every try to open one (see `PathStartHealth`). */
 export class PathStartMetrics {
-  readonly opens: Counter<"path" | "result" | "by">;
+  readonly opens: Counter<"path" | "result" | "by" | "via">;
   readonly lastOpen: Gauge<"path">;
   /** The canary engine's checks (see `PathCanary`). */
   readonly canaryRuns: Counter<"path" | "result">;
@@ -17,8 +17,10 @@ export class PathStartMetrics {
       help:
         "Tries to open an engine session, per network path of the engine, by result (opened, load-failed: " +
         "the engine could not load the content, other) and by what it was for (stream: a start or restart, " +
-        "standby, move, canary: a canary engine's check of the path)",
-      labelNames: ["path", "result", "by"],
+        "standby, move, canary: a canary engine's check of the path) and by how it was asked for (id: by the " +
+        "stream's content ID or infohash, which the engine looks up; kept-file: from the stream's kept " +
+        "transport file, which needs no lookup)",
+      labelNames: ["path", "result", "by", "via"],
       registers,
     });
     this.canaryRuns = new Counter({
@@ -33,8 +35,8 @@ export class PathStartMetrics {
     this.lastOpen = new Gauge({
       name: "aceswarm_path_last_session_open_timestamp_seconds",
       help:
-        "When an engine session last opened on each network path on an engine that had to load its content; " +
-        "no value until one did since the controller started",
+        "When an engine session last opened on each network path, by a stream's identifier, on an engine that " +
+        "had to load its content; no value until one did since the controller started",
       labelNames: ["path"],
       registers,
     });
@@ -42,8 +44,9 @@ export class PathStartMetrics {
       name: "aceswarm_path_start_health",
       help:
         "Whether sessions start on each network path (1 for the current state): ok, suspect (one stream could " +
-        "not load its content there while it loads on another path) or failing (several streams could not, or " +
-        "a canary engine could not); " +
+        "not load its content there while it loads on another path), failing (several streams could not, or " +
+        "a canary engine could not) or known-only (they could not, but a stream played there from its kept " +
+        "transport file, so streams that have one start there); " +
         "no value while the path is down",
       labelNames: ["path", "state"],
       registers,

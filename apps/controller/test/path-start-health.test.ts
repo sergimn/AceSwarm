@@ -28,6 +28,23 @@ function paths(directUp: boolean): { id: string; up: boolean }[] {
   ];
 }
 
+/** A try from a stream's kept transport file. */
+function fromFile(stream: string, path: string, result: OpenResult, at: number): OpenAttempt {
+  return { ...attempt(stream, path, result, at), via: "kept-file" };
+}
+
+/** A stream played on `path` from its kept transport file, at `at` seconds. */
+function played(health: PathStartHealth, path: string, at: number): void {
+  health.playedFromFile(path, at * SECOND);
+}
+
+/** Makes the direct path failing: two streams that play on the VPN could not load their content there. */
+function failing(health: PathStartHealth): void {
+  health.record(attempt("a", "direct", "load-failed", 100, "wg:one"));
+  health.record(attempt("b", "direct", "load-failed", 110, "wg:one"));
+  expect(health.get("direct").state).toBe("failing");
+}
+
 function ledger(): { health: PathStartHealth; changes: StartHealthChange[] } {
   const changes: StartHealthChange[] = [];
   const health = new PathStartHealth({
@@ -236,6 +253,85 @@ describe("PathStartHealth", () => {
       health.observe([{ id: "direct", up: true }], 110 * SECOND);
       expect(health.get("wg:one")).toEqual({ state: "ok", since: null, reason: null });
       expect(changes.at(-1)).toMatchObject({ path: "wg:one", to: "ok", why: "the path is gone" });
+    });
+  });
+
+  describe("streams played from a kept transport file", () => {
+    it("make a failing path known-only, as they need no lookup: streams that have a file start there", () => {
+      const { health, changes } = ledger();
+      failing(health);
+      // The engine opens a stale file too: a session from the file alone says nothing.
+      health.record(fromFile("c", "direct", "opened", 115));
+      expect(health.get("direct").state).toBe("failing");
+      played(health, "direct", 120);
+      expect(health.get("direct")).toEqual({
+        state: "known-only",
+        since: 120 * SECOND,
+        reason: expect.stringContaining("from its kept transport file") as string,
+      });
+      expect(changes.at(-1)).toMatchObject({ path: "direct", from: "failing", to: "known-only" });
+
+      // More streams that can't load their content there leave it so.
+      health.record(attempt("d", "direct", "load-failed", 130, "wg:one"));
+      expect(health.get("direct").state).toBe("known-only");
+    });
+
+    it("never make a path ok, and their failures count for nothing", () => {
+      const { health } = ledger();
+      health.record(attempt("a", "direct", "load-failed", 100, "wg:one"));
+      health.record(fromFile("a", "direct", "opened", 110));
+      played(health, "direct", 110);
+      expect(health.get("direct").state).toBe("suspect");
+      health.record(fromFile("b", "direct", "load-failed", 120));
+      health.record(fromFile("c", "wg:one", "load-failed", 120));
+      expect(health.get("direct").state).toBe("suspect");
+      expect(health.get("wg:one").state).toBe("ok");
+
+      // Once it would be failing, it is known-only: a stream played there from its file already.
+      health.record(attempt("b", "direct", "load-failed", 130, "wg:one"));
+      expect(health.get("direct").state).toBe("known-only");
+    });
+
+    it("say nothing about a stream loading elsewhere", () => {
+      const { health } = ledger();
+      health.record(fromFile("a", "wg:one", "opened", 100));
+      played(health, "wg:one", 100);
+      health.record(attempt("a", "direct", "load-failed", 110));
+      expect(health.get("direct").state).toBe("ok");
+    });
+
+    it("leave the path once a session opens there by a stream's identifier, or the path goes down", () => {
+      const { health } = ledger();
+      health.observe(paths(true), 0);
+      failing(health);
+      played(health, "direct", 120);
+      health.record(attempt("c", "direct", "opened", 130));
+      expect(health.get("direct")).toEqual({ state: "ok", since: 130 * SECOND, reason: null });
+      // What made it known-only went with it.
+      health.record(attempt("a", "direct", "load-failed", 200, "wg:one"));
+      health.record(attempt("b", "direct", "load-failed", 210, "wg:one"));
+      expect(health.get("direct").state).toBe("failing");
+
+      played(health, "direct", 220);
+      health.observe(paths(false), 230 * SECOND);
+      health.observe(paths(true), 240 * SECOND);
+      expect(health.get("direct").state).toBe("ok");
+      played(health, "direct", 250);
+      health.record(attempt("a", "direct", "load-failed", 300, "wg:one"));
+      health.record(attempt("b", "direct", "load-failed", 310, "wg:one"));
+      expect(health.get("direct").state).toBe("known-only");
+    });
+
+    it("count for nothing while the path is down", () => {
+      const { health } = ledger();
+      health.observe(paths(true), 0);
+      failing(health);
+      health.observe(paths(false), 115 * SECOND);
+      played(health, "direct", 120);
+      health.observe(paths(true), 125 * SECOND);
+      health.record(attempt("a", "direct", "load-failed", 200, "wg:one"));
+      health.record(attempt("b", "direct", "load-failed", 210, "wg:one"));
+      expect(health.get("direct").state).toBe("failing");
     });
   });
 

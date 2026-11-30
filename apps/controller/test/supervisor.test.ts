@@ -18,7 +18,7 @@ import { ControllerMetrics } from "../src/metrics.ts";
 import type { SessionOpens } from "../src/session-opens.ts";
 import type { FailureReport, SharedEngines } from "../src/shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "../src/standby.ts";
-import type { StreamConfig, StreamStore } from "../src/stream-store.ts";
+import type { KeptTransportFile, StreamConfig, StreamStore } from "../src/stream-store.ts";
 import { MoveSlots } from "../src/stream-paths.ts";
 import { StreamSupervisor, type SupervisorSettings } from "../src/supervisor.ts";
 
@@ -97,6 +97,8 @@ const stream: StreamConfig = {
 interface Fakes {
   /** The infohash the engine's stats say the session plays. */
   infohash?: string;
+  /** The stream's kept transport file, in the store. */
+  transportFile?: KeptTransportFile;
   /** Engines handed out by `create`, in order (the last one repeats). */
   created?: EngineHandle[];
   /** Fails the first session start, like an engine that dies right away. */
@@ -191,12 +193,20 @@ interface Hold {
   stats?: Map<string, Promise<unknown>>;
 }
 
-/** Tries to open a session that count for nothing, on paths where sessions start as `health` says. */
-function opensWith(health: Readonly<Record<string, StartHealthState>>): SessionOpens {
+/**
+ * Tries to open a session that count for nothing, on paths where sessions start as `health` says;
+ * an engine is on the path the gateway was last told (`assigned`).
+ */
+function opensWith(health: Readonly<Record<string, StartHealthState>>, assigned: readonly PathAssignment[]) {
+  const startHealth = (path: string | undefined): StartHealthState =>
+    path === undefined ? "ok" : (health[path] ?? "ok");
   return {
     run: async (_open: unknown, attempt: () => Promise<unknown>) => attempt(),
     tookOver: () => undefined,
-    startHealth: (path: string) => health[path] ?? "ok",
+    startHealth,
+    // As the real one on a path that is not ok: a stream with a kept transport file opens from it first.
+    lookupMayFail: (engine: { ip: string }) =>
+      startHealth(assigned.findLast(({ ip }) => ip === engine.ip)?.path) !== "ok",
   } as unknown as SessionOpens;
 }
 
@@ -261,6 +271,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   let sessions = 0;
   const stopped: string[] = [];
   const transportFileAsks: { baseUrl: string; infohash: string }[] = [];
+  const fileOpens: string[] = [];
   const ace = {
     startSession: async (baseUrl: string) => {
       if (fakes.hangSessions === true) {
@@ -302,6 +313,14 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     transportFile: (baseUrl: string, infohash: string) => {
       transportFileAsks.push({ baseUrl, infohash });
       return Promise.resolve("QWNlU3RyZWFtVHJhbnNwb3J0AAI=");
+    },
+    startSessionFromFile: (baseUrl: string) => {
+      fileOpens.push(baseUrl);
+      return Promise.resolve({
+        playbackUrl: `${baseUrl}/play-file`,
+        statUrl: `${baseUrl}/stat-file`,
+        commandUrl: `${baseUrl}/cmd-file`,
+      });
     },
   } as unknown as AcestreamClient;
   // The source a path move asked the transcoder to cut over to, and the one it plays from.
@@ -450,6 +469,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.ownEngine !== undefined && { ownEngine: fakes.ownEngine }),
     ...(fakes.savedSession !== undefined && { session: fakes.savedSession }),
     ...(fakes.lastFrameAt !== undefined && { lastFrameAt: fakes.lastFrameAt }),
+    ...(fakes.transportFile !== undefined && { transportFile: fakes.transportFile }),
   };
   const store = {
     get: () => saved,
@@ -476,7 +496,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.shared !== undefined && { shared: fakes.shared }),
     ...(fakes.standbyStarts !== undefined && { standbyStarts: fakes.standbyStarts }),
     ...(fakes.startHealth !== undefined && {
-      opens: opensWith(fakes.startHealth),
+      opens: opensWith(fakes.startHealth, assigned),
       canaryChecks: () => fakes.canaryChecks?.on !== false,
     }),
     sharedEngines: () => fakes.sharing?.on === true,
@@ -509,6 +529,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     readers,
     updates,
     transportFileAsks,
+    fileOpens,
     saved: () => saved,
     real,
     metrics,
@@ -4038,6 +4059,31 @@ describe("a path that can't start streams", () => {
     await fake.instance.tick();
     expect(fake.instance.path).toBe("wg:a");
     expect(fake.assigned).toEqual([{ ip: engine.ip, path: "wg:a" }]);
+  });
+
+  test("a stream that has a kept transport file starts on it from the file, which needs no lookup", async () => {
+    const transportFile = { infohash: "c".repeat(40), data: "QUJD", keptAt: "2026-11-30T12:00:00.000Z" };
+    for (const state of ["failing", "known-only"] as const) {
+      const fake = supervisor([direct, vpn], {
+        startHealth: { direct: state },
+        favourite: { path: "direct" },
+        transportFile,
+      });
+      await fake.instance.tick();
+      expect(fake.instance.path).toBe("direct");
+      expect(fake.fileOpens).toEqual([engine.baseUrl]);
+      expect(fake.sessions()).toBe(0);
+      expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play-file`]);
+    }
+    // Where the lookup works, it opens by its identifier: the engine looks the content up afresh.
+    const ok = supervisor([direct, vpn], { startHealth: {}, favourite: { path: "direct" }, transportFile });
+    await ok.instance.tick();
+    expect(ok.fileOpens).toEqual([]);
+    expect(ok.sessions()).toBe(1);
+    // Without one, known-only is as failing.
+    const without = supervisor([direct, vpn], { startHealth: { direct: "known-only" }, favourite: { path: "direct" } });
+    await without.instance.tick();
+    expect(without.instance.path).toBe("wg:a");
   });
 
   test("a new stream still starts on it while it only may not start streams", async () => {

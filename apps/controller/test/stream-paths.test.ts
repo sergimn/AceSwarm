@@ -117,6 +117,7 @@ function withStartHealth(
   health: Record<string, StartHealthState>,
   all: PathStatus[],
   canaryChecks: (path: string) => boolean = () => true,
+  opensFromFile = false,
 ): StreamPaths {
   return new StreamPaths({
     paths: () => all,
@@ -124,6 +125,7 @@ function withStartHealth(
     favouritePath: () => "direct",
     startHealth: (id) => health[id] ?? "ok",
     canaryChecks,
+    opensFromFile: () => opensFromFile,
     strategy: "sticky-best",
     logger: createLogger("test", "silent"),
   });
@@ -172,6 +174,26 @@ describe("a path that can't start streams", () => {
     expect(streamPaths.forStart(null, 0)).toBe("direct");
     expect(streamPaths.switchTarget("direct")).toBe("wg:a");
     expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a"]);
+  });
+
+  it("is chosen like any other by a stream that opens from its kept transport file, which needs no lookup", () => {
+    for (const state of ["failing", "known-only"] as const) {
+      const streamPaths = withStartHealth({ direct: state }, all, () => true, true);
+      expect(streamPaths.failing("direct")).toBe(false);
+      expect(streamPaths.avoided("direct")).toBe(false);
+      expect(streamPaths.forStart(null, 0)).toBe("direct");
+      expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
+      expect(streamPaths.favourite()).toBe("direct");
+      expect(streamPaths.canSwitch("direct", 0, 300_000)).toBe(false);
+    }
+  });
+
+  it("starts only streams with a kept transport file while it is known-only: one without is kept off it", () => {
+    const streamPaths = withStartHealth({ direct: "known-only" }, all);
+    expect(streamPaths.failing("direct")).toBe(true);
+    expect(streamPaths.avoided("direct")).toBe(true);
+    expect(streamPaths.forStart(null, 0)).toBe("wg:a");
+    expect(streamPaths.standbyCandidates("wg:a")).toEqual(["wg:b"]);
   });
 
   it("is left by a stream that stalls there without waiting for the dwell time, when another path can start streams", () => {

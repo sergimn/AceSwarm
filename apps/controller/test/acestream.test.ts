@@ -100,3 +100,57 @@ describe("AcestreamClient.transportFile", () => {
     );
   });
 });
+
+describe("AcestreamClient.startSessionFromFile", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("hands the engine the file as a data: URL, which it opens without a lookup", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(
+        Response.json({
+          response: {
+            playback_url: "http://engine/play",
+            stat_url: "http://engine/stat",
+            command_url: "http://engine/cmd",
+          },
+          error: null,
+        }),
+      );
+    });
+    // "+", "/" and "=" are base64's own: they must reach the engine as they are.
+    const file = "QWNl+U3Ry/ZWFt==";
+    await expect(new AcestreamClient().startSessionFromFile("http://engine:6878", file, "p1")).resolves.toEqual({
+      playbackUrl: "http://engine/play",
+      statUrl: "http://engine/stat",
+      commandUrl: "http://engine/cmd",
+    });
+    const url = new URL(asked[0] ?? "");
+    expect(url.pathname).toBe("/ace/getstream");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      url: `data:application/octet-stream;base64,${file}`,
+      format: "json",
+      pid: "p1",
+    });
+  });
+
+  it("fails without the request, which holds the file, when the engine doesn't answer or answers badly", async () => {
+    const file = "QUJD".repeat(500);
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("connect ECONNREFUSED")));
+    const refused = await new AcestreamClient().startSessionFromFile("http://engine:6878", file, "p1").catch(String);
+    expect(refused).toBe("EngineError: start session from a transport file: no usable answer from the engine");
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("URI Too Long", { status: 414 })));
+    const tooLong = await new AcestreamClient().startSessionFromFile("http://engine:6878", file, "p1").catch(String);
+    expect(tooLong).toBe("EngineError: start session from a transport file: the engine answered HTTP 414");
+  });
+
+  it("fails with the engine's words when it refuses the file", async () => {
+    answer({ response: null, error: "failed to analyze content" });
+    await expect(new AcestreamClient().startSessionFromFile("http://engine:6878", "QUJD", "p1")).rejects.toThrow(
+      "start session: failed to analyze content",
+    );
+  });
+});

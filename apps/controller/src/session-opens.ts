@@ -3,7 +3,7 @@ import type { Logger } from "@aceswarm/shared/logger";
 import { EngineError, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
-import { PathStartHealth, type OpenResult } from "./path-start-health.ts";
+import { PathStartHealth, type OpenResult, type OpenVia } from "./path-start-health.ts";
 
 /**
  * What a session is opened for: a stream's start or restart, a standby, a move to another engine,
@@ -18,6 +18,8 @@ export interface SessionOpen {
   aceId: string;
   engine: Pick<EngineHandle, "containerId" | "ip">;
   by: OpenBy;
+  /** How the session is asked for; by the stream's identifier when not said. */
+  via?: OpenVia;
   /** A failure to load the content here, while the stream loads elsewhere, settles that the path fails (see `OpenAttempt`). */
   decisive?: boolean;
 }
@@ -37,6 +39,13 @@ const LOAD_FAILED = "failed to load content";
 
 /** Engines whose loaded contents are remembered; the oldest is forgotten past this. */
 const REMEMBERED_ENGINES = 256;
+
+/**
+ * How long, after a stream that could not load its content on a path by its identifier played
+ * there from its kept transport file, with no open by an identifier there since, sessions there
+ * open from a kept transport file first (see `SessionOpens.lookupMayFail`).
+ */
+export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
 
 /**
  * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
@@ -59,7 +68,8 @@ export function failedOpenResult(error: unknown): OpenResult {
  * for it. An engine that already loaded the content (in the same container, which a restart keeps)
  * opens another session of it without the content lookup, also on a path where the lookup is
  * blocked. Such an open still counts in the metrics, but says nothing about the path, nor that the
- * stream loads there.
+ * stream loads there. Neither does an open from a stream's kept transport file, which needs no
+ * lookup either: it shows that such streams start on the path (`known-only`, see `PathStartHealth`).
  */
 export class SessionOpens {
   private readonly deps: SessionOpensDeps;
@@ -67,6 +77,11 @@ export class SessionOpens {
   private readonly health: PathStartHealth;
   /** The contents each engine container opened a session of, by container id, oldest engine first. */
   private readonly loaded = new Map<string, Set<string>>();
+  /**
+   * When a stream last played on each path from its kept file after it could not load its content
+   * there by its identifier, until a session opens there by an identifier.
+   */
+  private readonly lookupFailedAt = new Map<string, number>();
 
   constructor(deps: SessionOpensDeps) {
     this.deps = deps;
@@ -120,6 +135,46 @@ export class SessionOpens {
   /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
   observe(paths: readonly PathStatus[]): void {
     this.health.observe(paths, this.now());
+    for (const path of this.lookupFailedAt.keys()) {
+      if (paths.every(({ id, up }) => id !== path || !up)) {
+        this.lookupFailedAt.delete(path);
+      }
+    }
+  }
+
+  /**
+   * A stream played on the engine's path from a session opened from its kept transport file;
+   * `afterFailedLookup` when the engine could not load its content there by its identifier just
+   * before. It shows that streams with a kept file start there (see `PathStartHealth`), and in
+   * the second case, that the lookup fails there and not the content.
+   */
+  playedFromFile(engine: Pick<EngineHandle, "ip">, afterFailedLookup: boolean): void {
+    const path = this.deps.enginePath(engine.ip);
+    if (path === undefined) {
+      return;
+    }
+    const now = this.now();
+    this.health.playedFromFile(path, now);
+    if (afterFailedLookup) {
+      this.lookupFailedAt.set(path, now);
+    }
+  }
+
+  /**
+   * The content lookup may fail on the engine's path, as far as the tries tell: the path is not
+   * `ok`, or within `LOOKUP_FAILED_HOLD_MS` a stream played there from its kept transport file
+   * after it could not load its content there by its identifier, with no session opening there by
+   * an identifier since. It only decides which way a stream with a kept file opens first (see
+   * `StreamRecord.openSession`).
+   */
+  lookupMayFail(engine: Pick<EngineHandle, "ip">): boolean {
+    const path = this.deps.enginePath(engine.ip);
+    if (path === undefined) {
+      return false;
+    }
+    const failedAt = this.lookupFailedAt.get(path);
+    const failedLately = failedAt !== undefined && this.now() - failedAt < LOOKUP_FAILED_HOLD_MS;
+    return failedLately || this.startHealth(path) !== "ok";
   }
 
   /** Whether sessions start on the path, as far as the tries tell; `ok` for one nothing was tried on. */
@@ -161,16 +216,18 @@ export class SessionOpens {
     attempt: { startedAt: number; hadContent: boolean },
   ): void {
     const endedAt = this.now();
-    this.deps.metrics.opens.inc({ path, result, by: open.by });
+    const via = open.via ?? "id";
+    this.deps.metrics.opens.inc({ path, result, by: open.by, via });
     if (result === "opened" && attempt.hadContent) {
       return;
     }
-    if (result === "opened") {
+    if (result === "opened" && via === "id") {
+      this.lookupFailedAt.delete(path);
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);
     }
     const playingOn = this.deps.playingOn(open.stream);
     const { startedAt } = attempt;
     const decisive = open.decisive === true;
-    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive });
+    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive, via });
   }
 }

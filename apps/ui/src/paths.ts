@@ -44,6 +44,11 @@ export function formatStartHealth(
   if (path.startHealth === "failing") {
     return lasted === undefined ? "can't start new streams" : `can't start new streams, for ${lasted}`;
   }
+  // Streams with a kept transport file start there: one that played before, on an engine that looked it up.
+  if (path.startHealth === "known-only") {
+    const text = "starts only streams that played before";
+    return lasted === undefined ? text : `${text}, for ${lasted}`;
+  }
   // Since the first stream that couldn't start here: its next failures don't make it newer.
   return lasted === undefined ? "may not start new streams" : `may not start new streams, for ${lasted}`;
 }

@@ -67,8 +67,8 @@ export class StreamSupervisor {
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
     this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway: this.engines.gateway });
     const { paths, pathAllowed, pathLoad, favouritePath, canaryChecks, settings } = deps;
-    const startHealth = (path: string) => deps.opens?.startHealth(path) ?? "ok";
-    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks };
+    const { startHealth, opensFromFile } = this.record;
+    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks, opensFromFile };
     this.paths = new StreamPaths({ ...pathDeps, strategy: settings.pathStrategy, logger: this.logger });
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? sleep;
@@ -508,7 +508,7 @@ export class StreamSupervisor {
     // here: the old engine goes once the commit is done, and a poll would hold that up.
     this.stats = undefined;
     this.peers = undefined;
-    await this.record.playback.save(moved.session);
+    await this.record.movedTo(moved.session);
     this.attemptStartedAt = this.now();
     await this.record.persistPath(target);
     if (switchingPath) {

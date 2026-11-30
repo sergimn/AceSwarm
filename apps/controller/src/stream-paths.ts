@@ -2,6 +2,7 @@ import type { PathStatus, PathStrategyName, StartHealthState } from "@aceswarm/s
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Health } from "./health.ts";
 import { initialPath, pathScore, rememberHealth, switchTarget, type PathMemory } from "./path-selector.ts";
+import { lookupFails } from "./path-start-health.ts";
 
 export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
@@ -16,6 +17,8 @@ export interface StreamPathsDeps {
   startHealth?: ((path: string) => StartHealthState) | undefined;
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
   canaryChecks?: ((path: string) => boolean) | undefined;
+  /** The stream's next session can open from its kept transport file (see `StreamRecord.opensFromFile`). */
+  opensFromFile?: (() => boolean) | undefined;
   strategy: PathStrategyName;
   logger: Logger;
 }
@@ -27,7 +30,10 @@ export interface StreamPathsDeps {
  * A path that is up but can't start streams (`failing`: engines there could not load the content
  * of streams that load on another path) is left out of every choice that needs a new session
  * there (see `avoided`): a start, a path switch, a standby and the favourite path. A stream that
- * plays there plays on.
+ * plays there plays on. So is a path that starts only streams with a kept transport file
+ * (`known-only`), for a stream without one. A stream whose next session can open from its kept file
+ * needs no lookup there (it opens from the file first on such a path), and uses both like any other
+ * path.
  */
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
@@ -56,9 +62,9 @@ export class StreamPaths {
     return this.deps.startHealth?.(path) ?? "ok";
   }
 
-  /** The path can't start streams: a new session there can't load its content. */
+  /** The path can't start the stream: a new session of it there can't load its content. */
   failing(path: string | null): boolean {
-    return path !== null && this.startHealth(path) === "failing";
+    return path !== null && lookupFails(this.startHealth(path)) && this.deps.opensFromFile?.() !== true;
   }
 
   /**

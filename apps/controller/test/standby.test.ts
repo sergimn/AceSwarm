@@ -155,6 +155,23 @@ test("a path given up while it could not start streams gets a new standby once i
   expect(created()).toBe(tried + 1);
 });
 
+test("a path given up while it started only streams with a kept transport file gets a new standby once it starts any", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { wg: "ok" | "known-only" } = { wg: "ok" };
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: failed to load content")),
+    startHealth: () => health.wg,
+  });
+  await check(blocked, 40);
+  const tried = created();
+  health.wg = "known-only";
+  await check(blocked, 2);
+  expect(created()).toBe(tried);
+  health.wg = "ok";
+  await check(context(["wg:a"], { startHealth: () => health.wg }), 2);
+  expect(created()).toBe(tried + 1);
+});
+
 test("a path given up gets one more round once it can start streams again, however often its state changes", async () => {
   const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
   const health: { wg: "ok" | "suspect" | "failing" } = { wg: "ok" };
