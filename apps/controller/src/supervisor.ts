@@ -67,7 +67,8 @@ export class StreamSupervisor {
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
     this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway: this.engines.gateway });
     const { paths, pathAllowed, pathLoad, favouritePath, settings } = deps;
-    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, strategy: settings.pathStrategy };
+    const startHealth = (path: string) => deps.opens?.startHealth(path) ?? "ok";
+    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, strategy: settings.pathStrategy };
     this.paths = new StreamPaths({ ...pathDeps, logger: this.logger });
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? sleep;
@@ -472,10 +473,11 @@ export class StreamSupervisor {
       reason += "; replacing the shared engine";
     }
     // A dead path cannot be fixed by restarting things locally: leave it, without waiting for the
-    // ladder to reach a path switch. The delay above still applies, so a move that keeps failing
-    // doesn't create and remove an engine on every tick.
-    if (this.paths.isDown(this.stream.path) && this.canSwitchPath()) {
-      await this.runAction("switch-path", `${reason}; path ${this.stream.path ?? "?"} is down`);
+    // ladder to reach a path switch (see `leaveNow`). The delay above still applies, so a move that
+    // keeps failing doesn't create and remove an engine on every tick.
+    const leave = this.paths.leaveNow(this.stream.path, decision.action);
+    if (leave !== undefined && this.canSwitchPath()) {
+      await this.runAction("switch-path", `${reason}; path ${this.stream.path ?? "?"} ${leave}`);
       return;
     }
     await this.runAction(decision.action, reason);

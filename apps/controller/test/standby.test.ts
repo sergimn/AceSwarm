@@ -131,3 +131,38 @@ test("the standby on the worst path goes for the favourite path's when every pat
   expect(paths()).toEqual(["wg:a", "wg:fav"]);
   expect(removed).toEqual(["c3"]);
 });
+
+test("a path given up while it could not start streams gets a new standby once it can", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { wg: "ok" | "suspect" | "failing" } = { wg: "suspect" };
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: failed to load content")),
+    startHealth: () => health.wg,
+  });
+  await check(blocked, 40);
+  // Its standbys could not load the content there, round after round: the path is given up.
+  const tried = created();
+  expect(tried).toBeGreaterThan(1);
+  await check(blocked, 10);
+  expect(created()).toBe(tried);
+
+  // It can't start streams, then a canary finds it can again: the next check tries it again.
+  health.wg = "failing";
+  await check(blocked, 2);
+  expect(created()).toBe(tried);
+  health.wg = "ok";
+  await check(context(["wg:a"], { startHealth: () => health.wg }), 2);
+  expect(created()).toBe(tried + 1);
+});
+
+test("a path given up while it started streams stays given up", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: empty response")),
+    startHealth: () => "ok",
+  });
+  await check(blocked, 40);
+  const tried = created();
+  await check(context(["wg:a"], { startHealth: () => "ok" }), 5);
+  expect(created()).toBe(tried);
+});

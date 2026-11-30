@@ -1,5 +1,6 @@
 /** What a stream's hot standbys need and are told (see `StreamStandbys` in `standby.ts`, which uses them). */
 
+import type { StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { AcestreamClient, EngineSession } from "./acestream.ts";
 import type { NetgwClient, TranscoderClient } from "./clients.ts";
@@ -81,6 +82,8 @@ export interface StandbyContext {
   /** Whether the stream may use the path at all: the gateway has it, and the policy allows it. */
   usable: (path: string) => boolean;
   up: (path: string) => boolean;
+  /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
+  startHealth?: (path: string) => StartHealthState;
   /**
    * The stream played lately (see `StreamFailover`): only then do standbys start or start again.
    * Otherwise they go, since a broadcast that is off for hours would only make them churn.

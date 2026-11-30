@@ -7,6 +7,7 @@ import type {
   PipelineStatus,
   StandbyReaderStatus,
   StandbySource,
+  StartHealthState,
 } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -14,6 +15,7 @@ import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import { EngineGoneError, type EngineHandle, type EngineManager, type OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
+import type { SessionOpens } from "../src/session-opens.ts";
 import type { FailureReport, SharedEngines } from "../src/shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "../src/standby.ts";
 import type { StreamConfig, StreamStore } from "../src/stream-store.ts";
@@ -153,6 +155,8 @@ interface Fakes {
   hotStandby?: { on: boolean };
   standby?: Partial<StandbySettings>;
   /** The favourite path from the settings (none by default); a test can change it. */
+  /** Whether sessions start on each path (`ok` for one it doesn't name); no count of the tries without it. */
+  startHealth?: Record<string, StartHealthState>;
   favourite?: { path: string | null };
   /** Slots shared by every stream's starting standbys. */
   standbyStarts?: MoveSlots;
@@ -183,6 +187,15 @@ interface Hold {
 }
 
 /** A supervisor whose dependencies are fakes; `paths` is what the gateway reports. */
+/** Tries to open a session that count for nothing, on paths where sessions start as `health` says. */
+function opensWith(health: Readonly<Record<string, StartHealthState>>): SessionOpens {
+  return {
+    run: async (_open: unknown, attempt: () => Promise<unknown>) => attempt(),
+    tookOver: () => undefined,
+    startHealth: (path: string) => health[path] ?? "ok",
+  } as unknown as SessionOpens;
+}
+
 function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   const assigned: PathAssignment[] = [];
   const unassigned: string[] = [];
@@ -444,6 +457,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.spareSlots !== undefined && { spareSlots: fakes.spareSlots }),
     ...(fakes.shared !== undefined && { shared: fakes.shared }),
     ...(fakes.standbyStarts !== undefined && { standbyStarts: fakes.standbyStarts }),
+    ...(fakes.startHealth !== undefined && { opens: opensWith(fakes.startHealth) }),
     sharedEngines: () => fakes.sharing?.on === true,
     hotStandby: () => fakes.hotStandby?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
@@ -3956,5 +3970,46 @@ describe("the timer that observes a long step", () => {
     session.open();
     vi.useRealTimers();
     await stopping;
+  });
+});
+
+describe("a path that can't start streams", () => {
+  const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
+
+  test("a new stream starts on another path, the favourite though it is", async () => {
+    const fake = supervisor([direct, vpn], { startHealth: { direct: "failing" }, favourite: { path: "direct" } });
+    await fake.instance.tick();
+    expect(fake.instance.path).toBe("wg:a");
+    expect(fake.assigned).toEqual([{ ip: engine.ip, path: "wg:a" }]);
+  });
+
+  test("a new stream still starts on it while it only may not start streams", async () => {
+    const fake = supervisor([direct, vpn], { startHealth: { direct: "suspect" } });
+    await fake.instance.tick();
+    expect(fake.instance.path).toBe("direct");
+  });
+
+  test("a stream that stalls there moves to another path where its engine would have restarted", async () => {
+    const health: Record<string, StartHealthState> = {};
+    const fake = supervisor([direct, vpn], { created: [main, own(2)], startHealth: health, handover: "delivers" });
+    await fake.instance.tick();
+    expect(fake.instance.path).toBe("direct");
+    health["direct"] = "failing";
+    // The ladder's first two steps restart the pipeline, with a session of a content the engine has.
+    await stallAndRecover(fake, 3);
+    expect(fake.restarted).toEqual([]);
+    expect(fake.instance.path).toBe("wg:a");
+    expect(await pathSwitches(fake)).toEqual([{ stream: "s1", from: "direct", to: "wg:a", value: 1 }]);
+  });
+
+  test("a stream that stalls there restarts its engine as before when no other path can start streams", async () => {
+    const health: Record<string, StartHealthState> = {};
+    const fake = supervisor([direct, vpn], { startHealth: health });
+    await fake.instance.tick();
+    health["direct"] = "failing";
+    health["wg:a"] = "failing";
+    await stallAndRecover(fake, 3);
+    expect(fake.restarted).toEqual([engine.containerId]);
+    expect(fake.instance.path).toBe("direct");
   });
 });

@@ -1,7 +1,8 @@
-import type { PathStatus, PathStrategyName } from "@aceswarm/shared/api-types";
+import type { PathStatus, PathStrategyName, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Health } from "./health.ts";
 import { initialPath, pathScore, rememberHealth, switchTarget, type PathMemory } from "./path-selector.ts";
+import type { RecoveryAction } from "./recovery.ts";
 
 export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
@@ -12,6 +13,8 @@ export interface StreamPathsDeps {
   pathLoad: () => ReadonlyMap<string, number>;
   /** The favourite path from the settings, or null for none. */
   favouritePath?: (() => string | null) | undefined;
+  /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
+  startHealth?: ((path: string) => StartHealthState) | undefined;
   strategy: PathStrategyName;
   logger: Logger;
 }
@@ -19,6 +22,11 @@ export interface StreamPathsDeps {
 /**
  * The network paths one stream may use and its choice among them: the gateway's paths minus the
  * ones the network policy turns off, scored with the stream's own history on each of them.
+ *
+ * A path that is up but can't start streams (`failing`: engines there could not load the content
+ * of streams that load on another path) is left out of every choice that needs a new session
+ * there: a start, a path switch, a standby and the favourite path, as long as another path that
+ * is up can start streams. A stream that plays there plays on.
  */
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
@@ -40,6 +48,33 @@ export class StreamPaths {
   /** The gateway's paths that the policy lets the stream use. */
   usable(): PathStatus[] {
     return this.deps.paths().filter((path) => this.allowed(path.id));
+  }
+
+  /** Whether sessions start on the path (see `PathStartHealth`). */
+  startHealth(path: string): StartHealthState {
+    return this.deps.startHealth?.(path) ?? "ok";
+  }
+
+  /** The path can't start streams: a new session there can't load its content. */
+  failing(path: string | null): boolean {
+    return path !== null && this.startHealth(path) === "failing";
+  }
+
+  /** The stream is on a path that can't start streams, and another one it may use is up and can. */
+  shouldLeave(current: string | null): boolean {
+    return (
+      this.failing(current) && this.usable().some((path) => path.up && path.id !== current && !this.failing(path.id))
+    );
+  }
+
+  /**
+   * The paths the stream may use for a new session: those that can start streams, or every one
+   * when none that is up can. A path that can't is still better than waiting with nothing.
+   */
+  private startable(): PathStatus[] {
+    const usable = this.usable();
+    const starting = usable.filter((path) => !this.failing(path.id));
+    return starting.some((path) => path.up) ? starting : usable;
   }
 
   /** The gateway's paths are known, but none that the stream may use is up. */
@@ -79,23 +114,25 @@ export class StreamPaths {
   }
 
   /**
-   * The favourite path, while the stream may move to it: the gateway has it, the policy allows it
-   * and it is up. Undefined otherwise, and with no favourite.
+   * The favourite path, while the stream may move to it: the gateway has it, the policy allows it,
+   * it is up, and it can start streams (or no path that is up can). Undefined otherwise, and with
+   * no favourite.
    */
   favourite(): string | undefined {
     const favourite = this.deps.favouritePath?.() ?? null;
-    return this.usable().find((path) => path.up && path.id === favourite)?.id;
+    return this.startable().find((path) => path.up && path.id === favourite)?.id;
   }
 
   /**
-   * The paths a stream on `current` keeps standbys on: the other ones it may use that are up, best
-   * first (the gateway's probes and the stream's own history on each, as for a path switch). The
-   * favourite path comes before the others, whatever its score: the stream is to move there.
+   * The paths a stream on `current` keeps standbys on: the other ones it may use that are up and
+   * can start streams, best first (the gateway's probes and the stream's own history on each, as
+   * for a path switch). The favourite path comes before the others, whatever its score: the stream
+   * is to move there.
    */
   standbyCandidates(current: string | null): string[] {
     const favourite = this.favourite();
     return this.usable()
-      .filter((path) => path.up && path.id !== current)
+      .filter((path) => path.up && path.id !== current && !this.failing(path.id))
       .map((path) => ({ id: path.id, score: path.id === favourite ? Infinity : pathScore(path, this.memory) }))
       .toSorted((a, b) => b.score - a.score)
       .map(({ id }) => id);
@@ -106,14 +143,31 @@ export class StreamPaths {
     return path !== null && this.known && this.deps.paths().find((candidate) => candidate.id === path)?.up !== true;
   }
 
-  /** Another path the stream may use is up. */
-  hasAlternative(current: string | null): boolean {
-    return this.usable().some((path) => path.up && path.id !== current);
+  /**
+   * Why a stream that stalls on `current` leaves it now instead of taking the ladder's `step` there:
+   * the path is down, or it can't start streams and the step is an engine restart, whose new engine
+   * (or new session of a shared one) would need the content lookup there. Undefined otherwise.
+   */
+  leaveNow(current: string | null, step: RecoveryAction): string | undefined {
+    if (this.isDown(current)) {
+      return "is down";
+    }
+    return step === "restart-engine" && this.shouldLeave(current) ? "can't start new streams" : undefined;
   }
 
-  /** The stream may leave `current`: another path is up, and it stayed long enough or `current` is down. */
+  /** Another path the stream may use is up, and can start streams if one that is up can. */
+  hasAlternative(current: string | null): boolean {
+    return this.startable().some((path) => path.up && path.id !== current);
+  }
+
+  /**
+   * The stream may leave `current`: another path is up, and it stayed long enough, or `current` is
+   * down, or can't start streams while the other can.
+   */
   canSwitch(current: string | null, sinceSwitchMs: number, minDwellMs: number): boolean {
-    return this.hasAlternative(current) && (sinceSwitchMs >= minDwellMs || this.isDown(current));
+    return (
+      this.hasAlternative(current) && (sinceSwitchMs >= minDwellMs || this.isDown(current) || this.shouldLeave(current))
+    );
   }
 
   /**
@@ -124,7 +178,7 @@ export class StreamPaths {
   forStart(remembered: string | null, failures: number): string | undefined {
     const preferred = initialPath({
       strategy: this.deps.strategy,
-      paths: this.usable(),
+      paths: this.startable(),
       memory: this.memory,
       load: this.deps.pathLoad(),
       remembered,
@@ -145,7 +199,7 @@ export class StreamPaths {
 
   /** Where a failing stream should move (see `switchTarget`); undefined when no other path is up. */
   switchTarget(current: string): string | undefined {
-    return switchTarget({ strategy: this.deps.strategy, paths: this.usable(), memory: this.memory, current });
+    return switchTarget({ strategy: this.deps.strategy, paths: this.startable(), memory: this.memory, current });
   }
 }
 

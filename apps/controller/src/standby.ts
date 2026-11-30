@@ -41,8 +41,14 @@ export class StreamStandbys {
   private readonly standbys = new Map<string, StandbyEngine>();
   /** Standbys that went and are not removed yet (some wait for their start to end). */
   private readonly leaving = new Set<StandbyEngine>();
-  /** Failed standbys per path, when the path may get a new one, and why the last one failed. */
-  private readonly pathRetries = new Map<string, { failures: number; retryAt: number; reason: string }>();
+  /**
+   * Failed standbys per path, when the path may get a new one, why the last one failed, and whether
+   * sessions did not start on the path since (`forgetPathRetries`).
+   */
+  private readonly pathRetries = new Map<
+    string,
+    { failures: number; retryAt: number; reason: string; notStarting?: boolean }
+  >();
   /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
   private wanted = false;
   private readonly running = new Set<Promise<void>>();
@@ -419,7 +425,8 @@ export class StreamStandbys {
 
   /**
    * A path that went down, or a stream that moved, gives every path a new chance. So does making a
-   * path the favourite, for that path.
+   * path the favourite, for that path, and a path that starts streams again after its standbys
+   * failed while it did not (see `PathStartHealth`): they could not load the content there.
    */
   private forgetPathRetries(context: StandbyContext): void {
     if (context.favourite !== this.lastFavourite) {
@@ -433,9 +440,12 @@ export class StreamStandbys {
       this.pathRetries.clear();
       return;
     }
-    for (const path of this.pathRetries.keys()) {
-      if (!context.up(path)) {
+    for (const [path, retry] of this.pathRetries) {
+      const starts = (context.startHealth?.(path) ?? "ok") === "ok";
+      if (!context.up(path) || (starts && retry.notStarting === true)) {
         this.pathRetries.delete(path);
+      } else if (!starts) {
+        retry.notStarting = true;
       }
     }
   }

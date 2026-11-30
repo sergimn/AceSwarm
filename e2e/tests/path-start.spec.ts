@@ -37,6 +37,8 @@ const run = {
   playingId: "",
   /** The stream added during the block, which plays on the VPN. */
   vpnId: "",
+  /** The stream added once the direct path can't start streams, which starts on the VPN. */
+  laterId: "",
   /** What the canary counted on the direct path before the block (earlier specs may have counted). */
   canary: { opened: 0, loadFailed: 0, opens: 0, loadFailures: 0 },
   recoveries: 0,
@@ -50,7 +52,7 @@ async function patchSettings(request: APIRequestContext, data: Record<string, st
 test.beforeAll(async ({ request }) => {
   setDirectLookupBlocked(false);
   await resetStack(request);
-  run.broadcasts = await broadcasts(2);
+  run.broadcasts = await broadcasts(3);
 });
 
 test.afterAll(async ({ request }) => {
@@ -304,6 +306,26 @@ test("a canary engine can't load the VPN stream's content on the direct path eit
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
 });
 
+test("a new stream added while the direct path can't start streams starts on the VPN, without trying the direct path", async ({
+  request,
+}) => {
+  test.setTimeout(300_000);
+  const loadFailures = await directOpens(request, "load-failed", "stream");
+  const stream = await addStream(request, run.broadcasts[2]!.contentId, "Added while the direct path fails");
+  run.laterId = stream.id;
+  // The direct path is the favourite, but it can't start streams: the stream goes to the VPN at
+  // once, rather than lose three minutes on two failed starts there.
+  const shown = await followUntilPlaying(request, stream.id, 180_000);
+  note(`the stream added while the direct path fails:\n${timeline(shown)}`);
+  const playing = await waitForPlaying(request, stream.id, 30_000);
+  expect(playing.path, timeline(shown)).toBe(VPN_PATH);
+  expect(
+    shown.filter(({ path }) => path === "direct"),
+    timeline(shown),
+  ).toEqual([]);
+  expect(await directOpens(request, "load-failed", "stream")).toBe(loadFailures);
+});
+
 test("once the lookup works again, the canary's next check opens a session on the direct path, which starts streams again", async ({
   request,
 }) => {
@@ -317,8 +339,9 @@ test("once the lookup works again, the canary's next check opens a session on th
   await expect.poll(async () => (await directCanary(request)).opened, { timeout: 30_000 }).toBe(run.canary.opened + 1);
   expect((await directCanary(request)).opens).toBe(run.canary.opens + 1);
 
-  // Sticky paths: the stream on the VPN stays there, and the other on the direct path.
+  // Sticky paths: the streams on the VPN stay there, and the other on the direct path.
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
+  expect((await waitForSteadyPlaying(request, run.laterId)).path).toBe(VPN_PATH);
   const playing = await waitForSteadyPlaying(request, run.playingId);
   expect(playing.path).toBe("direct");
   expect(playing.recoveries).toBe(run.recoveries);

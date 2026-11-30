@@ -1,4 +1,4 @@
-import type { PathStatus, PathView } from "@aceswarm/shared/api-types";
+import type { PathStatus, PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import { EngineError, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
@@ -120,6 +120,11 @@ export class SessionOpens {
   /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
   observe(paths: readonly PathStatus[]): void {
     this.health.observe(paths, this.now());
+  }
+
+  /** Whether sessions start on the path, as far as the tries tell; `ok` for one nothing was tried on. */
+  startHealth(path: string): StartHealthState {
+    return this.health.get(path).state;
   }
 
   /** The gateway's paths with whether sessions start on each. */
