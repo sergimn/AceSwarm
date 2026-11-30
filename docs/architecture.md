@@ -497,6 +497,7 @@ The end-to-end tests make failures for real instead of faking them:
 
 - **A swarm that dries up, or an ISP that blocks peers.** A firewall rule on the AceSwarm runner drops engine traffic to the broadcast runner.
 - **A VPN provider that went away.** A firewall rule drops the gateway's WireGuard packets to the WireGuard server.
+- **A connection that blocks Acestream's lookup servers.** A firewall rule drops the TCP connections of the gateway's direct path to anything but the other runners, so engines there keep their peers and can't load a new content.
 - **Fixed countries.** `GEOIP_STATIC` places the other runners in countries.
 
 [e2e/README.md](../e2e/README.md) describes the suite with diagrams.
