@@ -3,7 +3,7 @@ import type { Logger } from "@aceswarm/shared/logger";
 import { EngineError, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
-import { PathStartHealth, type OpenResult } from "./path-start-health.ts";
+import { PathStartHealth, type OpenResult, type OpenVia } from "./path-start-health.ts";
 
 /**
  * What a session is opened for: a stream's start or restart, a standby, a move to another engine,
@@ -18,6 +18,8 @@ export interface SessionOpen {
   aceId: string;
   engine: Pick<EngineHandle, "containerId" | "ip">;
   by: OpenBy;
+  /** How the session is asked for; by the stream's identifier when not said. */
+  via?: OpenVia;
   /** A failure to load the content here, while the stream loads elsewhere, settles that the path fails (see `OpenAttempt`). */
   decisive?: boolean;
 }
@@ -59,7 +61,8 @@ export function failedOpenResult(error: unknown): OpenResult {
  * for it. An engine that already loaded the content (in the same container, which a restart keeps)
  * opens another session of it without the content lookup, also on a path where the lookup is
  * blocked. Such an open still counts in the metrics, but says nothing about the path, nor that the
- * stream loads there.
+ * stream loads there. Neither does an open from a stream's kept transport file, which needs no
+ * lookup either: it shows that such streams start on the path (`known-only`, see `PathStartHealth`).
  */
 export class SessionOpens {
   private readonly deps: SessionOpensDeps;
@@ -161,16 +164,17 @@ export class SessionOpens {
     attempt: { startedAt: number; hadContent: boolean },
   ): void {
     const endedAt = this.now();
-    this.deps.metrics.opens.inc({ path, result, by: open.by });
+    const via = open.via ?? "id";
+    this.deps.metrics.opens.inc({ path, result, by: open.by, via });
     if (result === "opened" && attempt.hadContent) {
       return;
     }
-    if (result === "opened") {
+    if (result === "opened" && via === "id") {
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);
     }
     const playingOn = this.deps.playingOn(open.stream);
     const { startedAt } = attempt;
     const decisive = open.decisive === true;
-    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive });
+    this.health.record({ stream: open.stream, path, result, startedAt, endedAt, playingOn, decisive, via });
   }
 }

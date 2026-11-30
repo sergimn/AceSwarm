@@ -3,9 +3,11 @@ import type { PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types"
 import {
   addStream,
   docker,
+  engineContainers,
   metricValue,
   resetStack,
   snapshot,
+  streamById,
   waitForPlaying,
   waitForSteadyPlaying,
 } from "./helpers.ts";
@@ -24,7 +26,9 @@ import {
  * servers and nothing else. A stream that already plays there plays on, and a new one can't load
  * its content there. The controller notices, from the failed starts, and calls the path suspect.
  * Its canary engine then can't load the content there either, so the path can't start streams,
- * until the lookup works again and the canary's next check opens a session. See e2e/README.md.
+ * until the lookup works again and the canary's next check opens a session. A stream that played
+ * before still starts there meanwhile, from the transport file the controller kept of it, which
+ * needs no lookup: so does a standby. See e2e/README.md.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -44,7 +48,7 @@ const run = {
   recoveries: 0,
 };
 
-async function patchSettings(request: APIRequestContext, data: Record<string, string | null>): Promise<void> {
+async function patchSettings(request: APIRequestContext, data: Record<string, string | boolean | null>): Promise<void> {
   const response = await request.patch("/api/settings", { data });
   expect(response.ok(), await response.text()).toBe(true);
 }
@@ -57,7 +61,7 @@ test.beforeAll(async ({ request }) => {
 
 test.afterAll(async ({ request }) => {
   setDirectLookupBlocked(false);
-  await patchSettings(request, { favouritePath: null });
+  await patchSettings(request, { favouritePath: null, hotStandby: false });
   // What is held against the direct path stays in the controller's memory through the next spec's
   // reset: a test that failed before the canary cleared it would have canaries start there.
   await expect
@@ -136,10 +140,22 @@ async function counted(request: APIRequestContext, name: string, labels: string)
 
 /**
  * How many tries to open a session on the direct path ended so, for what: `result` is opened or
- * load-failed ("failed to load content"), `by` stream (a stream's start) or canary.
+ * load-failed ("failed to load content"), `by` stream (a stream's start), standby or canary, `via`
+ * id (the stream's identifier, which the engine looks up) or kept-file (its kept transport file).
  */
-async function directOpens(request: APIRequestContext, result: string, by: string): Promise<number> {
-  return counted(request, "aceswarm_path_session_opens_total", `path="direct",result="${result}",by="${by}"`);
+async function directOpens(request: APIRequestContext, result: string, by: string, via = "id"): Promise<number> {
+  const labels = `path="direct",result="${result}",by="${by}",via="${via}"`;
+  return counted(request, "aceswarm_path_session_opens_total", labels);
+}
+
+async function setEnabled(request: APIRequestContext, id: string, enabled: boolean): Promise<void> {
+  const response = await request.patch(`/api/streams/${id}`, { data: { enabled } });
+  expect(response.ok(), await response.text()).toBe(true);
+}
+
+/** The stream's standbys, as "<path> <state>". */
+async function standbys(request: APIRequestContext, id: string): Promise<string[]> {
+  return ((await streamById(request, id))?.standbys ?? []).map(({ path, state }) => `${path} ${state}`);
 }
 
 /** How many of the canary's checks of the direct path ended with this result. */
@@ -196,6 +212,10 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
   // Its session opened there, on an engine that had to load the content: the path starts streams.
   expect(await directOpens(request, "opened", "stream")).toBeGreaterThan(opened);
   expect((await pathView(request, "direct"))?.startHealth).toBe("ok");
+  // That engine looked the content up, so it gives the controller the transport file it got.
+  await expect
+    .poll(async () => (await streamById(request, stream.id))?.transportFileKeptAt ?? null, { timeout: 60_000 })
+    .not.toBeNull();
 
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
@@ -307,11 +327,72 @@ test("a canary engine can't load the VPN stream's content on the direct path eit
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
 });
 
+test("the stream that played on the direct path starts there again on a new engine, from its kept transport file", async ({
+  request,
+}) => {
+  test.setTimeout(420_000);
+  expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
+  const fromFile = await directOpens(request, "opened", "stream", "kept-file");
+  const loadFailures = await directOpens(request, "load-failed", "stream");
+  // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
+  await setEnabled(request, run.playingId, false);
+  await expect.poll(() => engineContainers(run.playingId), { timeout: 60_000 }).toEqual([]);
+  await setEnabled(request, run.playingId, true);
+  const shown = await followUntilPlaying(request, run.playingId, 300_000);
+  note(`the stream that played before the block, turned off and on:\n${timeline(shown)}`);
+  test.info().annotations.push({ type: "restarted during the block", description: timeline(shown) });
+
+  // The direct path is its favourite and its own, and its lookup is blocked: the engine opened the
+  // session from the file, with no lookup, and no try by the stream's identifier failed there.
+  const playing = await waitForPlaying(request, run.playingId, 30_000);
+  expect(playing.path, timeline(shown)).toBe("direct");
+  expect(
+    shown.filter(({ path }) => path !== null && path !== "direct"),
+    timeline(shown),
+  ).toEqual([]);
+  expect(await directOpens(request, "opened", "stream", "kept-file"), timeline(shown)).toBeGreaterThan(fromFile);
+  expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
+
+  // It needs no lookup, so the path still can't start a stream that has no kept file; it starts
+  // the ones that have one.
+  const direct = await pathView(request, "direct");
+  expect(direct?.up).toBe(true);
+  expect(direct?.startHealth).toBe("known-only");
+  expect(direct?.startHealthReason).toContain("kept transport file");
+  run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
+});
+
+test("a standby of the stream on the VPN starts on the direct path, from that stream's kept transport file", async ({
+  request,
+}) => {
+  test.setTimeout(420_000);
+  // Its engine on the VPN looked it up, so the controller kept its file there.
+  await expect
+    .poll(async () => (await streamById(request, run.vpnId))?.transportFileKeptAt ?? null, { timeout: 60_000 })
+    .not.toBeNull();
+  const fromFile = await directOpens(request, "opened", "standby", "kept-file");
+  await patchSettings(request, { hotStandby: true });
+  await expect
+    .poll(async () => (await standbys(request, run.vpnId)).join(", "), { timeout: 300_000, intervals: [2000] })
+    .toBe("direct hot");
+  expect(await directOpens(request, "opened", "standby", "kept-file")).toBeGreaterThan(fromFile);
+  expect((await pathView(request, "direct"))?.startHealth).toBe("known-only");
+
+  await patchSettings(request, { hotStandby: false });
+  await expect.poll(async () => standbys(request, run.vpnId), { timeout: 60_000 }).toEqual([]);
+  // The streams play on where they were.
+  expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
+  const playing = await waitForSteadyPlaying(request, run.playingId);
+  expect(playing.path).toBe("direct");
+  run.recoveries = playing.recoveries;
+});
+
 test("a new stream added while the direct path can't start streams starts on the VPN, without trying the direct path", async ({
   request,
 }) => {
   test.setTimeout(300_000);
-  expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
+  // It starts only streams that have a kept file, and this one has none yet.
+  expect((await pathView(request, "direct"))?.startHealth).toBe("known-only");
   const loadFailures = await directOpens(request, "load-failed", "stream");
   const stream = await addStream(request, run.broadcasts[2]!.contentId, "Added while the direct path fails");
   run.laterId = stream.id;

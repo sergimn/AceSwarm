@@ -4,6 +4,7 @@ import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession } from "./acestream.ts";
 import { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
+import { lookupFails } from "./path-start-health.ts";
 import { nextRecovery } from "./recovery.ts";
 import type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
 import { StandbyEngine, type StandbyEngineDeps } from "./standby-engine.ts";
@@ -428,7 +429,7 @@ export class StreamStandbys {
    * another path the favourite, for that path: a favourite that was left out for a while (down, or
    * kept off while it can't start streams) is no new one when it is back.
    *
-   * A path that could not start streams (`failing`, see `PathStartHealth`) after its standbys
+   * A path that could not start streams (`failing` or `known-only`, see `PathStartHealth`) after its standbys
    * failed gets its next round at once when it can again, once: they may have failed for that. Not
    * more, and not more rounds: one stream's content may not load there whatever the path's state
    * says, and the standbys' own failures can change it.
@@ -446,7 +447,7 @@ export class StreamStandbys {
     for (const [path, retry] of this.pathRetries) {
       if (!context.up(path)) {
         this.pathRetries.delete(path);
-      } else if (context.startHealth?.(path) === "failing") {
+      } else if (lookupFails(context.startHealth?.(path) ?? "ok")) {
         retry.wasFailing = true;
       } else if (retry.wasFailing === true && retry.revived !== true) {
         retry.revived = true;

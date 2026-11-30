@@ -7,6 +7,17 @@ import type { StartHealthState } from "@aceswarm/shared/api-types";
  */
 export type OpenResult = "opened" | "load-failed" | "other";
 
+/**
+ * How a session was asked for: by the stream's identifier (its content ID or infohash), which the
+ * engine looks up, or from the stream's kept transport file, which needs no lookup.
+ */
+export type OpenVia = "id" | "kept-file";
+
+/** The path can't start a stream that has no kept transport file: its engines can't look the content up there. */
+export function lookupFails(state: StartHealthState): boolean {
+  return state === "failing" || state === "known-only";
+}
+
 /** One try to open a session of a stream on an engine that uses a path. */
 export interface OpenAttempt {
   stream: string;
@@ -17,6 +28,8 @@ export interface OpenAttempt {
   endedAt: number;
   /** The path the stream plays from as the try ends, or null while it doesn't play. */
   playingOn: string | null;
+  /** How the session was asked for; by the stream's identifier when not said. */
+  via?: OpenVia;
   /**
    * The try settles it: if the content does not load here while the stream loads elsewhere, the
    * path fails at once, without a second stream. A canary engine's last try is (see `PathCanary`).
@@ -72,6 +85,8 @@ interface PathLedger {
   upSince: number;
   /** When a session last opened here: a try that ended before no longer counts against the path. */
   openedAt: number;
+  /** When a session last opened here from a kept transport file, since the path was last `ok`. */
+  keptFileAt: number;
 }
 
 const OK: StartHealth = { state: "ok", since: null, reason: null };
@@ -80,6 +95,9 @@ const REASONS = {
   suspect: "one stream could not load its content here, while it loads on another path",
   failing: "several streams could not load their content here, while they load on other paths",
   checked: "a canary engine could not load a stream's content here, while it loads on another path",
+  knownOnly:
+    "streams could not load their content here, while they load on other paths, but sessions open here " +
+    "from a stream's kept transport file: streams that have one start here",
 } as const;
 
 /**
@@ -93,6 +111,11 @@ const REASONS = {
  * that is not the path's doing. One such stream makes the path `suspect`; two of them within the
  * window make it `failing`, and so does a decisive try (a canary engine's). A session that opens on
  * the path makes it `ok` again, from any state.
+ *
+ * A session opened from a stream's kept transport file needs no lookup, so it doesn't make the path
+ * `ok`, and its failure counts for nothing. It shows that streams with such a file start there: a
+ * path that would be `failing` is `known-only` instead, until a session opens there by a stream's
+ * identifier, or the path goes down.
  * Nothing counts while the gateway says the path is down, and a path that comes back up starts `ok`.
  */
 export class PathStartHealth {
@@ -142,6 +165,12 @@ export class PathStartHealth {
   record(attempt: OpenAttempt): void {
     const { stream, path, result, endedAt: at } = attempt;
     this.forget(at);
+    if (attempt.via === "kept-file") {
+      if (result === "opened") {
+        this.keptFileOpened(path, at);
+      }
+      return;
+    }
     if (result === "other") {
       return;
     }
@@ -181,6 +210,7 @@ export class PathStartHealth {
         down: false,
         upSince: -Infinity,
         openedAt: -Infinity,
+        keptFileAt: -Infinity,
       };
       this.paths.set(path, ledger);
     }
@@ -205,6 +235,18 @@ export class PathStartHealth {
     return opens?.keys().some((path) => path !== attempt.path) === true;
   }
 
+  /** A session opened on the path from a stream's kept transport file. */
+  private keptFileOpened(path: string, at: number): void {
+    const ledger = this.ledger(path);
+    if (ledger.down) {
+      return;
+    }
+    ledger.keptFileAt = at;
+    if (ledger.state === "failing") {
+      this.set(path, ledger, "known-only", at, "a session opened here from a kept transport file", REASONS.knownOnly);
+    }
+  }
+
   /** Holds a failed try against its path, unless the path was down or opened a session since. */
   private blame(failure: Failure): void {
     const ledger = this.ledger(failure.path);
@@ -220,9 +262,12 @@ export class PathStartHealth {
       }
     }
     const several = ledger.blamed.size > 1;
-    const state = several || failure.decisive || ledger.state === "failing" ? "failing" : "suspect";
+    let state: StartHealthState = several || failure.decisive || lookupFails(ledger.state) ? "failing" : "suspect";
     let reason: string = REASONS.suspect;
-    if (state === "failing") {
+    if (state === "failing" && ledger.keptFileAt > -Infinity) {
+      state = "known-only";
+      reason = REASONS.knownOnly;
+    } else if (state === "failing") {
       reason = failure.decisive && !several ? REASONS.checked : REASONS.failing;
     }
     const why = `stream ${failure.stream} could not load its content here${failure.decisive ? " (canary)" : ""}`;
@@ -234,6 +279,7 @@ export class PathStartHealth {
     this.held = this.held.filter((failure) => failure.path !== path);
     this.set(path, ledger, "ok", now, why, null);
     ledger.blamed.clear();
+    ledger.keptFileAt = -Infinity;
   }
 
   private set(

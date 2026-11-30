@@ -101,7 +101,20 @@ export class AcestreamClient {
 
   /** Starts a playback session. Loading content can take a while, hence the long timeout. */
   async startSession(baseUrl: string, aceId: string, kind: AceIdKind, playerId: string): Promise<EngineSession> {
-    const query = new URLSearchParams({ [getstreamParameter(kind)]: aceId, format: "json", pid: playerId });
+    return this.getstream(baseUrl, getstreamParameter(kind), aceId, playerId);
+  }
+
+  /**
+   * Starts a playback session from a content's transport file (base64, see `transportFile`), handed
+   * to the engine in the request as a `data:` URL. The engine then needs no lookup to find the
+   * content's peers.
+   */
+  async startSessionFromFile(baseUrl: string, transportFile: string, playerId: string): Promise<EngineSession> {
+    return this.getstream(baseUrl, "url", `data:application/octet-stream;base64,${transportFile}`, playerId);
+  }
+
+  private async getstream(baseUrl: string, parameter: string, value: string, playerId: string): Promise<EngineSession> {
+    const query = new URLSearchParams({ [parameter]: value, format: "json", pid: playerId });
     const body = await requestJson<Envelope<RawSession>>(`${baseUrl}/ace/getstream?${query.toString()}`, {
       timeoutMs: 90_000,
     });

@@ -214,12 +214,18 @@ describe("formatStartHealth", () => {
     expect(formatStartHealth({ ...path("direct", true), startHealth: "suspect", startHealthSince: since }, now)).toBe(
       "may not start new streams, for 14m",
     );
+    expect(
+      formatStartHealth({ ...path("direct", true), startHealth: "known-only", startHealthSince: since }, now),
+    ).toBe("starts only streams that played before, for 14m");
   });
 
   it("leaves the time out when it is unknown", () => {
     expect(formatStartHealth({ ...path("direct", true), startHealth: "failing" }, now)).toBe("can't start new streams");
     expect(formatStartHealth({ ...path("direct", true), startHealth: "suspect" }, now)).toBe(
       "may not start new streams",
+    );
+    expect(formatStartHealth({ ...path("direct", true), startHealth: "known-only" }, now)).toBe(
+      "starts only streams that played before",
     );
   });
 });

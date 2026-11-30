@@ -67,8 +67,8 @@ export class StreamSupervisor {
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
     this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway: this.engines.gateway });
     const { paths, pathAllowed, pathLoad, favouritePath, canaryChecks, settings } = deps;
-    const startHealth = (path: string) => deps.opens?.startHealth(path) ?? "ok";
-    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks };
+    const { startHealth, opensFromFile } = this.record;
+    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks, opensFromFile };
     this.paths = new StreamPaths({ ...pathDeps, strategy: settings.pathStrategy, logger: this.logger });
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? sleep;

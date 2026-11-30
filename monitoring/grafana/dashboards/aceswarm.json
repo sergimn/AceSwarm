@@ -2853,7 +2853,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could, or a canary engine could not (see \"Canary checks per hour\"). It is ok again once a session opens there on an engine that had to load its content. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
+      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could, or a canary engine could not (see \"Canary checks per hour\"). Starts only streams that played before: they could not, but sessions open there from a stream's kept transport file, which needs no lookup, so streams that have one start there and the others go to other paths. It is ok again once a session opens there on an engine that had to load its content. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
       "gridPos": {
         "h": 6,
         "w": 24,
@@ -2862,7 +2862,7 @@
       },
       "targets": [
         {
-          "expr": "max by (path) (aceswarm_path_start_health{state=\"suspect\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"failing\"})",
+          "expr": "max by (path) (aceswarm_path_start_health{state=\"suspect\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"failing\"} + ignoring (state) 3 * aceswarm_path_start_health{state=\"known-only\"})",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}}",
@@ -2890,6 +2890,10 @@
                 "2": {
                   "text": "Can't start streams",
                   "color": "red"
+                },
+                "3": {
+                  "text": "Starts only streams that played before",
+                  "color": "yellow"
                 }
               }
             }

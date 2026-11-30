@@ -219,7 +219,7 @@ describe("PathCanary", () => {
     expect(setup.canary.assignments()).toEqual([]);
     const scrape = await setup.registry.metrics();
     expect(scrape).toContain('aceswarm_path_canary_runs_total{path="direct",result="opened"} 1');
-    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="canary"} 1');
+    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="canary",via="id"} 1');
 
     // The path starts streams: nothing more to check.
     await tickAt(setup, 10 * MINUTE);

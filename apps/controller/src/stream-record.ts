@@ -1,13 +1,14 @@
-import type { PipelineStatus } from "@aceswarm/shared/api-types";
+import { randomUUID } from "node:crypto";
+import type { PipelineStatus, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import type { AcestreamClient, EngineSession, EngineStats } from "./acestream.ts";
+import { EngineError, type AcestreamClient, type EngineSession, type EngineStats } from "./acestream.ts";
 import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import type { OpenBy, SessionOpens } from "./session-opens.ts";
-import type { StreamConfig, StreamStore } from "./stream-store.ts";
+import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
 import { TransportFileKeeper } from "./transport-file.ts";
 
@@ -43,6 +44,8 @@ export class StreamRecord {
   /** The last frame time the store has, and when it was last saved there. */
   private savedFrameAt: string | null;
   private frameSavedAt: number | undefined;
+  /** The playback URL of the stream's last start from its kept transport file, until video comes from it. */
+  private unplayedFileStart: string | undefined;
 
   constructor(config: StreamConfig, deps: StreamRecordDeps) {
     this.config = config;
@@ -76,7 +79,11 @@ export class StreamRecord {
     source?: { engine: EngineHandle; stats: EngineStats | undefined },
   ): Promise<void> {
     if (source !== undefined) {
-      this.transportFile.saw(source.engine, source.stats?.infohash, this.config.transportFile);
+      this.transportFile.saw(source.engine, source.stats?.infohash, this.keptFile());
+      const fileStart = this.unplayedFileStart;
+      if (fileStart !== undefined && pipeline?.source === fileStart && pipeline.lastFrameAt !== null) {
+        this.unplayedFileStart = undefined;
+      }
     }
     this.note(pipeline);
     if (this.frameSavedAt === undefined || now - this.frameSavedAt >= FRAME_SAVE_EVERY_MS) {
@@ -120,10 +127,73 @@ export class StreamRecord {
   }
 
   /**
-   * Starts an engine session and remembers which kind of identifier the engine accepted. `by` says
-   * what the session is for, which the count of tries per network path keeps apart.
+   * The stream's kept transport file (see `TransportFileKeeper`), as the store has it: a keeper of an
+   * earlier run of the stream may have kept it after this run began.
+   */
+  keptFile(): KeptTransportFile | null {
+    const kept = this.deps.store.get(this.config.id)?.transportFile ?? null;
+    if (kept?.keptAt !== this.config.transportFile?.keptAt) {
+      this.config = { ...this.config, transportFile: kept };
+    }
+    return kept;
+  }
+
+  /**
+   * The stream's next session opens from its kept transport file, so a path whose lookup fails
+   * starts it too (see `openSession`).
+   */
+  readonly opensFromFile = (): boolean => this.unplayedFileStart === undefined && this.keptFile() !== null;
+
+  /** Whether sessions start on a path, for any stream (see `SessionOpens.startHealth`). */
+  readonly startHealth = (path: string): StartHealthState => this.deps.opens?.startHealth(path) ?? "ok";
+
+  /**
+   * Starts an engine session. `by` says what the session is for, which the count of tries per
+   * network path keeps apart.
+   *
+   * A stream with a kept transport file opens from it, which needs no lookup, and by its identifier
+   * only when the engine refuses it. A file can stop working, as when the broadcast started over
+   * under another infohash: so after a start from it that never brought video, the stream's next
+   * start goes by its identifier, and the file is replaced once the stream plays a new infohash.
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const file = this.keptFile();
+    const skipFile = by === "stream" && this.unplayedFileStart !== undefined;
+    if (by === "stream") {
+      this.unplayedFileStart = undefined;
+    }
+    const session = file === null || skipFile ? undefined : await this.openFromFile(engine, by, file);
+    if (session !== undefined && by === "stream") {
+      this.unplayedFileStart = session.playbackUrl;
+    }
+    return session ?? (await this.openById(engine, by));
+  }
+
+  /** A session from the kept transport file; undefined when the engine refused it. */
+  private async openFromFile(
+    engine: EngineHandle,
+    by: OpenBy,
+    file: KeptTransportFile,
+  ): Promise<EngineSession | undefined> {
+    const { id: stream, aceId } = this.config;
+    const open = async (): Promise<EngineSession> =>
+      this.deps.ace.startSessionFromFile(engine.baseUrl, file.data, randomUUID());
+    try {
+      return await (this.deps.opens?.run({ stream, aceId, engine, by, via: "kept-file" }, open) ?? open());
+    } catch (error) {
+      if (!(error instanceof EngineError)) {
+        throw error;
+      }
+      this.deps.logger.info(
+        { err: error, infohash: file.infohash },
+        "the engine did not open the stream's kept transport file; opening it by its identifier",
+      );
+      return undefined;
+    }
+  }
+
+  /** A session by the stream's identifier; remembers which kind of identifier the engine accepted. */
+  private async openById(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const { id, aceId, aceIdKind } = this.config;
     const open = async (): ReturnType<typeof startSessionOfAnyKind> =>
       startSessionOfAnyKind(this.deps.ace, engine.baseUrl, aceId, aceIdKind);

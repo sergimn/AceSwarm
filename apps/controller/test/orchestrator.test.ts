@@ -614,7 +614,7 @@ test("a canary engine checks a path where a standby could not load the stream's 
   await vi.waitFor(async () => {
     expect(await counted("canaryRuns", { path: "wg:a", result: "opened" })).toBeGreaterThan(0);
   });
-  expect(await counted("opens", { path: "wg:a", result: "opened", by: "canary" })).toBeGreaterThan(0);
+  expect(await counted("opens", { path: "wg:a", result: "opened", by: "canary", via: "id" })).toBeGreaterThan(0);
   // Once its engine is gone, the gateway no longer routes its address.
   await vi.waitFor(() => {
     expect(setup.syncs.at(-1)).not.toContainEqual({ ip: canaryIp, path: "wg:a" });

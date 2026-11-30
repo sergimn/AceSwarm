@@ -81,7 +81,7 @@ describe("SessionOpens", () => {
     });
     expect(session).toBe("session");
     const scrape = await registry.metrics();
-    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="stream"} 1');
+    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="stream",via="id"} 1');
     expect(scrape).toContain(
       `aceswarm_path_last_session_open_timestamp_seconds{path="direct"} ${String(clock.now / 1000)}`,
     );
@@ -105,7 +105,9 @@ describe("SessionOpens", () => {
     });
     expect(vpn).toMatchObject({ startHealth: "ok", startHealthSince: null, startHealthReason: null });
     const scrape = await registry.metrics();
-    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="load-failed",by="standby"} 1');
+    expect(scrape).toContain(
+      'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="standby",via="id"} 1',
+    );
     expect(scrape).not.toContain("aceswarm_path_last_session_open_timestamp_seconds{");
     expect(scrape).toContain('aceswarm_path_start_health{path="direct",state="suspect"} 1');
     expect(scrape).toContain('aceswarm_path_start_health{path="direct",state="ok"} 0');
@@ -148,7 +150,7 @@ describe("SessionOpens", () => {
     await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
     expect(await registry.metrics()).toContain(
-      'aceswarm_path_session_opens_total{path="direct",result="opened",by="stream"} 2',
+      'aceswarm_path_session_opens_total{path="direct",result="opened",by="stream",via="id"} 2',
     );
     // A new container on the same address had to load it.
     const replaced = { containerId: "c-direct-2", ip: DIRECT_ENGINE.ip };
@@ -163,8 +165,41 @@ describe("SessionOpens", () => {
     clock.now += 60_000;
     await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
     const scrape = await registry.metrics();
-    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="stream"} 2');
+    expect(scrape).toContain('aceswarm_path_session_opens_total{path="direct",result="opened",by="stream",via="id"} 2');
     expect(scrape).toContain(`aceswarm_path_last_session_open_timestamp_seconds{path="direct"} ${String(first)}`);
+  });
+
+  it("counts a session opened from a kept transport file apart, and takes it as a sign that such streams start", async () => {
+    const { opens, registry, playing } = setup();
+    playing.set("b", "wg:one");
+    playing.set("c", "wg:one");
+    for (const stream of ["b", "c"]) {
+      await expect(
+        opens.run({ stream, engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, loadFailed),
+      ).rejects.toThrow();
+    }
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
+
+    // It needs no lookup: it doesn't make the path ok, nor is it the path's last open.
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "standby", via: "kept-file" }, opened);
+    const [direct] = opens.view([path("direct")]);
+    expect(direct?.startHealth).toBe("known-only");
+    expect(direct?.startHealthReason).toContain("kept transport file");
+    const scrape = await registry.metrics();
+    expect(scrape).toContain(
+      'aceswarm_path_session_opens_total{path="direct",result="opened",by="standby",via="kept-file"} 1',
+    );
+    expect(scrape).not.toContain("aceswarm_path_last_session_open_timestamp_seconds{");
+    expect(scrape).toContain('aceswarm_path_start_health{path="direct",state="known-only"} 1');
+
+    // A failed one is counted, and holds nothing against the path, though the stream plays on another.
+    playing.set("d", "direct");
+    const failed = { stream: "d", engine: VPN_ENGINE, aceId: ACE_ID, by: "stream", via: "kept-file" } as const;
+    await expect(opens.run(failed, loadFailed)).rejects.toThrow();
+    expect(await registry.metrics()).toContain(
+      'aceswarm_path_session_opens_total{path="wg:one",result="load-failed",by="stream",via="kept-file"} 1',
+    );
+    expect(opens.view([path("wg:one")])[0]?.startHealth).toBe("ok");
   });
 
   it("knows the content of a session a stream took over, after a controller restart", async () => {
@@ -209,7 +244,7 @@ describe("SessionOpens", () => {
     ).rejects.toThrow();
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
     expect(await registry.metrics()).toContain(
-      'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="canary"} 1',
+      'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="canary",via="id"} 1',
     );
   });
 
@@ -235,7 +270,7 @@ describe("SessionOpens", () => {
     await expect(failed).rejects.toThrow("timeout");
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
     expect(await registry.metrics()).toContain(
-      'aceswarm_path_session_opens_total{path="direct",result="other",by="move"} 1',
+      'aceswarm_path_session_opens_total{path="direct",result="other",by="move",via="id"} 1',
     );
   });
 
