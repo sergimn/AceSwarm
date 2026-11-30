@@ -147,8 +147,11 @@ describe("Pipeline following what its source carries", () => {
     return pipeline;
   }
 
-  /** What a run's ffmpeg does with the full output's video. */
-  const modeOf = (run: number): string => (runs[run]?.includes("copy") === true ? "copy" : "transcode");
+  /** What a run's ffmpeg does with the full output's video: the first `-c:v` of its command line is that output's. */
+  const modeOf = (run: number): string => {
+    const args = runs[run] ?? [];
+    return args[args.indexOf("-c:v") + 1] === "copy" ? "copy" : "transcode";
+  };
   /** How long a run's ffmpeg studies its input before it starts, in seconds. */
   const analyzes = (run: number): number => {
     const args = runs[run] ?? [];
@@ -912,7 +915,7 @@ describe("Pipeline following what its source carries", () => {
       // The sound changes, the video stays.
       opened[0]?.layout(layoutOf(411, HEVC, 4096, 0x03));
       expect(changes).toEqual(["pid new", "codec new", "pid same", "other new"]);
-      // Tables that change around the streams ffmpeg reads are no change of the stream.
+      // Tables that change around the streams ffmpeg needs are no change of the stream.
       opened[0]?.move(layoutOf(411, HEVC, 4097, 0x03), true);
       expect(changes).toHaveLength(4);
 

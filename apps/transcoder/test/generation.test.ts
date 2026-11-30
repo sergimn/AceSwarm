@@ -134,6 +134,20 @@ describe("Generation.takeOver", () => {
     expect(next.publishFrom).toEqual({ full: -1, preview: -1 });
   });
 
+  it("may publish all of its output with the broadcast's own video too, where it has one", () => {
+    const { run: old } = connected();
+    old.publishingSince = 700;
+    const plan = { number: 2, source: "http://e1/play", directory: "/hls/s1/2", mode: "transcode" as const };
+    const next = new Generation({ ...plan, original: true, allFrames: false, startedAt: 0, inputTimeoutSeconds: 60 });
+    expect(next.original).toBe(true);
+    expect(next.outputs).toEqual(["full", "preview", "original"]);
+    next.takeOver(old, layoutOf(211));
+    expect(next.publishFrom).toEqual({ full: -1, preview: -1, original: -1 });
+    // A run has none unless it was started with one.
+    expect(generation().original).toBe(false);
+    expect(generation().outputs).toEqual(["full", "preview"]);
+  });
+
   it("waits like the run before it for a live edge that was not seen to move yet", () => {
     const { run: old } = connected();
     const next = generation(2);

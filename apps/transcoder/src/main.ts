@@ -19,6 +19,7 @@ const manager = new PipelineManager(
       fullOutputStallMs: config.FULL_OUTPUT_STALL_SECONDS * 1000,
       maxMemoryGrowthBytes: config.FFMPEG_MAX_MEMORY_GROWTH_MB * 1024 * 1024,
     },
+    originalVideo: config.ORIGINAL_VIDEO,
     plan: {
       previewMode: previewMode(config),
       previewHeight: config.PREVIEW_HEIGHT,
@@ -26,6 +27,7 @@ const manager = new PipelineManager(
       previewBitrateKbps: config.PREVIEW_BITRATE_KBPS,
       fullTranscodeMaxHeight: config.FULL_TRANSCODE_MAX_HEIGHT,
       audioBitrateKbps: config.AUDIO_BITRATE_KBPS,
+      originalAudio: config.ORIGINAL_AUDIO_TRACKS,
       segmentSeconds: config.SEGMENT_SECONDS,
       playlistSize: config.PLAYLIST_SIZE,
       thumbnailIntervalSeconds: config.THUMBNAIL_INTERVAL_SECONDS,

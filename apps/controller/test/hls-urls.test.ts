@@ -14,6 +14,25 @@ test("a stream's playlist for players outside the page is told from every other 
   }
 });
 
+test("a stream has a second playlist for players outside the page while its video is kept as it is", () => {
+  expect(hlsUrls("abcdef").original).toBeNull();
+  expect(hlsUrls("abcdef", false)).toEqual(hlsUrls("abcdef"));
+  expect(hlsUrls("abcdef", true)).toEqual({ ...hlsUrls("abcdef"), original: "/hls/abcdef/original/index.m3u8" });
+  // Whoever asks for it is a player outside the page, whether or not the page offers it right now:
+  // the transcoder has it for every stream.
+  expect(externalPlaylistStream("/hls/abcdef/original/index.m3u8")).toBe("abcdef");
+  expect(externalPlaylistStream("/hls/abcdef/%6Friginal/index%2Em3u8")).toBe("abcdef");
+  for (const path of [
+    "/hls/abcdef/Original/index.m3u8",
+    "/hls/abcdef/original/seg_000001.ts",
+    "/hls/abcdef/g1/original/seg_000001.ts",
+    "/hls/abcdef/g1/original/index.m3u8",
+    "/hls/abc/original/index.m3u8",
+  ]) {
+    expect(externalPlaylistStream(path), path).toBeUndefined();
+  }
+});
+
 test("the address is read as the transcoder's router reads it: each part decoded once", () => {
   for (const path of [
     "/hls/abcdef/%65xternal/index.m3u8",

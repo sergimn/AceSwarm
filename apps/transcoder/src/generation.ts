@@ -8,6 +8,8 @@ import { NO_SINK, type Sink, type SourceReader } from "./source-reader.ts";
 import type { Layout } from "./ts-tables.ts";
 
 export type Variant = "full" | "preview";
+/** What a run writes segments of: the two variants, and for some runs the broadcast's own video too (see `Generation.original`). */
+export type Output = Variant | "original";
 /** Whether a run's source sends data now: it does, it stopped for a while, or nothing is known yet. */
 export type Flow = "flowing" | "paused" | "unknown";
 export const VARIANTS: readonly Variant[] = ["full", "preview"];
@@ -45,6 +47,8 @@ export interface GenerationPlan {
   allFrames: boolean;
   /** Takes over in the middle of a stream that is already being read (see `FfmpegPlan`). */
   midStream?: boolean;
+  /** Also writes the broadcast's own video and audio tracks, as they are (see `Generation.original`). */
+  original?: boolean;
   startedAt: number;
   inputTimeoutSeconds: number;
 }
@@ -82,10 +86,10 @@ export class Generation {
   /** Follows the session's live edge; without a stat URL, every segment is published. */
   watch: { readonly edge: LiveEdge; stop: () => void } | undefined;
   /**
-   * Per variant, the last segment written before the live edge was seen to move: only later ones
+   * Per output, the last segment written before the live edge was seen to move: only later ones
    * are published, so a session that started on an old window never shows any of it.
    */
-  readonly publishFrom: Partial<Record<Variant, number>> = {};
+  readonly publishFrom: Partial<Record<Output, number>> = {};
   /** When the gate opened (see `publishFrom`). */
   publishingSince: number | undefined;
   /** The last video frame while its output could be published. */
@@ -100,6 +104,15 @@ export class Generation {
   readonly allFrames: boolean;
   /** Takes over in the middle of a stream that is already being read (see `FfmpegPlan`). */
   readonly midStream: boolean;
+  /**
+   * Besides the full output, which re-encodes the broadcast's video for browsers, it writes that
+   * video and every audio track as they are to `original/`, for players outside the page that can
+   * play them (see `SourceFeeds.keepsOriginal`). A run that copies the video has it in its full
+   * output already.
+   */
+  readonly original: boolean;
+  /** What it writes segments of. */
+  readonly outputs: readonly Output[];
   readonly startedAt: number;
   /** How long the source's reader waits for data before it gives up. */
   readonly inputTimeoutSeconds: number;
@@ -156,6 +169,8 @@ export class Generation {
     this.mode = plan.mode;
     this.allFrames = plan.allFrames;
     this.midStream = plan.midStream === true;
+    this.original = plan.original === true;
+    this.outputs = this.original ? [...VARIANTS, "original"] : VARIANTS;
     this.startedAt = plan.startedAt;
     this.inputTimeoutSeconds = plan.inputTimeoutSeconds;
     this.handoverSince = plan.startedAt;
@@ -187,8 +202,8 @@ export class Generation {
       return;
     }
     this.publishingSince = old.publishingSince;
-    for (const variant of VARIANTS) {
-      this.publishFrom[variant] = -1;
+    for (const output of this.outputs) {
+      this.publishFrom[output] = -1;
     }
   }
 

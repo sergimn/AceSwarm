@@ -7,7 +7,7 @@ import type { MemoryReader, StuckLimits } from "./stuck-runs.ts";
 import type { LayoutChangeKind } from "./ts-tables.ts";
 
 /** What every ffmpeg run of a pipeline does, other than what each run decides for itself. */
-export type PlanSettings = Omit<FfmpegPlan, "directory" | "fullMode" | "allFrames" | "midStream">;
+export type PlanSettings = Omit<FfmpegPlan, "directory" | "fullMode" | "allFrames" | "midStream" | "original">;
 
 export interface PipelineSettings {
   hlsDir: string;
@@ -21,6 +21,11 @@ export interface PipelineSettings {
   liveEdge?: LiveEdgeSettings;
   /** When a run that goes on is stuck, and started again (see `StuckRuns`). */
   stuck?: StuckLimits;
+  /**
+   * Whether a run that re-encodes video browsers don't play also writes it as it is, for players
+   * outside the page (see `Generation.original`): it does unless this is false.
+   */
+  originalVideo?: boolean;
 }
 
 export interface PipelineEvents {
@@ -38,6 +43,11 @@ export interface PipelineEvents {
   layoutGap: (id: string, ms: number) => void;
   /** The full output's playlist took a segment: players can get it from now on. */
   fullSegment?: OnSegment;
+  /**
+   * A segment of the broadcast's video as it is can be had from now on: one of a run's output of
+   * it (see `Generation.original`), or of the full output of a run that copies the video there.
+   */
+  originalSegment?: OnSegment;
 }
 
 export type Spawner = (command: string, args: string[]) => ChildProcess;

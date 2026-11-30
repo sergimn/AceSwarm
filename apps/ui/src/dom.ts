@@ -55,6 +55,7 @@ const ICONS = {
   play: '<path d="M7 4.5v15l12-7.5z"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M8 4v16M16 4v16M3 9h5M3 15h5M16 9h5M16 15h5"/>',
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -387,6 +387,7 @@ test("counts a player outside the page as a viewer while it asks for the stream'
   const player = (userAgent: string) => playwright.request.newContext({ baseURL: baseURL!, userAgent });
   const vlc = await player("VLC/3.0.20 LibVLC/3.0.20");
   const ffmpeg = await player("Lavf/61.7.100");
+  const mpv = await player("mpv 0.37.0");
   try {
     const playlist = await vlc.get(hls.external);
     expect(playlist.ok(), await playlist.text()).toBe(true);
@@ -418,9 +419,21 @@ test("counts a player outside the page as a viewer while it asks for the stream'
     expect((await ffmpeg.get(hls.external)).ok()).toBe(true);
     await expect.poll(devices).toEqual(["VLC", "ffmpeg"]);
     expect(await count()).toBe(2);
+
+    // The address with the broadcast's own video is a playlist of the same kind, which every
+    // enabled stream has: whoever gets it counts too. The test streams are H.264, so the page is
+    // told of no such address to offer, and that playlist lists the full output's segments.
+    expect(hls.original).toBeNull();
+    const original = await mpv.get(`/hls/${id}/original/index.m3u8`);
+    expect(original.ok(), await original.text()).toBe(true);
+    expect(original.headers()["content-type"]).toContain("application/vnd.apple.mpegurl");
+    expect(await original.text()).not.toContain("/original/");
+    await expect.poll(devices).toEqual(["VLC", "ffmpeg", "mpv"]);
+    expect(await count()).toBe(3);
   } finally {
     await vlc.dispose();
     await ffmpeg.dispose();
+    await mpv.dispose();
   }
   // They report nothing when they stop: they no longer count 30 seconds after their last request.
   await expect.poll(count, { timeout: 45_000 }).toBe(0);

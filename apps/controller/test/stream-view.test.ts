@@ -63,6 +63,24 @@ function live(speedUp: number | undefined, uploading: number | null, pipeline?: 
 }
 
 describe("streamView", () => {
+  it("has a second address for external players only while the transcoder keeps the broadcast's own video apart", () => {
+    /** The addresses of a stream whose pipeline says this of itself, if it has one. */
+    const addresses = (pipeline?: PipelineStatus): StreamView["hls"] => streamView(stream, 0, live(0, 1, pipeline)).hls;
+    expect(addresses({ ...pipelineAt(null), original: true })).toEqual({
+      preview: "/hls/s1/preview/index.m3u8",
+      full: "/hls/s1/full/index.m3u8",
+      external: "/hls/s1/external/index.m3u8",
+      original: "/hls/s1/original/index.m3u8",
+      thumbnail: "/hls/s1/thumbnail.jpg",
+    });
+    // A run that copies H.264, a transcoder that doesn't say, no pipeline yet, a stream that is off.
+    expect(addresses({ ...pipelineAt(null), original: false }).original).toBeNull();
+    expect(addresses(pipelineAt(null)).original).toBeNull();
+    expect(addresses().original).toBeNull();
+    expect(streamView(stream, 0).hls.original).toBeNull();
+    expect(streamView(stream, 0).hls.external).toBe("/hls/s1/external/index.m3u8");
+  });
+
   it("counts no uploading peers while the engine reports no upload", () => {
     expect(streamView(stream, 0, live(0, 1)).peers.uploading).toBe(0);
     expect(streamView(stream, 0, live(12, 1)).peers.uploading).toBe(1);

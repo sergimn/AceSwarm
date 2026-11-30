@@ -8,13 +8,14 @@ import { MEMORY_SETTLES_MS, processMemory, StuckRuns, type MemoryReader, type St
 
 const MB = 1024 * 1024;
 
-/** A run of ffmpeg writing to `directory`, with a process of that pid. */
-function run(directory: string, pid?: number, mode: "copy" | "transcode" = "copy"): Generation {
+/** A run of ffmpeg writing to `directory`, with a process of that pid; `original`: it also writes the broadcast's own video. */
+function run(directory: string, pid?: number, mode: "copy" | "transcode" = "copy", original = false): Generation {
   const generation = new Generation({
     number: 1,
     source: "http://engine/play",
     directory,
     mode,
+    original,
     allFrames: false,
     startedAt: 0,
     inputTimeoutSeconds: 60,
@@ -492,6 +493,100 @@ describe("StuckRuns", () => {
       expect(watch.check(transcoding)).toBeUndefined();
       expect((await play(watch, 15, 2, nextPreview, transcoding))?.reencode).toBe(false);
     });
+  });
+});
+
+describe("StuckRuns with a run that also writes the broadcast's own video", () => {
+  let directory: string;
+  let generation: Generation;
+  const clock = { now: 0 };
+  let mark = 1_800_000_000;
+
+  beforeEach(async () => {
+    clock.now = 0;
+    directory = await mkdtemp(join(tmpdir(), "stuck-runs-original-test-"));
+    for (const output of ["full", "preview", "original"]) {
+      await mkdir(join(directory, output));
+    }
+    generation = run(directory, 4242, "transcode", true);
+  });
+
+  afterEach(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const runs = (): StuckRuns =>
+    new StuckRuns({ fullOutputStallMs: 30_000, maxMemoryGrowthBytes: 512 * MB }, 10, {
+      memoryOf: () => 100 * MB,
+      now: () => clock.now,
+    });
+
+  /** Two seconds pass, in which the run's outputs each write a segment: the ones named. */
+  async function wrote(...outputs: string[]): Promise<void> {
+    clock.now += 2000;
+    mark += 1;
+    for (const output of outputs) {
+      const path = join(directory, output, "index.m3u8");
+      await writeFile(path, "x");
+      await utimes(path, mark, mark);
+    }
+  }
+
+  it("leaves the run alone while that output keeps writing segments", async () => {
+    const watch = runs();
+    for (let second = 0; second <= 120; second += 2) {
+      await wrote("full", "preview", "original");
+      expect(watch.check(generation)).toBeUndefined();
+    }
+  });
+
+  it("finds the run when that output stopped while the full output goes on", async () => {
+    const watch = runs();
+    await wrote("full", "preview", "original");
+    expect(watch.check(generation)).toBeUndefined();
+    for (let second = 2; second <= 28; second += 2) {
+      await wrote("full", "preview");
+      expect(watch.check(generation)).toBeUndefined();
+    }
+    await wrote("full", "preview");
+    expect(watch.check(generation)).toEqual({
+      reason: "original-output-stalled",
+      reencode: false,
+      message:
+        "the output with the broadcast's own video wrote no segment while ffmpeg still made video; starting it again without that output",
+      details: { seconds: 30, frames: 0 },
+    });
+  });
+
+  it("finds the run when that output never wrote a segment: the video has no key frame to start one at", async () => {
+    const watch = runs();
+    for (let second = 0; second < 30; second += 2) {
+      await wrote("full", "preview");
+      expect(watch.check(generation)).toBeUndefined();
+    }
+    await wrote("full", "preview");
+    expect(watch.check(generation)?.reason).toBe("original-output-stalled");
+  });
+
+  it("says the full output stalled when both did: the run is started again as it is", async () => {
+    const watch = runs();
+    await wrote("full", "preview", "original");
+    expect(watch.check(generation)).toBeUndefined();
+    for (let second = 2; second <= 28; second += 2) {
+      await wrote("preview");
+      expect(watch.check(generation)).toBeUndefined();
+    }
+    await wrote("preview");
+    expect(watch.check(generation)?.reason).toBe("full-output-stalled");
+  });
+
+  it("looks at that output only for a run that has it", async () => {
+    const watch = runs();
+    const plain = run(directory, 4242, "transcode");
+    for (let second = 0; second <= 120; second += 2) {
+      await wrote("full", "preview");
+      expect(watch.check(plain)).toBeUndefined();
+    }
   });
 });
 

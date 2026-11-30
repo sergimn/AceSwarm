@@ -266,6 +266,16 @@ test("whoever gets a stream's playlist for external players counts as its viewer
   expect((await ask("/hls/mnopqr/external/index.m3u8")).statusCode).toBe(200);
   expect(players.at(-1)).toEqual(["mnopqr", "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20"]);
 
+  // The playlist with the broadcast's own video is one for external players too: whoever gets it
+  // counts, and only an enabled stream has it.
+  const counted = players.length;
+  expect((await ask("/hls/abcdef/original/index.m3u8", "mpv 0.37.0")).statusCode).toBe(200);
+  expect(players.slice(counted)).toEqual([["abcdef", "192.0.2.7", "mpv 0.37.0"]]);
+  asked.length = 0;
+  expect((await ask("/hls/ghijkl/original/index.m3u8")).json()).toEqual({ error: "no such stream" });
+  expect(asked).toEqual([]);
+  expect(players).toHaveLength(counted + 1);
+
   // The same playlist's address can be written in other ways: the proxy's request to the
   // transcoder resolves `..` and `\`, and the transcoder's router decodes the path. Those are read
   // here as the transcoder reads them, so they are refused and counted like the plain one. They go

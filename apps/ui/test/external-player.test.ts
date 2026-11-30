@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   absoluteUrl,
   androidIntentUrl,
+  externalPath,
   handOffFor,
   handOffMessage,
   isAndroid,
@@ -16,6 +17,22 @@ const CHROME_ON_LINUX =
 const CHROME_ON_ANDROID_TV =
   "Mozilla/5.0 (Linux; Android 12; BRAVIA 4K VH2) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const FIREFOX_ON_ANDROID = "Mozilla/5.0 (Android 14; Mobile; rv:140.0) Gecko/140.0 Firefox/140.0";
+
+describe("externalPath", () => {
+  const external = "/hls/s1/external/index.m3u8";
+  const original = "/hls/s1/original/index.m3u8";
+
+  it("gives the playlist every player takes unless the viewer asked for the broadcast's own video", () => {
+    expect(externalPath({ external, original }, false)).toBe(external);
+    expect(externalPath({ external, original }, true)).toBe(original);
+  });
+
+  it("gives the playlist every player takes while the stream has no other, whatever the viewer asked for", () => {
+    // An H.264 broadcast, or a stream that is still starting: that playlist has the broadcast's video.
+    expect(externalPath({ external, original: null }, true)).toBe(external);
+    expect(externalPath({ external, original: null }, false)).toBe(external);
+  });
+});
 
 describe("absoluteUrl", () => {
   it("puts the page's scheme, host and port before the playlist's path", () => {
