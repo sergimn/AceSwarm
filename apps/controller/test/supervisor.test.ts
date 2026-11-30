@@ -91,9 +91,12 @@ const stream: StreamConfig = {
   ownEngine: null,
   session: null,
   lastFrameAt: null,
+  transportFile: null,
 };
 
 interface Fakes {
+  /** The infohash the engine's stats say the session plays. */
+  infohash?: string;
   /** Engines handed out by `create`, in order (the last one repeats). */
   created?: EngineHandle[];
   /** Fails the first session start, like an engine that dies right away. */
@@ -257,6 +260,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   } as unknown as EngineManager;
   let sessions = 0;
   const stopped: string[] = [];
+  const transportFileAsks: { baseUrl: string; infohash: string }[] = [];
   const ace = {
     startSession: async (baseUrl: string) => {
       if (fakes.hangSessions === true) {
@@ -285,7 +289,19 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         throw new Error("unknown playback session");
       }
       const peers = fakes.peersOf?.(statUrl) ?? 1;
-      return { status: "dl", peers, speedDown: 0, speedUp: 0, downloaded: 0, uploaded: 0 };
+      return {
+        status: "dl",
+        peers,
+        speedDown: 0,
+        speedUp: 0,
+        downloaded: 0,
+        uploaded: 0,
+        ...(fakes.infohash !== undefined && { infohash: fakes.infohash }),
+      };
+    },
+    transportFile: (baseUrl: string, infohash: string) => {
+      transportFileAsks.push({ baseUrl, infohash });
+      return Promise.resolve("QWNlU3RyZWFtVHJhbnNwb3J0AAI=");
     },
   } as unknown as AcestreamClient;
   // The source a path move asked the transcoder to cut over to, and the one it plays from.
@@ -492,6 +508,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     creates: () => creates,
     readers,
     updates,
+    transportFileAsks,
     saved: () => saved,
     real,
     metrics,
@@ -526,6 +543,23 @@ test("gives a starting engine its path before its API answers", async () => {
   const { instance, assignedWhenReady } = supervisor([direct]);
   await instance.tick();
   expect(assignedWhenReady).toEqual([[{ ip: engine.ip, path: "direct" }]]);
+});
+
+test("keeps the transport file of what it plays, from the engine it plays from", async () => {
+  const infohash = "c".repeat(40);
+  const fake = supervisor([direct], { video: { on: true }, infohash });
+  await fake.instance.tick();
+  await fake.instance.tick();
+  // The file is asked for in the background.
+  await setImmediate();
+  expect(fake.transportFileAsks).toEqual([{ baseUrl: engine.baseUrl, infohash }]);
+  expect(fake.saved().transportFile).toMatchObject({ infohash, data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" });
+
+  // The stream has it now: it shows, and the next polls ask for nothing.
+  expect(fake.instance.view().transportFileKeptAt).toBe(fake.saved().transportFile?.keptAt);
+  await fake.instance.tick();
+  await setImmediate();
+  expect(fake.transportFileAsks).toHaveLength(1);
 });
 
 test("assigns a path once the gateway's paths are known, when the stream started without them", async () => {

@@ -5,6 +5,10 @@ import { z } from "zod";
 import { Mutex, readJsonFile, writeJsonFile } from "./json-file.ts";
 import { newestFrame } from "./stream-view.ts";
 
+/** The longest transport file kept, as base64. Real ones are well under 1 KB. */
+export const TRANSPORT_FILE_MAX_LENGTH = 64 * 1024;
+export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
 const streamSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{6,32}$/),
   /** Acestream content ID or infohash. */
@@ -33,6 +37,17 @@ const streamSchema = z.object({
    * ago it had video, also after a restart.
    */
   lastFrameAt: z.string().nullable().default(null),
+  /**
+   * The stream's transport file (see `KeptTransportFile`); null until an engine gave one.
+   */
+  transportFile: z
+    .object({
+      infohash: z.string().regex(/^[0-9a-f]{40}$/),
+      data: z.string().max(TRANSPORT_FILE_MAX_LENGTH).regex(BASE64),
+      keptAt: z.string(),
+    })
+    .nullable()
+    .default(null),
 });
 
 const fileSchema = z.object({
@@ -41,6 +56,14 @@ const fileSchema = z.object({
 });
 
 export type StreamConfig = z.infer<typeof streamSchema>;
+
+/**
+ * A stream's transport file, as an engine that got it from Acestream's lookup gave it: `data` is
+ * the file in base64, `infohash` the content it is for, which the file itself does not show. An
+ * engine handed the file finds the content's peers without the lookup, also on a path where the
+ * lookup is blocked. `keptAt` is when it was last taken from an engine.
+ */
+export type KeptTransportFile = NonNullable<StreamConfig["transportFile"]>;
 
 export class DuplicateStreamError extends Error {
   constructor(aceId: string) {
@@ -64,7 +87,10 @@ export interface AddOutcome {
 }
 
 export type StreamPatch = Partial<
-  Pick<StreamConfig, "name" | "enabled" | "path" | "aceIdKind" | "ownEngine" | "session" | "lastFrameAt">
+  Pick<
+    StreamConfig,
+    "name" | "enabled" | "path" | "aceIdKind" | "ownEngine" | "session" | "lastFrameAt" | "transportFile"
+  >
 >;
 
 /**
@@ -133,6 +159,7 @@ export class StreamStore {
           ownEngine: null,
           session: null,
           lastFrameAt: null,
+          transportFile: null,
         };
         ids.add(id);
         byAceId.set(stream.aceId, stream);

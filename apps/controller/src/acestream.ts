@@ -36,6 +36,8 @@ export interface EngineStats {
   speedUp: number | null;
   downloaded: number | null;
   uploaded: number | null;
+  /** The infohash of what the session plays (lower case), when the engine says it. */
+  infohash?: string;
 }
 
 interface Envelope<T> {
@@ -56,6 +58,21 @@ interface RawStats {
   speed_up?: number;
   downloaded?: number;
   uploaded?: number;
+  infohash?: unknown;
+}
+
+/** What `get_media_files` answers: `result` when it worked, `error` alone when it did not. */
+interface MediaFiles {
+  result?: { transport_file_data?: unknown } | null;
+  error?: string | { message?: string } | null;
+}
+
+const INFOHASH = /^[0-9a-f]{40}$/;
+
+/** The stat answer's infohash, when it has a well-formed one. */
+function infohashOf(value: unknown): { infohash?: string } {
+  const infohash = typeof value === "string" ? value.toLowerCase() : undefined;
+  return infohash !== undefined && INFOHASH.test(infohash) ? { infohash } : {};
 }
 
 function unwrap<T>(envelope: Envelope<T>, what: string): T {
@@ -106,7 +123,30 @@ export class AcestreamClient {
       speedUp: stats.speed_up ?? null,
       downloaded: stats.downloaded ?? null,
       uploaded: stats.uploaded ?? null,
+      ...infohashOf(stats.infohash),
     };
+  }
+
+  /**
+   * The transport file of a content the engine has, as the engine gives it (base64). It holds what
+   * an engine needs to find the content's peers, which otherwise comes from Acestream's lookup
+   * servers. An engine only gives back a file it got from the lookup: one that opened the content
+   * from a file it was handed refuses ("cannot get transport file").
+   */
+  async transportFile(baseUrl: string, infohash: string): Promise<string> {
+    const query = new URLSearchParams({
+      api_version: "3",
+      method: "get_media_files",
+      infohash,
+      dump_transport_file: "1",
+    });
+    const body = await requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs: 20_000 });
+    const data = body.result?.transport_file_data;
+    if (typeof data !== "string" || data.length === 0) {
+      const reason = typeof body.error === "string" ? body.error : body.error?.message;
+      throw new EngineError(`transport file: ${reason ?? "none in the answer"}`);
+    }
+    return data;
   }
 
   async stopSession(commandUrl: string): Promise<void> {
