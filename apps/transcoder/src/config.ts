@@ -33,6 +33,22 @@ const schema = z.object({
   /** Height used when the source codec is not H.264 and the full stream has to be re-encoded. */
   FULL_TRANSCODE_MAX_HEIGHT: envInt(1080),
   AUDIO_BITRATE_KBPS: envInt(160),
+  /**
+   * The full stream also carries every audio track of the broadcast as it is (surround sound, other
+   * languages), behind the AAC stereo track the page plays: players outside the page can choose
+   * among them. Copying them costs no CPU, only their data in every segment. Off, the full stream
+   * has the stereo track alone, as browsers need nothing else: for a browser that doesn't play
+   * segments with more than one audio track, or a broadcast whose other tracks trouble ffmpeg (see
+   * the architecture notes, "The broadcast's own audio tracks and video").
+   */
+  ORIGINAL_AUDIO_TRACKS: envBool(true),
+  /**
+   * A broadcast whose video the full stream re-encodes (anything but H.264) is also kept as it is,
+   * video and audio tracks, in a second output for players outside the page that can play it (see
+   * `Generation.original`). The copy costs next to no CPU, and its files as much room in HLS_DIR as
+   * the broadcast's bitrate takes. Off, such a broadcast has its re-encoded video only.
+   */
+  ORIGINAL_VIDEO: envBool(true),
   SEGMENT_SECONDS: envInt(2),
   PLAYLIST_SIZE: envInt(6),
   THUMBNAIL_INTERVAL_SECONDS: envInt(10),

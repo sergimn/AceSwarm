@@ -8,10 +8,11 @@ import type { StreamView } from "@aceswarm/shared/api-types";
  * - starting: a new engine of a stream that has no place yet, such as the one a start or a move
  *   brings up.
  * - shared: a network path's engine, which every stream on the path plays from.
+ * - canary: an engine that checks whether sessions start on a network path (see `PathCanary`).
  * - other: an engine of a stream that has had no place for longer than a start or a handover
  *   takes, such as one a failed removal left behind.
  */
-export type EngineRole = "playing" | "standby" | "kept" | "starting" | "shared" | "other";
+export type EngineRole = "playing" | "standby" | "kept" | "starting" | "shared" | "canary" | "other";
 
 /** The place an engine has: what it is for, and the network path it is on ("" while unknown). */
 export interface EnginePlace {
@@ -25,10 +26,11 @@ export interface KeptEngine {
   path: string;
 }
 
-/** An engine container: its name, and its path when it is a shared engine (see `EngineMemory`). */
+/** An engine container: its name, and its path when it is a shared or a canary engine (see `EngineMemory`). */
 interface Engine {
   engine: string;
   sharedPath: string | null;
+  canaryPath?: string;
 }
 
 /**
@@ -77,11 +79,14 @@ export class EnginePlaces {
   resolve(engines: readonly Engine[], streams: readonly StreamView[]): EnginePlace[] {
     const current = this.current(streams);
     const now = this.now();
-    const places = engines.map(({ engine, sharedPath }) =>
-      sharedPath === null
+    const places = engines.map(({ engine, sharedPath, canaryPath }): EnginePlace => {
+      if (canaryPath !== undefined) {
+        return { role: "canary", path: canaryPath };
+      }
+      return sharedPath === null
         ? this.ofStream(engine, current.get(engine), now)
-        : { role: "shared" as const, path: sharedPath },
-    );
+        : { role: "shared", path: sharedPath };
+    });
     const names = new Set(engines.map(({ engine }) => engine));
     for (const [name, last] of this.last) {
       if (!names.has(name)) {

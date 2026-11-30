@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
@@ -19,7 +18,7 @@ import {
   type WatchLiveEdge,
 } from "./live-edge.ts";
 import type { PipelineEvents, PipelineOptions, PipelineSettings, Spawner } from "./pipeline-settings.ts";
-import { parseMediaPlaylist, segmentIndex, VirtualPlaylist, type PlaylistSegment } from "./playlist.ts";
+import { Published } from "./published.ts";
 import { makeRunDirectory, makeRunDirectoryNow, removeStreamFiles } from "./run-files.ts";
 import { SourceFeeds, type Succession } from "./source-feeds.ts";
 import { readSource } from "./source-reader.ts";
@@ -33,6 +32,8 @@ export type { PipelineEvents, PipelineOptions, PipelineSettings, PlanSettings, S
 const defaultSpawner: Spawner = (command, args) => spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
 
 const OLD_GENERATION_TTL_MS = 60_000;
+/** The folders of a run's directory that hold segments (see `Output`). */
+const OUTPUTS = new Set<string>([...VARIANTS, "original"]);
 /** How long after a run that failed before any video its source is opened again (see `start`). */
 const REOPEN_DELAY_MS = 1000;
 
@@ -61,7 +62,8 @@ export class Pipeline {
   private readonly watchLiveEdge: WatchLiveEdge;
   private readonly liveEdge: LiveEdgeSettings;
   private readonly root: string;
-  private readonly playlists: Record<Variant, VirtualPlaylist>;
+  /** The stream's playlists, and what its runs add to them. */
+  private readonly published: Published;
   private active: Generation | undefined;
   private pending: Generation | undefined;
   /** Runs that were retired and whose files are still to be removed (see `retire`). */
@@ -106,7 +108,7 @@ export class Pipeline {
     this.changes = new LayoutChanges(id, events, this.now);
     const host = {
       succeed: (old: Generation, how: Succession, reason: string) => this.succeed(old, how, reason),
-      publish: (run: Generation) => this.publish(run, () => this.feeds.drains(run)),
+      publish: (run: Generation) => this.published.publish(run, () => this.feeds.drains(run)),
       retire: (run: Generation) => {
         this.retire(run);
       },
@@ -129,10 +131,9 @@ export class Pipeline {
     this.feeds = new SourceFeeds(host, openSource, this.logger, this.now, cutTimes);
     this.stuck = new StuckRuns(stuck, settings.plan.thumbnailIntervalSeconds, options);
     this.root = join(settings.hlsDir, id);
-    this.playlists = {
-      full: new VirtualPlaylist(settings.plan.playlistSize, events.fullSegment),
-      preview: new VirtualPlaylist(settings.plan.playlistSize),
-    };
+    this.published = new Published(settings.plan.playlistSize, events, this.now, this.logger, (run) => {
+      this.changes.shown(run);
+    });
     this.syncTimer = setInterval(() => {
       void this.sync();
     }, 1000);
@@ -219,6 +220,7 @@ export class Pipeline {
       pendingSource,
       liveEdge: generation.watch?.edge.view() ?? null,
       restartedAt,
+      original: generation.original,
     };
   }
 
@@ -227,7 +229,7 @@ export class Pipeline {
 
   async playlist(variant: Variant): Promise<string | undefined> {
     await this.sync();
-    return this.playlists[variant].render();
+    return this.published.playlists[variant].render();
   }
 
   /**
@@ -248,11 +250,11 @@ export class Pipeline {
   }
 
   /** Resolves a segment request to a file path, rejecting anything outside the pipeline. */
-  segmentPath(generation: string, variant: string, file: string): string | undefined {
-    if (!/^g\d{1,6}$/.test(generation) || !VARIANTS.includes(variant as Variant) || !/^seg_\d{1,9}\.ts$/.test(file)) {
+  segmentPath(generation: string, output: string, file: string): string | undefined {
+    if (!/^g\d{1,6}$/.test(generation) || !OUTPUTS.has(output) || !/^seg_\d{1,9}\.ts$/.test(file)) {
       return undefined;
     }
-    const path = join(this.root, generation, variant, file);
+    const path = join(this.root, generation, output, file);
     return existsSync(path) ? path : undefined;
   }
 
@@ -281,7 +283,8 @@ export class Pipeline {
   /** Copies new segments into the virtual playlists and completes pending handovers. */
   async sync(): Promise<void> {
     await this.syncPending();
-    this.expireOldSegments();
+    // Published segments older than the stale threshold leave the playlists.
+    this.published.expire(this.now() - this.liveEdge.staleAfterMs);
     const draining = await this.feeds.drain();
     const active = this.active;
     if (active === undefined) {
@@ -296,64 +299,10 @@ export class Pipeline {
       return;
     }
     // What a run that handed over still writes out comes first (see `SourceFeeds.drain`).
-    if (this.fallBackToAllFrames(active) || draining || !(await this.openGate(active))) {
+    if (this.fallBackToAllFrames(active) || draining || !(await this.published.openGate(active))) {
       return;
     }
-    await this.publish(active, () => active === this.active);
-  }
-
-  /** Adds the segments the generation may publish to the playlists, while it is `still` the one to. */
-  private async publish(generation: Generation, still: () => boolean): Promise<void> {
-    for (const variant of VARIANTS) {
-      const segments = await this.publishableSegments(generation, variant);
-      if (segments.length > 0 && still()) {
-        const prefix = `../g${String(generation.number)}/${variant}/`;
-        const added = this.playlists[variant].append(generation.number, segments, prefix, this.now());
-        if (variant === "full" && added > 0 && !generation.published) {
-          // Its video counts from now on: players can get it. A run that has no frame of its own
-          // yet leaves the last one it carries, if any (see `swap`, and `Generation.takeOver`):
-          // a segment alone is no video, it may hold nothing but sound.
-          generation.published = true;
-          this.changes.shown(generation);
-        }
-      }
-    }
-  }
-
-  /**
-   * Whether the generation's output may be published. The first time it may, it notes the last
-   * segment of each variant written until then: those came before its live edge was seen to move.
-   */
-  private async openGate(generation: Generation): Promise<boolean> {
-    if (!generation.publishing()) {
-      return false;
-    }
-    if (generation.publishingSince === undefined) {
-      generation.publishingSince = this.now();
-      for (const variant of VARIANTS) {
-        const written = generation.watch === undefined ? [] : await this.segmentsOf(generation, variant);
-        generation.publishFrom[variant] = Math.max(-1, ...written.map((segment) => segmentIndex(segment.uri)));
-      }
-      if (generation.watch !== undefined) {
-        this.logger.info(
-          { generation: generation.number, liveEdge: generation.watch.edge.view() },
-          "live edge moves; publishing",
-        );
-      }
-    }
-    return true;
-  }
-
-  /** The segments of a variant it wrote since its output may be published. */
-  private async publishableSegments(generation: Generation, variant: Variant): Promise<PlaylistSegment[]> {
-    const from = generation.publishFrom[variant];
-    const written = from === undefined ? [] : await this.segmentsOf(generation, variant);
-    return written.filter((segment) => segmentIndex(segment.uri) > (from ?? Infinity));
-  }
-
-  private async segmentsOf(generation: Generation, variant: Variant): Promise<PlaylistSegment[]> {
-    const text = await readFile(join(generation.directory, variant, "index.m3u8"), "utf8").catch(() => "");
-    return parseMediaPlaylist(text).segments;
+    await this.published.publish(active, () => active === this.active);
   }
 
   /**
@@ -376,22 +325,16 @@ export class Pipeline {
     this.logger.warn({ generation: generation.number, liveEdge }, "live edge stopped; stopped reading the source");
   }
 
-  /** Published segments older than the stale threshold leave the playlists. */
-  private expireOldSegments(): void {
-    const before = this.now() - this.liveEdge.staleAfterMs;
-    for (const variant of VARIANTS) {
-      this.playlists[variant].expire(before);
-    }
-  }
-
   /**
    * Starts ffmpeg again on the same source when its run goes on but is stuck (see `StuckRuns`), with
    * the full stream re-encoded from then on when a copy can't be cut (`SourceFeeds.copyFails`). The
    * old run is killed outright: as it stops, ffmpeg would write out all it holds. A full output
    * that stalled shows the broadcast's key frames are gone, which decoding key frames only needs
-   * too: the stream's later runs decode every frame (see `KeyFrames`). Until the new run has video
-   * of its own, the stream's last video is the old run's, and the controller gives the new run
-   * time to start (see `PipelineStatus.restartedAt`).
+   * too: the stream's later runs decode every frame (see `KeyFrames`). Where it is the output with
+   * the broadcast's own video that stalled, the stream's later runs write none (see
+   * `SourceFeeds.originalFails`). Until the new run has video of its own, the stream's last video
+   * is the old run's, and the controller gives the new run time to start (see
+   * `PipelineStatus.restartedAt`).
    */
   private restartIfStuck(generation: Generation): boolean {
     const stuck = this.stuck.check(generation);
@@ -401,6 +344,7 @@ export class Pipeline {
     this.logger.warn({ generation: generation.number, ...stuck.details }, stuck.message);
     generation.process?.kill("SIGKILL");
     this.feeds.copyFails ||= stuck.reencode;
+    this.feeds.originalFails ||= stuck.reason === "original-output-stalled";
     this.keyFrames.allFrames ||= stuck.reason === "full-output-stalled";
     this.restartedAt = this.now();
     const { source, inputTimeoutSeconds, stat } = generation;
@@ -414,7 +358,9 @@ export class Pipeline {
     if (pending === undefined) {
       return;
     }
-    const publishable = (await this.openGate(pending)) ? await this.publishableSegments(pending, "full") : [];
+    const publishable = (await this.published.openGate(pending))
+      ? await this.published.publishable(pending, "full")
+      : [];
     if (pending !== this.pending) {
       // Another sync (for a player's playlist request) dealt with it meanwhile.
       return;
@@ -542,7 +488,9 @@ export class Pipeline {
     const number = this.nextNumber;
     this.nextNumber += 1;
     const directory = join(this.root, `g${String(number)}`);
-    return new Generation({ ...plan, number, directory, allFrames: this.keyFrames.allFrames, startedAt: this.now() });
+    const original = this.settings.originalVideo !== false && this.feeds.keepsOriginal(plan.mode);
+    const { allFrames } = this.keyFrames;
+    return new Generation({ ...plan, number, directory, original, allFrames, startedAt: this.now() });
   }
 
   /**
@@ -601,8 +549,8 @@ export class Pipeline {
 
   /** What the generation's ffmpeg does. */
   private planOf(generation: Generation): FfmpegPlan {
-    const { directory, mode: fullMode, allFrames, midStream, inputTimeoutSeconds } = generation;
-    return { ...this.settings.plan, directory, fullMode, allFrames, midStream, inputTimeoutSeconds };
+    const { directory, mode: fullMode, allFrames, midStream, original, inputTimeoutSeconds } = generation;
+    return { ...this.settings.plan, directory, fullMode, allFrames, midStream, original, inputTimeoutSeconds };
   }
 
   /** Starts the generation's ffmpeg on its source, unless it was retired or the pipeline stopped meanwhile. */

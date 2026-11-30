@@ -1,5 +1,7 @@
 import type {
+  PathAssignment,
   PathStatus,
+  PathView,
   Settings,
   Snapshot,
   StreamView,
@@ -14,9 +16,11 @@ import type { NetgwClient, TranscoderClient } from "./clients.ts";
 import type { KeptEngine } from "./engine-places.ts";
 import type { EngineManager } from "./engines.ts";
 import { Mutex } from "./json-file.ts";
+import { PathCanary, playingStreams } from "./path-canary.ts";
 import type { ControllerMetrics } from "./metrics.ts";
 import type { NetworkPolicyStore } from "./network-policy-store.ts";
 import { waitAtMost } from "./playback.ts";
+import { SessionOpens } from "./session-opens.ts";
 import type { SettingsStore } from "./settings-store.ts";
 import type { SharedEngines } from "./shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, type StandbySettings } from "./standby.ts";
@@ -62,6 +66,8 @@ export interface OrchestratorDeps {
   settings: SupervisorSettings;
   /** How many streams at once may keep the new engine of a failed move (see `StreamEngines.move`). */
   maxKeptEngines?: number;
+  /** When the canary engine checks a path that may not start streams (see `PathCanary`); off without it, or with a delay of 0. */
+  canary?: { delayMs: number; maxWaitMs: number };
   /** Hot standbys on the other paths (see `StreamStandbys`). */
   standby?: StandbySettings;
   /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
@@ -109,12 +115,42 @@ export class Orchestrator {
    */
   private readonly standbyStarts = new MoveSlots(2);
   private readonly standby: StandbySettings;
+  /** Every try to open a session, added up into whether sessions start on each network path. */
+  private readonly opens: SessionOpens;
+  /** Checks a path that may not start streams with an engine of its own; undefined while it is off. */
+  private readonly canary: PathCanary | undefined;
 
   constructor(deps: OrchestratorDeps) {
     this.deps = deps;
     this.spareSlots = new MoveSlots(deps.maxKeptEngines ?? 2);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
+    this.opens = new SessionOpens({
+      metrics: deps.metrics.pathStarts,
+      // As the gateway takes them: an engine it would refuse reaches nothing.
+      enginePath: (ip) => this.gatewayAssignments().find((assignment) => assignment.ip === ip)?.path,
+      playingOn: (stream) => {
+        const view = this.supervisors.get(stream)?.view();
+        return view?.state === "playing" ? view.path : null;
+      },
+      logger: deps.logger,
+    });
+    const canary = deps.canary;
+    this.canary =
+      canary === undefined || canary.delayMs === 0
+        ? undefined
+        : new PathCanary({
+            ...canary,
+            engines: deps.engines,
+            ace: deps.ace,
+            gateway: deps.netgw,
+            opens: this.opens,
+            paths: () => (this.gatewayReachable ? this.pathViews() : []),
+            pathAllowed: (path) => isPathAllowed(this.deps.policy.get(), path),
+            playing: () => playingStreams(this.supervisors.values().map((supervisor) => supervisor.view())),
+            runs: deps.metrics.pathStarts.canaryRuns,
+            logger: deps.logger,
+          });
   }
 
   async start(): Promise<void> {
@@ -194,7 +230,7 @@ export class Orchestrator {
     return {
       generatedAt: new Date().toISOString(),
       streams: this.deps.store.list().map((stream) => this.view(stream)),
-      paths: this.lastKnownPaths,
+      paths: this.pathViews(),
       gatewayReachable: this.gatewayReachable,
       pathStrategy: this.deps.settings.pathStrategy,
       wireguardOnly: this.deps.policy.get().wireguardOnly,
@@ -215,6 +251,11 @@ export class Orchestrator {
       tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly === true },
       viewerPingSeconds: Math.round(this.deps.viewers.pingMs / 1000),
     };
+  }
+
+  /** The gateway's paths as it last reported them, with whether sessions start on each. */
+  pathViews(): PathView[] {
+    return this.opens.view(this.lastKnownPaths);
   }
 
   getSettings(): Settings {
@@ -476,6 +517,7 @@ export class Orchestrator {
       this.paths = await this.deps.netgw.paths();
       this.lastKnownPaths = this.paths;
       this.gatewayReachable = true;
+      this.opens.observe(this.paths);
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "network gateway unreachable");
       this.paths = [];
@@ -484,6 +526,9 @@ export class Orchestrator {
     }
     await this.syncAssignments();
     await this.sweepSharedEngines();
+    if (this.launched) {
+      this.canary?.tick();
+    }
   }
 
   /**
@@ -521,23 +566,33 @@ export class Orchestrator {
     if (!this.allSettled()) {
       return;
     }
-    const supervisors = this.supervisors.values().toArray();
-    const known = new Set(this.paths.map((path) => path.id));
-    const policy = this.deps.policy.get();
-    // Engines still waiting to leave a path the policy turned off are not sent: the gateway would
-    // only refuse them.
-    const assignments = [
-      ...supervisors.flatMap((supervisor) => supervisor.assignments()),
-      ...this.deps.shared.assignments(),
-    ].filter((assignment) => known.has(assignment.path) && isPathAllowed(policy, assignment.path));
     try {
-      const rejected = await this.deps.netgw.sync(assignments);
+      const rejected = await this.deps.netgw.sync(this.gatewayAssignments());
       if (rejected.length > 0) {
         this.logger.warn({ rejected }, "the network gateway refused some engine paths");
       }
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "could not sync engine paths");
     }
+  }
+
+  /** The path of every engine, as the streams, the shared engines and the canary hold them. */
+  private assignments(): PathAssignment[] {
+    const own = this.supervisors.values().flatMap((supervisor) => supervisor.assignments());
+    return [...own, ...this.deps.shared.assignments(), ...(this.canary?.assignments() ?? [])];
+  }
+
+  /**
+   * The paths of the engines that the gateway takes. Engines still waiting to leave a path the
+   * policy turned off are left out, as are those on a path the gateway doesn't know: it would only
+   * refuse them.
+   */
+  private gatewayAssignments(): PathAssignment[] {
+    const known = new Set(this.paths.map((path) => path.id));
+    const policy = this.deps.policy.get();
+    return this.assignments().filter(
+      (assignment) => known.has(assignment.path) && isPathAllowed(policy, assignment.path),
+    );
   }
 
   private launch(stream: StreamConfig): void {
@@ -557,6 +612,8 @@ export class Orchestrator {
       standby: this.standby,
       standbyStarts: this.standbyStarts,
       pathLoad: () => this.pathLoad(),
+      opens: this.opens,
+      canaryChecks: (path) => this.canary?.canCheck(path) === true,
       shared: this.deps.shared,
       sharedEngines: () => this.deps.settingsStore.get().sharedEngines,
       hotStandby: () => this.deps.settingsStore.get().hotStandby,

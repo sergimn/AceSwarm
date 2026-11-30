@@ -57,6 +57,24 @@ test("every panel of a dashboard has an id of its own", () => {
   }
 });
 
+test("the overview's row on starting streams only asks for metrics the controller exports", () => {
+  const exported = controllerMetrics();
+  const { panels } = dashboard("aceswarm.json");
+  const row = panels.findIndex(({ title }) => title === "Can each path start streams?");
+  const next = panels.findIndex((panel, index) => index > row && panel.panels !== undefined);
+  // The panels of a row that is not collapsed follow it, up to the next row.
+  const ofRow = panels.slice(row + 1, next).flatMap((panel) => panel.targets ?? []);
+  expect(ofRow).toHaveLength(5);
+  const asked = new Set(ofRow.flatMap(({ expr }) => expr.match(/aceswarm_[a-z_]+/g) ?? []));
+  expect([...asked].toSorted((one, other) => one.localeCompare(other))).toEqual([
+    "aceswarm_path_canary_runs_total",
+    "aceswarm_path_last_session_open_timestamp_seconds",
+    "aceswarm_path_session_opens_total",
+    "aceswarm_path_start_health",
+  ]);
+  expect([...asked].filter((metric) => !exported.has(metric))).toEqual([]);
+});
+
 test("the per-stream dashboard only asks for metrics the controller exports", () => {
   const exported = controllerMetrics();
   const asked = new Set(queries("aceswarm-streams.json").flatMap((query) => query.match(/aceswarm_[a-z_]+/g) ?? []));

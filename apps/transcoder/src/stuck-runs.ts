@@ -17,7 +17,7 @@ export interface StuckLimits {
 export const DEFAULT_STUCK_LIMITS: StuckLimits = { fullOutputStallMs: 30_000, maxMemoryGrowthBytes: 512 * 1024 * 1024 };
 
 /** Why a run is started again, as the reason of its successor (see `PipelineEvents.generationStarted`). */
-export type StuckReason = "full-output-stalled" | "memory";
+export type StuckReason = "full-output-stalled" | "original-output-stalled" | "memory";
 
 /**
  * How soon after a run was found with its full output stalled the run that replaced it has to be
@@ -89,6 +89,9 @@ interface Seen {
   resumedAt: number | undefined;
   /** When a check last saw its full output write a segment. */
   fullAt: number | undefined;
+  /** The same for its output with the broadcast's own video, where it has one (see `Generation.original`). */
+  original: number | undefined;
+  originalAt: number | undefined;
   /** How much memory it held once it settled (see `MEMORY_SETTLES_MS`). */
   settled: number | undefined;
 }
@@ -137,6 +140,14 @@ export const processMemory: MemoryReader = (pid) => {
  *   without a full segment of its own, the broadcast has no key frames to cut a copy at (ffmpeg
  *   drops a copied video's frames before its first key frame, so the full output gets none at all),
  *   and the full stream is re-encoded.
+ * - **Its output with the broadcast's own video stopped** (see `Generation.original`) while its
+ *   full output, which re-encodes that video, goes on. That output is a copy, so a video without a
+ *   key frame ffmpeg can start a segment at would stop it in the same way; it was not seen on a
+ *   broadcast, and whatever stops it, the outcome is the same. Players of the page notice
+ *   nothing, but players of that output get no video, and the segment that can't end grows in
+ *   memory as above, until the run is over its memory limit again and again. So the run is found
+ *   by the same rule, and the one that replaces it, like the stream's later ones, writes no such
+ *   output (see `SourceFeeds.originalFails`).
  * - **Its memory keeps growing**, for that reason or any other: by more than `maxMemoryGrowthBytes`
  *   over what it settled at. How much a run needs depends on the host (see `MEMORY_SETTLES_MS`),
  *   so the limit is on what it takes on top of that.
@@ -170,7 +181,11 @@ export class StuckRuns {
     }
     const now = this.now();
     const seen = this.look(generation, now);
-    return this.overMemory(pid, seen, now) ?? this.fullOutputStalled(generation, seen, now);
+    return (
+      this.overMemory(pid, seen, now) ??
+      this.fullOutputStalled(generation, seen, now) ??
+      this.originalOutputStalled(generation, seen)
+    );
   }
 
   /** Notes what the run made since the last check. */
@@ -180,6 +195,7 @@ export class StuckRuns {
     const thumbnail = modifiedAt(join(directory, "thumbnail.jpg"));
     const video = `${String(generation.frames)}|${String(preview ?? "")}|${String(thumbnail ?? "")}`;
     const full = modifiedAt(join(directory, "full", "index.m3u8"));
+    const original = generation.original ? modifiedAt(join(directory, "original", "index.m3u8")) : undefined;
     const seen = this.seen.get(generation) ?? {
       video: NOTHING,
       full: undefined,
@@ -188,6 +204,8 @@ export class StuckRuns {
       framesSince: undefined,
       resumedAt: undefined,
       fullAt: undefined,
+      original: undefined,
+      originalAt: undefined,
       settled: undefined,
     };
     this.seen.set(generation, seen);
@@ -207,6 +225,10 @@ export class StuckRuns {
       seen.fullAt = now;
       // A copy of the stream's video can be cut after all (see `Stuck.reencode`).
       this.lastStallAt = undefined;
+    }
+    if (original !== seen.original) {
+      seen.original = original;
+      seen.originalAt = now;
     }
     return seen;
   }
@@ -230,13 +252,38 @@ export class StuckRuns {
     };
   }
 
-  private fullOutputStalled(generation: Generation, seen: Seen, now: number): Stuck | undefined {
-    const { videoSince, videoAt, framesSince, resumedAt, fullAt } = seen;
+  /**
+   * For how long the run made video while one of its outputs that copy the video wrote no segment,
+   * when it has been `fullOutputStallMs` or longer: `wroteAt` is when a check last saw that output
+   * write one, if it did.
+   */
+  private stalledMs(seen: Seen, wroteAt: number | undefined): number | undefined {
+    const { videoSince, videoAt, framesSince, resumedAt } = seen;
     if (videoSince === undefined || videoAt === undefined) {
       return undefined;
     }
-    const lagMs = videoAt - Math.max(videoSince, resumedAt ?? -Infinity, fullAt ?? framesSince ?? -Infinity);
-    if (lagMs < this.limits.fullOutputStallMs) {
+    const lagMs = videoAt - Math.max(videoSince, resumedAt ?? -Infinity, wroteAt ?? framesSince ?? -Infinity);
+    return lagMs < this.limits.fullOutputStallMs ? undefined : lagMs;
+  }
+
+  private originalOutputStalled(generation: Generation, seen: Seen): Stuck | undefined {
+    const lagMs = generation.original ? this.stalledMs(seen, seen.originalAt) : undefined;
+    if (lagMs === undefined) {
+      return undefined;
+    }
+    return {
+      reason: "original-output-stalled",
+      reencode: false,
+      message:
+        "the output with the broadcast's own video wrote no segment while ffmpeg still made video; starting it again without that output",
+      details: { seconds: Math.round(lagMs / 1000), frames: generation.frames },
+    };
+  }
+
+  private fullOutputStalled(generation: Generation, seen: Seen, now: number): Stuck | undefined {
+    const { fullAt } = seen;
+    const lagMs = this.stalledMs(seen, fullAt);
+    if (lagMs === undefined) {
       return undefined;
     }
     const reencode =

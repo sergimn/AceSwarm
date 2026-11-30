@@ -96,6 +96,31 @@ const DATA_DESCRIPTORS = new Set([0x45, 0x46, 0x56, 0x59]);
 /** Stream types that are neither: private sections, DSM-CC, metadata, cue messages (SCTE-35). */
 const DATA_TYPES = new Set([0x05, 0x0a, 0x0b, 0x0c, 0x0d, 0x15, 0x86]);
 
+/** Stream types that ffmpeg takes for audio by the type alone: MPEG audio, AAC in ADTS, AC-3 and E-AC-3. */
+const AUDIO_TYPES = new Set([0x03, 0x04, 0x0f, 0x81, 0x87]);
+/** The descriptors by which it takes a private stream for audio: AC-3, E-AC-3 and DTS. */
+const AUDIO_FORMAT_DESCRIPTORS = new Set([0x6a, 0x7a, 0x7b]);
+
+/**
+ * Whether ffmpeg takes a stream entry for audio from the tables alone, before it has read any of
+ * the stream: by its type, or for a private stream by a descriptor that names an audio format
+ * (measured with ffmpeg 9.0.2 on tracks that are listed and never sent). False for video and for
+ * other data, and also for audio that ffmpeg only knows once it has looked at the data: AAC in
+ * LATM (type 0x11), DTS by its type (0x82), a private stream with the AAC descriptor (0x7c).
+ */
+export function isAudio(entry: StreamEntry): boolean {
+  const { descriptors, type } = entry;
+  if (type !== PRIVATE_STREAM_TYPE || videoCodecOf(entry) !== undefined) {
+    return AUDIO_TYPES.has(type);
+  }
+  for (let at = 0; at + 2 <= descriptors.length; at += 2 + (descriptors[at + 1] ?? 0)) {
+    if (AUDIO_FORMAT_DESCRIPTORS.has(descriptors[at] ?? 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** The codec of a stream entry that is known to be video, as ffmpeg names it; undefined otherwise. */
 export function videoCodecOf(entry: StreamEntry): string | undefined {
   const known = VIDEO_TYPES.get(entry.type);

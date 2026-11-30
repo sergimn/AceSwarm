@@ -21,7 +21,7 @@ function stream(id: string, over: Partial<StreamView> = {}): StreamView {
     path: "direct",
     recoveries: 0,
     viewers: 0,
-    hls: { preview: "", full: "", external: "", thumbnail: "" },
+    hls: { preview: "", full: "", external: "", original: null, thumbnail: "" },
     engine: null,
     standbys: [],
     ...over,
@@ -132,6 +132,12 @@ test("an engine that is gone is forgotten: a new one with its name starts over",
   places.resolve([], [stopped]);
   clock.now += 1000;
   expect(places.resolve([own("e1")], [stopped])).toEqual([{ role: "starting", path: "" }]);
+});
+
+test("a canary engine checks its path, whatever the streams are doing", () => {
+  const { places } = placesWith();
+  const canary = { engine: "aceswarm-engine-canary-wg-a", sharedPath: null, canaryPath: "wg:a" };
+  expect(places.resolve([canary], [])).toEqual([{ role: "canary", path: "wg:a" }]);
 });
 
 test("a shared engine is its path's from its first moment, whatever the streams are doing", () => {

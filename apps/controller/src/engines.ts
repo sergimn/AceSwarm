@@ -87,6 +87,8 @@ export const STACK_LABEL = "aceswarm.stack";
 const STREAM_LABEL = "aceswarm.stream";
 const GENERATION_LABEL = "aceswarm.generation";
 const SHARED_PATH_LABEL = "aceswarm.shared-path";
+/** The network path a canary engine checks (see `PathCanary`); it belongs to no stream. */
+export const CANARY_LABEL = "aceswarm.canary";
 
 /** A path id ("direct", "wg:<profile>") as it can appear in a container name. */
 function nameSafe(path: string): string {
@@ -171,6 +173,23 @@ export class EngineManager {
     const name = `${this.options.stack}-engine-shared-${nameSafe(path)}-${String(generation)}`;
     const handle = await this.createContainer(name, { [SHARED_PATH_LABEL]: path }, generation, onAddress);
     this.logger.info({ path, generation, container: name }, "shared engine started");
+    return handle;
+  }
+
+  /** The container name of the canary engine that checks a network path. */
+  canaryName(path: string): string {
+    return `${this.options.stack}-engine-canary-${nameSafe(path)}`;
+  }
+
+  /**
+   * Creates and starts a canary engine, which checks whether sessions start on a network path
+   * (see `PathCanary`), then waits until its HTTP API answers. There is one at a time, so it has
+   * no generation. It belongs to no stream: a controller that starts removes it as a leftover.
+   */
+  async createCanary(path: string, onAddress?: OnEngineAddress): Promise<EngineHandle> {
+    const name = this.canaryName(path);
+    const handle = await this.createContainer(name, { [CANARY_LABEL]: path }, 0, onAddress);
+    this.logger.info({ path, container: name }, "canary engine started");
     return handle;
   }
 
@@ -300,7 +319,8 @@ export class EngineManager {
   /**
    * Removes engines of this stack whose stream is not in `keepStreamIds`: the ones of deleted
    * streams, and of disabled ones (the caller passes the enabled streams). Shared engines belong to
-   * a path rather than a stream: `SharedEngines` removes the ones nobody uses.
+   * a path rather than a stream: `SharedEngines` removes the ones nobody uses. A canary engine
+   * belongs to no stream either: one here is a leftover of an earlier controller's check.
    */
   async removeOrphans(keepStreamIds: ReadonlySet<string>): Promise<number> {
     const containers = await this.docker.listContainers({
@@ -317,7 +337,9 @@ export class EngineManager {
         continue;
       }
       const name = (container.Names[0] ?? container.Id).replace(/^\//, "");
-      await this.remove({ containerId: container.Id, name }, "leftover", "its stream is gone or disabled");
+      const why =
+        container.Labels[CANARY_LABEL] === undefined ? "its stream is gone or disabled" : "its check was cut short";
+      await this.remove({ containerId: container.Id, name }, "leftover", why);
       removed += 1;
     }
     return removed;

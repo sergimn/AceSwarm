@@ -1017,7 +1017,9 @@ p.form-error {
 
   /*
    * The player's four buttons take one row on a phone held sideways, and two on one held upright:
-   * more rows would take the room of the stats window and of the message above them.
+   * more rows would take the room of the stats window and of the message above them. The fifth,
+   * which only a stream with an address for its own video has (see `Player.originalButton`), fits
+   * that row too, and takes a third one on a phone held upright, still below the stats window.
    */
   .player-actions {
     gap: 8px;
@@ -1029,7 +1031,7 @@ p.form-error {
     font-size: 0.875em;
   }
 
-  /* Their words say it all, and the icons' room is what a fourth button needs. */
+  /* Their words say it all, and the icons' room is what the fourth and fifth buttons need. */
   .player-actions .button svg {
     display: none;
   }

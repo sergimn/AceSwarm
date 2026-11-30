@@ -503,15 +503,27 @@ export function tryGatewayAssignments(): PathAssignment[] | undefined {
   }
 }
 
-/** A compose service's address on the engines network. */
-export function engineNetworkIp(service: string): string {
-  const [container] = compose("ps", "-q", service).split("\n", 1);
+/**
+ * A compose service's address on one of the stack's networks, by the network's key in compose.yaml.
+ * The network is looked up as `<project>_<key>`, which is what compose names a network that has no
+ * name of its own; the engines network has one, which stack.sh sets to that.
+ */
+export function serviceNetworkIp(service: string, network: string): string {
+  const [container = ""] = compose("ps", "-q", service).split("\n", 1);
+  if (container === "") {
+    throw new Error(`the compose service ${service} has no container`);
+  }
   return docker(
     "inspect",
     "-f",
-    `{{(index .NetworkSettings.Networks "${PROJECT}_engines").IPAddress}}`,
-    container ?? service,
+    `{{(index .NetworkSettings.Networks "${PROJECT}_${network}").IPAddress}}`,
+    container,
   ).trim();
+}
+
+/** A compose service's address on the engines network. */
+export function engineNetworkIp(service: string): string {
+  return serviceNetworkIp(service, "engines");
 }
 
 /** Fetches a URL from inside an engine container, as the engine's own user. */

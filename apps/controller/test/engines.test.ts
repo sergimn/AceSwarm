@@ -102,6 +102,17 @@ describe("EngineManager", () => {
 
     await expect(engines.create("s1", 1)).rejects.toThrow("engine exited with code 1");
   });
+
+  it("starts a canary engine of no stream, labelled with the path it checks", async () => {
+    const { engines, created } = setup({});
+
+    const handle = await engines.createCanary("wg:one");
+
+    expect(handle).toMatchObject({ name: "aceswarm-engine-canary-wg-one", generation: 0 });
+    expect(engines.canaryName("wg:one")).toBe(handle.name);
+    expect(created[0]?.spec.Labels).toMatchObject({ "aceswarm.canary": "wg:one", "aceswarm.role": "engine" });
+    expect(created[0]?.spec.Labels).not.toHaveProperty("aceswarm.stream");
+  });
 });
 
 /**
@@ -111,12 +122,12 @@ describe("EngineManager", () => {
 function withRuns(fails: { inspect?: boolean; remove?: boolean; restart?: boolean } = {}) {
   const calls: string[] = [];
   const containers = new Map<string, ContainerDetails>();
-  const add = (name: string, startedAt: string): void => {
+  const add = (name: string, startedAt: string, labels?: Record<string, string>): void => {
     containers.set(name, {
       Id: `id-${name}`,
       Name: `/${name}`,
       State: { ...RUNNING, StartedAt: startedAt, FinishedAt: "0001-01-01T00:00:00Z", OOMKilled: false },
-      Config: { Labels: { "aceswarm.stream": "s1" } },
+      Config: { Labels: labels ?? { "aceswarm.stream": "s1" } },
       NetworkSettings: { Networks: { engines: { IPAddress: "172.31.250.130" } } },
     });
   };
@@ -158,9 +169,9 @@ function withRuns(fails: { inspect?: boolean; remove?: boolean; restart?: boolea
         details.State = { ...details.State, StartedAt: "2026-11-07T11:00:01Z", FinishedAt: "2026-11-07T11:00:00Z" };
       }
     },
-    createContainer: (name: string): Promise<string> => {
+    createContainer: (name: string, spec: ContainerSpec): Promise<string> => {
       calls.push(`create ${name}`);
-      add(name, "2026-11-07T11:00:00Z");
+      add(name, "2026-11-07T11:00:00Z", spec.Labels);
       return Promise.resolve(`id-${name}`);
     },
     startContainer: (): Promise<void> => Promise.resolve(),
@@ -277,5 +288,14 @@ describe("EngineManager, the runs it ends", () => {
     expect(await engines.removeOrphans(new Set(["s2"]))).toBe(1);
 
     expect(calls.at(-1)).toBe("ended aceswarm-engine-s1-1 | leftover | its stream is gone or disabled");
+  });
+
+  it("removes a canary engine that an earlier controller left as a leftover", async () => {
+    const { engines, calls } = withRuns();
+    await engines.createCanary("direct");
+
+    expect(await engines.removeOrphans(new Set(["s1"]))).toBe(1);
+
+    expect(calls.at(-1)).toBe("ended aceswarm-engine-canary-direct | leftover | its check was cut short");
   });
 });

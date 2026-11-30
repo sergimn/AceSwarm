@@ -12,18 +12,23 @@ const MINUTE = 60;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-/** An age in whole units: seconds under a minute (never 0), then minutes, hours or days. */
-function ago(seconds: number): string {
+/** A length of time in whole units: seconds under a minute (never 0), then minutes, hours or days. */
+export function formatDuration(seconds: number): string {
   if (seconds < MINUTE) {
-    return `${String(Math.max(1, Math.floor(seconds)))}s ago`;
+    return `${String(Math.max(1, Math.floor(seconds)))}s`;
   }
   if (seconds < HOUR) {
-    return `${String(Math.floor(seconds / MINUTE))}m ago`;
+    return `${String(Math.floor(seconds / MINUTE))}m`;
   }
   if (seconds < DAY) {
-    return `${String(Math.floor(seconds / HOUR))}h ago`;
+    return `${String(Math.floor(seconds / HOUR))}h`;
   }
-  return `${String(Math.floor(seconds / DAY))}d ago`;
+  return `${String(Math.floor(seconds / DAY))}d`;
+}
+
+/** An age in whole units, such as "12s ago" (see `formatDuration`). */
+function ago(seconds: number): string {
+  return `${formatDuration(seconds)} ago`;
 }
 
 /**

@@ -207,7 +207,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Engine containers running now. Each enabled stream has an engine of its own, plus its hot standbys on other paths. With \"One engine per path\" on, each path has one shared engine instead, for all its streams and their standbys. Engines kept to retry a move, and shared engines that stay a while after their last stream left, count too, and so do both engines while streams move to a new one. From the container runtime, every ENGINE_STATS_SECONDS (15 s).",
+      "description": "Engine containers running now. Each enabled stream has an engine of its own, plus its hot standbys on other paths. With \"One engine per path\" on, each path has one shared engine instead, for all its streams and their standbys. Engines kept to retry a move, and shared engines that stay a while after their last stream left, count too, and so do both engines while streams move to a new one, and the canary engine while it checks a path that may not start streams. From the container runtime, every ENGINE_STATS_SECONDS (15 s).",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -1211,7 +1211,7 @@
         "mergeValues": true,
         "rowHeight": 0.8
       },
-      "description": "A mark for each time a stream's broadcast changed its layout mid-stream and ffmpeg followed it (aceswarm_pipeline_layout_changes_total). Codec change (orange): the video changed codec, such as H.264 to HEVC, and a new ffmpeg run took over. PID move (blue): the video moved to another PID. The same ffmpeg run reads on where the streams only moved; a new one takes over where they changed too. Other (grey): something else ffmpeg reads changed, such as the sound, and a new run took over. Tables that change around the streams ffmpeg reads don't count, and neither do the changes of a source that waits to take over. A mark is one step of the graph wide: a minute, more at longer ranges. Changes within one step share a mark, which shows the kind that weighs most; Layout changes in range counts them all. Each one is also marked on Delivering new frames.",
+      "description": "A mark for each time a stream's broadcast changed its layout mid-stream and ffmpeg followed it (aceswarm_pipeline_layout_changes_total). Codec change (orange): the video changed codec, such as H.264 to HEVC, and a new ffmpeg run took over. PID move (blue): the video moved to another PID. The same ffmpeg run reads on where the streams only moved; a new one takes over where they changed too. Other (grey): something else ffmpeg needs changed, such as the first audio stream, and a new run took over. Tables that change around the streams ffmpeg needs don't count, and neither do the changes of a source that waits to take over. A mark is one step of the graph wide: a minute, more at longer ranges. Changes within one step share a mark, which shows the kind that weighs most; Layout changes in range counts them all. Each one is also marked on Delivering new frames.",
       "interval": "1m"
     },
     {
@@ -2214,7 +2214,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many runs of an engine ended, by reason (aceswarm_engine_lifetime_seconds). A run ends when the engine is removed, restarted in its container, or exits. A stream's own engine: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and leftover, oom-killed and exited as above. The table below lists each one.",
+      "description": "How many runs of an engine ended, by reason (aceswarm_engine_lifetime_seconds). A run ends when the engine is removed, restarted in its container, or exits. A stream's own engine: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and leftover, oom-killed and exited as above. A canary engine, which checks a path that may not start streams: checked (it checked its path, whatever it found), and leftover, oom-killed and exited as above. The table below lists each one.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2251,7 +2251,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The runs of engines that ended in the dashboard's range (aceswarm_engine_lifetime_seconds): how many, and how long they lasted, from the engine's start or its last restart until it was removed, restarted or exited. Kind: own for an engine of one stream, shared for a path's shared engine. Average: the mean of those runs. Half ran less than: the median, estimated from the histogram's steps (30 s, 1, 2, 5 and 15 min, 1 and 6 h, 1 day, 1 week, 30 days), so it is rough between two steps. Short runs under restart, oom-killed or exited are engines that keep failing.",
+      "description": "The runs of engines that ended in the dashboard's range (aceswarm_engine_lifetime_seconds): how many, and how long they lasted, from the engine's start or its last restart until it was removed, restarted or exited. Kind: own for an engine of one stream, shared for a path's shared engine, canary for the engine that checks a path that may not start streams. Average: the mean of those runs. Half ran less than: the median, estimated from the histogram's steps (30 s, 1, 2, 5 and 15 min, 1 and 6 h, 1 day, 1 week, 30 days), so it is rough between two steps. Short runs under restart, oom-killed or exited are engines that keep failing.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2385,7 +2385,7 @@
         "type": "loki",
         "uid": "${logs}"
       },
-      "description": "Every time an engine was removed, restarted or exited in the dashboard's range, newest first: the engines of the streams picked above, and with All also the shared engines. An engine's name has its stream's id, or its path for a shared engine; the Ace Swarm streams dashboard has this table for each stream by name. From the controller's log, so it needs the logs data source. What: Removed, Restarted in its container by the controller, or Exited: the engine's process ended, and the container runtime starts it again. Why: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine goes for other reasons: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering). More: what the controller adds to the reason. Was: what the engine was for when it went (playing, standby, kept, starting, shared or other), on the network path in Path; both are empty for an engine that went within seconds of its start. Ran for: from the engine's start, or its last restart, until then.",
+      "description": "Every time an engine was removed, restarted or exited in the dashboard's range, newest first: the engines of the streams picked above, and with All also the shared engines and the canary engines. An engine's name has its stream's id, or its path for a shared engine or a canary engine; the Ace Swarm streams dashboard has this table for each stream by name. From the controller's log, so it needs the logs data source. What: Removed, Restarted in its container by the controller, or Exited: the engine's process ended, and the container runtime starts it again. Why: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine goes for other reasons: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and a canary engine once it checked its path (checked). More: what the controller adds to the reason. Was: what the engine was for when it went (playing, standby, kept, starting, shared, canary or other), on the network path in Path; both are empty for an engine that went within seconds of its start. Ran for: from the engine's start, or its last restart, until then.",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -2834,6 +2834,281 @@
     },
     {
       "type": "row",
+      "title": "Can each path start streams?",
+      "id": 60,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 205
+      },
+      "panels": []
+    },
+    {
+      "type": "state-timeline",
+      "title": "Start health",
+      "id": 61,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could, or a canary engine could not (see \"Canary checks per hour\"). It is ok again once a session opens there on an engine that had to load its content. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 206
+      },
+      "targets": [
+        {
+          "expr": "max by (path) (aceswarm_path_start_health{state=\"suspect\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"failing\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Starts streams",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "Suspect",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "Can't start streams",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Session opens per hour",
+      "id": 62,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say). A path with only failed tries cannot start streams; a path with none was not tried.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "sum by (path, result) (increase(aceswarm_path_session_opens_total[1h]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}: {{result}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "bargauge",
+      "title": "Failed session opens in range",
+      "id": 63,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The share of the tries to open a session on each path, over the dashboard's range, in which the engine could not load the content. A path nothing tried is not listed.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "(sum by (path) (increase(aceswarm_path_session_opens_total{result=\"load-failed\"}[$__range])) or 0 * sum by (path) (increase(aceswarm_path_session_opens_total[$__range]))) / (sum by (path) (increase(aceswarm_path_session_opens_total[$__range])) > 0)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.1
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Since a session last opened",
+      "id": 64,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long ago an engine session last opened on each path on an engine that had to load its content (aceswarm_path_last_session_open_timestamp_seconds): another session of a content an engine already has opens without the lookup, also where it is blocked. A path no such session opened on since the controller started is not listed.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "time() - max by (path) (aceswarm_path_last_session_open_timestamp_seconds)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Canary checks per hour",
+      "id": 65,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Checks of each path that may not or does not start streams, in the hour before each point, by result (aceswarm_path_canary_runs_total). A check starts a canary engine of its own on the path and opens a session of a stream that plays on another path. opened: the path starts streams again. load-failed: the engine could not load the content of up to two such streams, so the path can't start streams, as long as the last one is known to load elsewhere: it plays there as the check ends, or opens a session there within 2 minutes. not-run: no stream played on another path to compare with. error: the canary engine did not start or answer, which says nothing about the path. A path is first checked PATH_CANARY_DELAY_SECONDS after it became suspect, then after waits that double up to PATH_CANARY_MAX_WAIT_SECONDS, for as long as it does not start streams.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 220
+      },
+      "targets": [
+        {
+          "expr": "sum by (path, result) (increase(aceswarm_path_canary_runs_total[1h]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}: {{result}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
       "title": "Logs",
       "id": 24,
       "collapsed": false,
@@ -2841,7 +3116,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 228
       },
       "panels": []
     },
@@ -2857,7 +3132,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 229
       },
       "targets": [
         {
@@ -2891,7 +3166,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 216
+        "y": 239
       },
       "targets": [
         {

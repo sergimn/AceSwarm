@@ -15,6 +15,19 @@ const HEVC = 0x24;
 /** A stream type the tables give no codec for (private data, without a descriptor that names it). */
 const UNNAMED = 0x06;
 
+/**
+ * How long a test of this file may take, and how long it waits for what the pipeline does once a
+ * file system call is done (a run starts once its directory is made). On a slow CI runner such a
+ * run took more than the 1 second vitest gives a wait, though the pipeline did nothing wrong, and
+ * a test that waits for longer needs more than the 5 seconds it gets. A wait ends sooner than its
+ * test does, so that its failure says what it waited for, not only that the test ran out of time.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
+
+/** Waits until `check` stops throwing, for half as long as a test may take. */
+const eventually = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS / 2 });
+
 /** A fake ffmpeg, and whether it was signalled while its input was still open. */
 type FakeChild = ChildProcess & { signalledWhileReading: boolean };
 
@@ -147,8 +160,11 @@ describe("Pipeline following what its source carries", () => {
     return pipeline;
   }
 
-  /** What a run's ffmpeg does with the full output's video. */
-  const modeOf = (run: number): string => (runs[run]?.includes("copy") === true ? "copy" : "transcode");
+  /** What a run's ffmpeg does with the full output's video: the first `-c:v` of its command line is that output's. */
+  const modeOf = (run: number): string => {
+    const args = runs[run] ?? [];
+    return args[args.indexOf("-c:v") + 1] === "copy" ? "copy" : "transcode";
+  };
   /** How long a run's ffmpeg studies its input before it starts, in seconds. */
   const analyzes = (run: number): number => {
     const args = runs[run] ?? [];
@@ -380,7 +396,7 @@ describe("Pipeline following what its source carries", () => {
       expect(instance.status()).toMatchObject({ mode: "copy", videoCodec: null });
 
       await banner(0, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(2);
       });
       expect(modeOf(1)).toBe("transcode");
@@ -405,7 +421,7 @@ describe("Pipeline following what its source carries", () => {
       await instance.start("http://e2/play", false);
       expect(modeOf(2)).toBe("transcode");
       await banner(2, "h264");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(4);
       });
       expect(modeOf(3)).toBe("copy");
@@ -430,7 +446,7 @@ describe("Pipeline following what its source carries", () => {
       // The tables say H.264, so the run copies; ffmpeg finds HEVC in the stream it takes for the video.
       expect(opened[0]?.layout(layoutOf(256))).toBe(false);
       await banner(0, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(2);
       });
       expect(modeOf(1)).toBe("transcode");
@@ -466,13 +482,13 @@ describe("Pipeline following what its source carries", () => {
       await instance.start("http://e1/play", false);
       opened[0]?.layout(layoutOf(256));
       await banner(0, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(2);
       });
       opened[1]?.layout(layoutOf(256));
       // This time ffmpeg agrees with the tables: the next run copies, and stays.
       await banner(1, "h264");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       expect(modeOf(2)).toBe("copy");
@@ -623,7 +639,7 @@ describe("Pipeline following what its source carries", () => {
       // ffmpeg finds out, and a run in the other mode reads the source again.
       clock.now += 1000;
       await banner(1, "vp9");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       expect(modeOf(2)).toBe("transcode");
@@ -861,7 +877,7 @@ describe("Pipeline following what its source carries", () => {
       // The tables say H.264; ffmpeg finds HEVC, and a run that re-encodes reads the source again.
       opened[0]?.layout(layoutOf(256));
       await banner(0, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(2);
       });
       opened[1]?.layout(layoutOf(256));
@@ -885,7 +901,7 @@ describe("Pipeline following what its source carries", () => {
       await instance.start("http://e1/play", false);
       opened[0]?.layout(layoutOf(256));
       await banner(0, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(2);
       });
       opened[1]?.layout(layoutOf(256));
@@ -912,7 +928,7 @@ describe("Pipeline following what its source carries", () => {
       // The sound changes, the video stays.
       opened[0]?.layout(layoutOf(411, HEVC, 4096, 0x03));
       expect(changes).toEqual(["pid new", "codec new", "pid same", "other new"]);
-      // Tables that change around the streams ffmpeg reads are no change of the stream.
+      // Tables that change around the streams ffmpeg needs are no change of the stream.
       opened[0]?.move(layoutOf(411, HEVC, 4097, 0x03), true);
       expect(changes).toHaveLength(4);
 
@@ -979,7 +995,7 @@ describe("Pipeline following what its source carries", () => {
       opened[0]?.layout(layoutOf(211));
       const changedAt = clock.now;
       await banner(1, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       expect(modeOf(2)).toBe("transcode");
@@ -999,7 +1015,7 @@ describe("Pipeline following what its source carries", () => {
       // The tables say H.264; ffmpeg finds HEVC, and a run that re-encodes takes the new run's place.
       opened[0]?.layout(layoutOf(211));
       await banner(1, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       // Only now does the old run report the frames it still had, and its last segment is published.
@@ -1025,12 +1041,12 @@ describe("Pipeline following what its source carries", () => {
       opened[0]?.layout(layoutOf(211));
       // ffmpeg finds HEVC: a run that re-encodes takes the new run's place.
       await banner(1, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       // That run's ffmpeg finds H.264 after all: a run that copies takes its place.
       await banner(2, "h264");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(4);
       });
       // Only now does the old run report the frames it still had.
@@ -1074,7 +1090,7 @@ describe("Pipeline following what its source carries", () => {
       expect(gaps).toEqual([]);
       // It is replaced for its mode, and prints a last progress block as it stops.
       await banner(1, "hevc");
-      await vi.waitFor(() => {
+      await eventually(() => {
         expect(runs).toHaveLength(3);
       });
       clock.now += 500;

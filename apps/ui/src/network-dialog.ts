@@ -1,9 +1,9 @@
-import type { PathStatus, Snapshot, WireguardProfileView } from "@aceswarm/shared/api-types";
+import type { PathView, Snapshot, WireguardProfileView } from "@aceswarm/shared/api-types";
 import { api, ApiError } from "./api.ts";
 import { confirmButton, dialogShell, errorMessage, h, toast } from "./dom.ts";
 import { formatLoss, formatRtt } from "./format.ts";
 import type { Navigator } from "./navigation.ts";
-import { formatPathLoad, isPathOff, pathLoads, type PathLoad } from "./paths.ts";
+import { formatPathLoad, formatStartHealth, isPathOff, pathLoads, type PathLoad } from "./paths.ts";
 
 const STRATEGY_LABELS = {
   "sticky-best": "Sticky: streams stay on their path until it fails, then move to the best one",
@@ -192,11 +192,7 @@ export class NetworkDialog {
       this.gatewayNotice.textContent = notice;
     }
     const loads = pathLoads(snapshot.streams);
-    this.paths.replaceChildren(
-      ...snapshot.paths.map((path) =>
-        this.pathRow(path, loads.get(path.id), snapshot.wireguardOnly, snapshot.gatewayReachable),
-      ),
-    );
+    this.paths.replaceChildren(...snapshot.paths.map((path) => this.pathRow(path, loads.get(path.id), snapshot)));
   }
 
   /** WireGuard only can be turned on once a profile exists, and turned off at any time. */
@@ -244,7 +240,8 @@ export class NetworkDialog {
     }
   }
 
-  private pathRow(path: PathStatus, load: PathLoad | undefined, wireguardOnly: boolean, known: boolean): HTMLElement {
+  private pathRow(path: PathView, load: PathLoad | undefined, snapshot: Snapshot): HTMLElement {
+    const { wireguardOnly, gatewayReachable: known } = snapshot;
     // Without the gateway's answer the health figures are old: the row says so instead of showing them.
     const score = known ? Math.round(path.score * 100) : 0;
     const details = [
@@ -257,6 +254,11 @@ export class NetworkDialog {
     }
     if (path.error !== null && known) {
       details.push(path.error);
+    }
+    // The controller's own finding, from the sessions it opened: it holds while the gateway doesn't answer.
+    const startHealth = off ? undefined : formatStartHealth(path, Date.parse(snapshot.generatedAt));
+    if (startHealth !== undefined) {
+      details.push(startHealth);
     }
     const main = h("div", { className: "row-main" }, [
       h("span", { className: "row-title", text: path.label }),

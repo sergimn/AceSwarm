@@ -159,13 +159,8 @@ jobs:
       - name: Start the broadcasts
         timeout-minutes: 10
         run: |
-          e2e/broadcast.sh start "$(e2e/mesh.sh ip source)" 9
+          e2e/broadcast.sh start "$(e2e/mesh.sh ip source)" 8
           e2e/broadcast.sh wait > "$RUNNER_TEMP/broadcasts.json"
-          # Experiment: the transport files too, for sessions opened with getstream?url=.
-          for n in 1 2 3 4 5 6 7 8 9; do
-            sudo install -m 0644 "$RUNNER_TEMP/broadcast/$n/publish/bc$n.acelive" "$RUNNER_TEMP/bc$n.acelive"
-            e2e/mesh.sh share "$RUNNER_TEMP/bc$n.acelive"
-          done
           e2e/mesh.sh share "$RUNNER_TEMP/broadcasts.json"
       - name: Serve until the tests are done
         run: e2e/mesh.sh wait-all "done" stack stack-podman stack-arm64
@@ -212,7 +207,7 @@ jobs:
             arch: arm64
             label: " (arm64)"
             os: ubuntu-24.04-arm
-            broadcasts: bc7,bc8,bc9
+            broadcasts: bc7,bc8
     env:
       MESH_ROLE: ${{ matrix.role }}
       # Its own broadcasts: the tests tell the paths apart by who announced to the tracker, and all
@@ -284,15 +279,13 @@ jobs:
         # About half an hour. Playwright stops at 45 minutes (globalTimeout) and still writes its report.
         if: matrix.arch != 'arm64'
         timeout-minutes: 50
-        # Experiment: only the experiment's spec (run 3).
-        run: npm run e2e -- e2e/tests/experiment-borrow-3.spec.ts
+        run: npm run e2e
       - name: Run the arm64 disk cache test
         # The goal of this leg: the arm64 engine keeps its stream cache on disk, which
         # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
         if: matrix.arch == 'arm64'
-        timeout-minutes: 50
-        # Experiment: only the experiment's spec (run 3), on the arm64 engine too.
-        run: npm run e2e -- e2e/tests/experiment-borrow-3.spec.ts
+        timeout-minutes: 20
+        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts
       - name: Tell the other runners the tests are done
         # Also after failed tests, but not in a cancelled run: the other jobs are being cancelled
         # too, so nobody would fetch the file and this step would wait out wait-fetched's limit.

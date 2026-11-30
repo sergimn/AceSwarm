@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, type APIRequestContext } from "@playwright/test";
+import { serviceNetworkIp } from "./helpers.ts";
 
 /**
  * The other runners, as this runner reaches them through the mesh (e2e/mesh.sh). Each one
@@ -10,6 +11,9 @@ export const MESH = {
   wg: process.env["MESH_WG_IP"] ?? "192.0.2.1",
   source: process.env["MESH_SOURCE_IP"] ?? "192.0.2.2",
 };
+
+/** Every address of the mesh (e2e/mesh.sh): all that the stack reaches on the other runners. */
+const MESH_RANGE = "192.0.2.0/24";
 
 async function fetchText(url: string): Promise<string> {
   const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
@@ -85,9 +89,9 @@ function iptables(args: string[], options: { stdio?: "ignore" } = {}): void {
 }
 
 /** Adds or removes a DROP rule for traffic this runner's containers forward. */
-function setForwardDrop(match: string[], drop: boolean, target: string[] = ["DROP"]): void {
+function setForwardDrop(match: string[], drop: boolean): void {
   const chain = PODMAN ? "FORWARD" : "DOCKER-USER";
-  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", ...target];
+  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", "DROP"];
   const present = (): boolean => {
     try {
       iptables(["-C", ...rule], { stdio: "ignore" });
@@ -112,6 +116,31 @@ function setForwardDrop(match: string[], drop: boolean, target: string[] = ["DRO
  */
 export function setDirectPathBlocked(blocked: boolean): void {
   setForwardDrop(["-d", `${MESH.source}/32`], blocked);
+}
+
+/** The rule of `setDirectLookupBlocked` while it is in place, to remove it as it was added. */
+const directLookup: { rule?: string[] | undefined } = {};
+
+/**
+ * Drops the TCP connections that leave the gateway's own network (the direct path) for anything
+ * outside the mesh, like a connection that blocks Acestream's lookup servers and nothing else. On
+ * these runners the lookup service is the only TCP service an engine needs outside the mesh: the
+ * broadcasts, the tracker and the gateway's probe target are on it. So the direct path keeps its
+ * peers and its probe score, and an engine on it still can't load a content it doesn't have yet.
+ * A WireGuard path keeps everything: its packets go to the WireGuard server's runner, on the mesh,
+ * and they are UDP. So is DNS, which still answers on the direct path.
+ */
+export function setDirectLookupBlocked(blocked: boolean): void {
+  if (directLookup.rule === undefined) {
+    // Only the gateway is on that network, so its address there stands for the whole direct path.
+    const gateway = serviceNetworkIp("netgw", "egress");
+    expect(gateway, "the gateway's address on its egress network").toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+    directLookup.rule = ["-s", `${gateway}/32`, "-p", "tcp", "!", "-d", MESH_RANGE];
+  }
+  setForwardDrop(directLookup.rule, blocked);
+  if (!blocked) {
+    directLookup.rule = undefined;
+  }
 }
 
 /**
@@ -163,21 +192,6 @@ async function controlInput(broadcast: Broadcast, action: string): Promise<void>
  */
 export function setVpnServerUnreachable(unreachable: boolean): void {
   setForwardDrop(["-d", `${MESH.wg}/32`, "-p", "udp", "--dport", "51820"], unreachable);
-}
-
-/**
- * Experiment (never merged): drops the TCP that leaves the gateway's own network for anything
- * outside the mesh, like a connection that blocks Acestream's lookup servers. Only the direct path
- * goes out that way as TCP: a tunnel is UDP to the WireGuard server, inside the mesh, and the
- * broadcasts and their tracker are inside the mesh too. "reject" answers each connection with a
- * TCP reset instead, so the engine learns at once that the server cannot be reached.
- */
-export function setLookupBlocked(gatewayEgressIp: string, blocked: boolean, how: "drop" | "reject" = "drop"): void {
-  setForwardDrop(
-    ["-s", `${gatewayEgressIp}/32`, "!", "-d", "192.0.2.0/24", "-p", "tcp"],
-    blocked,
-    how === "drop" ? ["DROP"] : ["REJECT", "--reject-with", "tcp-reset"],
-  );
 }
 
 /** Fetches the stream's full-quality HLS playlist and its newest segment. */

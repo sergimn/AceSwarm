@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
-import type { PathStatus, StandbyView, StreamView } from "@aceswarm/shared/api-types";
+import type { PathView, StandbyView, StreamView } from "@aceswarm/shared/api-types";
 import {
   favouriteOptions,
   formatPathLoad,
   formatPathsUp,
+  formatStartHealth,
   formatSummary,
   isPathOff,
   pathLoads,
   usablePaths,
 } from "../src/paths.ts";
 
-function path(id: string, up: boolean): PathStatus {
+function path(id: string, up: boolean): PathView {
   return {
     id,
     kind: id === "direct" ? "direct" : "wireguard",
@@ -22,6 +23,9 @@ function path(id: string, up: boolean): PathStatus {
     score: up ? 1 : 0,
     lastProbeAt: null,
     error: null,
+    startHealth: "ok",
+    startHealthSince: null,
+    startHealthReason: null,
   };
 }
 
@@ -189,5 +193,33 @@ describe("the choices for the favourite path", () => {
       { id: null, label: "None", selected: false, unavailable: null },
       { id: "direct", label: "Direct", selected: true, unavailable: "unknown" },
     ]);
+  });
+});
+
+describe("formatStartHealth", () => {
+  const now = Date.parse("2026-11-29T20:30:00.000Z");
+  const since = "2026-11-29T20:16:00.000Z";
+
+  it("says nothing while sessions start on the path, or while it is down", () => {
+    expect(formatStartHealth(path("direct", true), now)).toBeUndefined();
+    expect(formatStartHealth({ ...path("direct", false), startHealth: "failing", startHealthSince: since }, now)).toBe(
+      undefined,
+    );
+  });
+
+  it("says since when new streams can't start on a path that is up", () => {
+    expect(formatStartHealth({ ...path("direct", true), startHealth: "failing", startHealthSince: since }, now)).toBe(
+      "can't start new streams, for 14m",
+    );
+    expect(formatStartHealth({ ...path("direct", true), startHealth: "suspect", startHealthSince: since }, now)).toBe(
+      "may not start new streams, for 14m",
+    );
+  });
+
+  it("leaves the time out when it is unknown", () => {
+    expect(formatStartHealth({ ...path("direct", true), startHealth: "failing" }, now)).toBe("can't start new streams");
+    expect(formatStartHealth({ ...path("direct", true), startHealth: "suspect" }, now)).toBe(
+      "may not start new streams",
+    );
   });
 });

@@ -1,6 +1,6 @@
 import {
   STREAM_STATES,
-  type PathStatus,
+  type PathView,
   type PeerTraffic,
   type StreamView,
   type ViewerView,
@@ -9,12 +9,15 @@ import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client"
 import type { EngineCount, EngineMemory } from "./engine-resources.ts";
 import type { EnginePlace } from "./engine-places.ts";
 import { ENGINE_END_REASONS } from "./engine-runs.ts";
+import { PathStartMetrics } from "./path-start-metrics.ts";
 import { PeerBytesByPlace, type EnginePeers } from "./peer-traffic.ts";
 import type { SharedEngineView } from "./shared-engines.ts";
 
 /** More sources for the gauges, read at scrape time. */
 export interface MetricSources {
   viewers?: () => ViewerView[];
+  /** The network paths with whether sessions start on each (see `Orchestrator.pathViews`); none without it. */
+  paths?: () => PathView[];
   sharedEngines?: () => SharedEngineView[];
   /** Engines running at the last sample; undefined before the first, or when it could not list them. */
   engines?: () => EngineCount | undefined;
@@ -33,7 +36,7 @@ export interface MetricSources {
   peerTraffic?: (engineIp: string) => readonly PeerTraffic[] | undefined;
 }
 
-/** Both kinds of engines, even when there are none of one, so their sum is there as soon as it is known. */
+/** Every kind of engine, even when there are none of one, so their sum is there as soon as it is known. */
 function setEngineCount(gauge: Gauge<"kind">, source: (() => EngineCount | undefined) | undefined): void {
   gauge.reset();
   const count = source?.();
@@ -42,6 +45,7 @@ function setEngineCount(gauge: Gauge<"kind">, source: (() => EngineCount | undef
   }
   gauge.set({ kind: "own" }, count.own);
   gauge.set({ kind: "shared" }, count.shared);
+  gauge.set({ kind: "canary" }, count.canary);
 }
 
 function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: StreamView[]): void {
@@ -186,10 +190,12 @@ export class ControllerMetrics {
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
   /** How long each run of an engine lasted, by kind of engine and why it ended (see `EngineRuns`). */
   readonly engineLifetime: Histogram<"kind" | "reason">;
+  /** Whether sessions start on each network path, and every try to open one. */
+  readonly pathStarts: PathStartMetrics;
 
   constructor(
     registry: Registry,
-    snapshot: () => { streams: StreamView[]; paths: PathStatus[] },
+    snapshot: () => { streams: StreamView[] },
     engineMemory: () => EngineMemory[] = () => [],
     sources: MetricSources = {},
   ) {
@@ -236,7 +242,7 @@ export class ControllerMetrics {
     this.engineLifetime = new Histogram({
       name: "aceswarm_engine_lifetime_seconds",
       help:
-        "How long engines ran until they were restarted or removed, per kind of engine (own, shared) " +
+        "How long engines ran until they were restarted or removed, per kind of engine (own, shared, canary) " +
         "and reason; an engine that is restarted in its container counts once per run",
       labelNames: ["kind", "reason"],
       // Half a minute to a month: an engine that fails lasts minutes, a healthy one days or weeks.
@@ -249,6 +255,8 @@ export class ControllerMetrics {
         this.engineLifetime.zero({ kind, reason });
       }
     }
+
+    this.pathStarts = new PathStartMetrics(registry, () => sources.paths?.() ?? []);
 
     // prom-client calls collect() on every scrape; one gauge refreshes all of them. It is
     // registered before the gauges it fills, because a scrape reads each metric in turn: the ones
@@ -490,7 +498,7 @@ export class ControllerMetrics {
     });
     const engines = new Gauge({
       name: "aceswarm_engines",
-      help: "Engine containers running at the last sample (every ENGINE_STATS_SECONDS), by kind: own (a stream's: the one it plays from, a standby, or one kept to retry a move) and shared (a network path's)",
+      help: "Engine containers running at the last sample (every ENGINE_STATS_SECONDS), by kind: own (a stream's: the one it plays from, a standby, or one kept to retry a move), shared (a network path's) and canary (one that checks whether sessions start on a network path)",
       labelNames: ["kind"],
       registers,
     });

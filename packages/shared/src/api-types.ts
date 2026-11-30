@@ -88,8 +88,18 @@ export interface StreamView {
   hls: {
     preview: string;
     full: string;
-    /** For players outside the page, such as VLC: whoever asks for it counts as a viewer. */
+    /**
+     * For players outside the page, such as VLC: whoever asks for it counts as a viewer. Its video
+     * is H.264 whatever the broadcast has, as the page's is.
+     */
     external: string;
+    /**
+     * For players outside the page that can play the broadcast's own video, counted as viewers
+     * like `external`'s: the stream as the broadcast has it, while its video is not H.264 and the
+     * transcoder keeps it next to the one it re-encodes. Null while there is no such video:
+     * `external` then has the broadcast's video as it is.
+     */
+    original: string | null;
     thumbnail: string;
   };
 }
@@ -163,6 +173,23 @@ export interface PathStatus {
   error: string | null;
 }
 
+/**
+ * Whether sessions start on a path, as the tries to open one there tell: `ok` (they do, or nothing
+ * says otherwise), `suspect` (one stream could not load its content there while it loads on another
+ * path) or `failing` (several streams could not). It says nothing about the path's probes: a path
+ * can be up and carry peers while the engines' content lookup is blocked on it.
+ */
+export type StartHealthState = "ok" | "suspect" | "failing";
+
+/** A network path as the controller shows it: the gateway's status of it, and whether sessions start on it. */
+export interface PathView extends PathStatus {
+  startHealth: StartHealthState;
+  /** When it got into that state; null while nothing was ever held against the path. */
+  startHealthSince: string | null;
+  /** Why it is not `ok`, in words; null while it is. */
+  startHealthReason: string | null;
+}
+
 export interface WireguardProfileView {
   name: string;
   endpoint: string | null;
@@ -178,7 +205,7 @@ export interface Snapshot {
    * timed out) these are the paths of its last answer, none before it first answered: see
    * `gatewayReachable`. A profile removed meanwhile stays among them until it answers.
    */
-  paths: PathStatus[];
+  paths: PathView[];
   /**
    * Whether the gateway answered the controller's last poll (every 5 seconds). When it didn't, the
    * health in `paths` is unknown, not zero: the controller doesn't move or restart a stream because of it.
@@ -366,6 +393,14 @@ export interface PipelineStatus {
    * of the full stream can take it a minute.
    */
   restartedAt?: string | null;
+  /**
+   * Whether the stream's ffmpeg also writes the broadcast's own video and audio tracks as they
+   * are, next to the full output that re-encodes the video for browsers: players outside the page
+   * get them from the stream's `original` playlist (see `StreamView.hls`). False where the full
+   * output copies the video (it is the original then), and missing from a transcoder older than
+   * this field.
+   */
+  original?: boolean;
 }
 
 /** One standby session the transcoder reads to keep it pulling the stream (`PUT /standbys/:id`). */

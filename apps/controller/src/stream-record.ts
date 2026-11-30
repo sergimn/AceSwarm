@@ -5,7 +5,8 @@ import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
-import { SavedPlayback } from "./saved-playback.ts";
+import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
+import type { OpenBy, SessionOpens } from "./session-opens.ts";
 import type { StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
 
@@ -22,6 +23,8 @@ export interface StreamRecordDeps {
   logger: Logger;
   /** The gateway paths of the stream's own engines. */
   gateway: EnginePaths;
+  /** Records every try to open a session, per network path. */
+  opens?: SessionOpens | undefined;
 }
 
 /**
@@ -97,16 +100,33 @@ export class StreamRecord {
     }
   }
 
-  /** Starts an engine session and remembers which kind of identifier the engine accepted. */
-  async openSession(baseUrl: string): Promise<EngineSession> {
-    const { aceId, aceIdKind } = this.config;
-    const { session, kind } = await startSessionOfAnyKind(this.deps.ace, baseUrl, aceId, aceIdKind);
+  /**
+   * Starts an engine session and remembers which kind of identifier the engine accepted. `by` says
+   * what the session is for, which the count of tries per network path keeps apart.
+   */
+  async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const { id, aceId, aceIdKind } = this.config;
+    const open = async (): ReturnType<typeof startSessionOfAnyKind> =>
+      startSessionOfAnyKind(this.deps.ace, engine.baseUrl, aceId, aceIdKind);
+    const { session, kind } = await (this.deps.opens?.run({ stream: id, aceId, engine, by }, open) ?? open());
     if (this.config.aceIdKind !== kind) {
       this.deps.logger.info({ kind }, "engine accepted the stream identifier");
       this.config = { ...this.config, aceIdKind: kind };
       await this.deps.store.update(this.config.id, { aceIdKind: kind });
     }
     return session;
+  }
+
+  /**
+   * The playback a previous run of the controller left on the engine, if it can be taken over (see
+   * `SavedPlayback.takeOver`). The engine then has the stream's content already.
+   */
+  async takeOver(engine: EngineHandle, now: number): Promise<RunningPlayback | undefined> {
+    const running = await this.playback.takeOver(engine, now);
+    if (running !== undefined) {
+      this.deps.opens?.tookOver({ engine, aceId: this.config.aceId });
+    }
+    return running;
   }
 
   /** Routes an engine of the stream's own through `path` at the gateway, and saves it as the stream's path. */

@@ -15,6 +15,7 @@ import { LAYOUT_CHANGE_KINDS } from "./ts-tables.ts";
 import { StandbyReaders, type StandbyReaderSettings } from "./standby-readers.ts";
 import { createDecodeChecker, DEFAULT_DECODE_CHECK_SETTINGS, type DecodeChecker } from "./decode-check.ts";
 import { ExternalPlaylist, steadyNow, type Slate } from "./external-playlist.ts";
+import type { OnSegment } from "./playlist.ts";
 import { makeSlate, SLATE_NAME, slateFile, type RunFfmpeg } from "./slate.ts";
 import { DEFAULT_STUCK_LIMITS } from "./stuck-runs.ts";
 
@@ -28,11 +29,25 @@ const standbysBody = z.object({ sources: z.array(standbySource).max(16) });
 /** How many times the pipeline opens a source again that a standby reader just let go of (see `start`). */
 const REOPENS_AFTER_RELEASE = 5;
 /**
- * The playlist for players outside the page, such as VLC, at `/hls/<id>/external/index.m3u8` (see
- * `ExternalPlaylist`). Its own address also lets the controller tell who asks for it. The stream's
- * segments in it are the full output's own files: a playlist names them relative to the stream.
+ * The playlists for players outside the page, such as VLC (see `ExternalPlaylist`). Their own
+ * addresses also let the controller tell who asks for them. The stream's segments in them are its
+ * ffmpeg runs' own files: a playlist names them relative to the stream.
+ *
+ * - `/hls/<id>/external/index.m3u8` has the full output's segments: H.264, whatever the broadcast
+ *   has, and its audio tracks.
+ * - `/hls/<id>/original/index.m3u8` has the broadcast's video as it is. Where the full output
+ *   re-encodes it, those are the segments of the run's output of it (see `Generation.original`),
+ *   and where the full output copies it, the full output's: for an H.264 broadcast the two
+ *   playlists list the same segments. A player that has it plays on whichever the broadcast
+ *   changes to.
  */
-const EXTERNAL_PLAYLIST = "external";
+const EXTERNAL_PLAYLISTS = ["external", "original"] as const;
+export type ExternalName = (typeof EXTERNAL_PLAYLISTS)[number];
+/** A stream's playlists for players outside the page, and when one of them was last asked for. */
+interface Externals {
+  playlists: Record<ExternalName, ExternalPlaylist>;
+  askedAt: number;
+}
 /**
  * A stream without a pipeline whose playlist for players outside the page nobody asked for in this
  * long loses it. The controller only asks for the streams that are enabled, and takes the playlist
@@ -53,10 +68,10 @@ export class PipelineManager {
   private readonly stopping = new Map<string, Promise<void>>();
   private readonly standbys = new Map<string, StandbyReaders>();
   /**
-   * Each stream's playlist for players outside the page, and when it was last asked for. A stream
-   * has it before its pipeline: a player may ask while the stream's engine still starts.
+   * Each stream's playlists for players outside the page. A stream has them before its pipeline: a
+   * player may ask while the stream's engine still starts.
    */
-  private readonly externals = new Map<string, { playlist: ExternalPlaylist; askedAt: number }>();
+  private readonly externals = new Map<string, Externals>();
   /** What those players get while a stream has no new video, once it is made (see `prepareSlate`). */
   private slate: Slate | undefined;
   private readonly settings: PipelineSettings;
@@ -122,9 +137,9 @@ export class PipelineManager {
       name: "aceswarm_pipeline_layout_changes_total",
       help:
         "Changes of the layout of the stream's broadcast that its ffmpeg followed mid-stream, by kind (codec: " +
-        "the video's codec changed; pid: the video moved to another PID; other: something else ffmpeg reads, " +
-        "such as the sound) and by run (new: a new ffmpeg run took over; same: the same run reads on over a " +
-        "move to other PIDs). Tables that change around the streams ffmpeg reads don't count",
+        "the video's codec changed; pid: the video moved to another PID; other: something else ffmpeg needs, " +
+        "such as the first audio stream) and by run (new: a new ffmpeg run took over; same: the same run reads " +
+        "on over a move to other PIDs). Tables that change around the streams ffmpeg needs don't count",
       labelNames: ["stream", "kind", "run"],
       registers,
     });
@@ -145,8 +160,9 @@ export class PipelineManager {
       help:
         "Times a player outside the page (see aceswarm_stream_viewers) got the slate, the picture that says the " +
         "stream has no video right now, where the stream's video was before: no new segment of it came " +
-        "for some seconds. Counted when a player asks, once for each time the video stops coming; the " +
-        "slate a stream starts with doesn't count",
+        "for some seconds. Counted when a player asks, once for each time the video stops coming, in each of " +
+        "the stream's two playlists for such players (the compatible one and the original); the slate a " +
+        "stream starts with doesn't count",
       labelNames: ["stream"],
       registers,
     });
@@ -271,10 +287,7 @@ export class PipelineManager {
     await this.stopping.get(id);
     let pipeline = this.pipelines.get(id);
     if (pipeline === undefined) {
-      const external = this.externalOf(id, this.clock()).playlist;
-      // One reading of the clock for all the segments one look of the pipeline finds (they come
-      // with the same `at`): the playlist tells by their time which came together.
-      let look: { at: number; now: number } | undefined;
+      const { playlists } = this.externalOf(id, this.clock());
       pipeline = new Pipeline(
         id,
         this.settings,
@@ -292,12 +305,8 @@ export class PipelineManager {
           layoutGap: (stream, ms) => {
             this.layoutGaps.observe({ stream }, ms / 1000);
           },
-          fullSegment: (generation, segment, at) => {
-            if (look?.at !== at) {
-              look = { at, now: this.clock() };
-            }
-            external.add(generation, segment, look.now);
-          },
+          fullSegment: this.segmentsTo(playlists.external),
+          originalSegment: this.segmentsTo(playlists.original),
         },
         { spawner: this.spawner, watchLiveEdge: this.watchLiveEdge, openSource: this.openSource },
       );
@@ -378,13 +387,28 @@ export class PipelineManager {
     }
   }
 
-  /** The stream's playlist for players outside the page as it is now; undefined while it lists nothing. */
-  async externalPlaylist(id: string, at?: number): Promise<string | undefined> {
+  /**
+   * Hands a pipeline's segments on to a playlist for players outside the page, with one reading
+   * of the clock for all the segments one look of the pipeline finds (they come with the same
+   * `at`): the playlist tells by their time which came together.
+   */
+  private segmentsTo(playlist: ExternalPlaylist): OnSegment {
+    let look: { at: number; now: number } | undefined;
+    return (generation, segment, at) => {
+      if (look?.at !== at) {
+        look = { at, now: this.clock() };
+      }
+      playlist.add(generation, segment, look.now);
+    };
+  }
+
+  /** One of the stream's playlists for players outside the page as it is now; undefined while it lists nothing. */
+  async externalPlaylist(id: string, at?: number, name: ExternalName = "external"): Promise<string | undefined> {
     await this.pipelines.get(id)?.sync();
     const now = at ?? this.clock();
     const external = this.externalOf(id, now);
     external.askedAt = now;
-    return external.playlist.render(now);
+    return external.playlists[name].render(now);
   }
 
   /** The file of a segment of the slate, by its name in a playlist. */
@@ -392,7 +416,7 @@ export class PipelineManager {
     return slateFile(this.slate, file);
   }
 
-  private externalOf(id: string, now: number): { playlist: ExternalPlaylist; askedAt: number } {
+  private externalOf(id: string, now: number): Externals {
     let external = this.externals.get(id);
     if (external === undefined) {
       for (const [stream, { askedAt }] of this.externals) {
@@ -400,17 +424,20 @@ export class PipelineManager {
           this.externals.delete(stream);
         }
       }
-      const playlist = new ExternalPlaylist({
-        windowSize: this.settings.plan.playlistSize,
-        filesKept: fullFilesKept(this.settings.plan.playlistSize, this.settings.plan.segmentSeconds),
-        staleAfterMs: (this.settings.liveEdge ?? DEFAULT_LIVE_EDGE_SETTINGS).staleAfterMs,
-        longestSegmentMs: (this.settings.stuck ?? DEFAULT_STUCK_LIMITS).fullOutputStallMs,
-        slate: () => this.slate,
-        onSlate: () => {
-          this.slates.inc({ stream: id });
-        },
-      });
-      external = { playlist, askedAt: now };
+      // Both go by the same rules: the output with the broadcast's own video keeps as many files
+      // as the full output, and is started again like it when it writes none (see `StuckRuns`).
+      const make = (): ExternalPlaylist =>
+        new ExternalPlaylist({
+          windowSize: this.settings.plan.playlistSize,
+          filesKept: fullFilesKept(this.settings.plan.playlistSize, this.settings.plan.segmentSeconds),
+          staleAfterMs: (this.settings.liveEdge ?? DEFAULT_LIVE_EDGE_SETTINGS).staleAfterMs,
+          longestSegmentMs: (this.settings.stuck ?? DEFAULT_STUCK_LIMITS).fullOutputStallMs,
+          slate: () => this.slate,
+          onSlate: () => {
+            this.slates.inc({ stream: id });
+          },
+        });
+      external = { playlists: { external: make(), original: make() }, askedAt: now };
       this.externals.set(id, external);
     }
     return external;
@@ -491,12 +518,17 @@ export function registerRoutes(service: Service, manager: PipelineManager): void
 
   app.get("/hls/:id/:variant/index.m3u8", async (request, reply) => {
     const { id, variant } = request.params as { id: string; variant: string };
-    const external = variant === EXTERNAL_PLAYLIST && idParams.safeParse({ id }).success;
+    const external = idParams.safeParse({ id }).success
+      ? EXTERNAL_PLAYLISTS.find((name) => name === variant)
+      : undefined;
     const pipeline = manager.get(id);
-    if (!external && (pipeline === undefined || !VARIANTS.includes(variant as Variant))) {
+    if (external === undefined && (pipeline === undefined || !VARIANTS.includes(variant as Variant))) {
       return reply.code(404).send({ error: "no such stream" });
     }
-    const playlist = external ? await manager.externalPlaylist(id) : await pipeline?.playlist(variant as Variant);
+    const playlist =
+      external === undefined
+        ? await pipeline?.playlist(variant as Variant)
+        : await manager.externalPlaylist(id, undefined, external);
     if (playlist === undefined) {
       return reply.code(404).send({ error: "no segments yet" });
     }
