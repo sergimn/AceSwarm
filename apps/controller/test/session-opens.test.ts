@@ -169,7 +169,7 @@ describe("SessionOpens", () => {
     expect(scrape).toContain(`aceswarm_path_last_session_open_timestamp_seconds{path="direct"} ${String(first)}`);
   });
 
-  it("counts a session opened from a kept transport file apart, and takes it as a sign that such streams start", async () => {
+  it("counts a session opened from a kept transport file apart, and takes a stream that played from it as a sign that such streams start", async () => {
     const { opens, registry, playing } = setup();
     playing.set("b", "wg:one");
     playing.set("c", "wg:one");
@@ -180,14 +180,17 @@ describe("SessionOpens", () => {
     }
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
 
-    // It needs no lookup: it doesn't make the path ok, nor is it the path's last open.
-    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "standby", via: "kept-file" }, opened);
+    // It needs no lookup: it doesn't make the path ok, nor is it the path's last open. The engine
+    // opens a stale file too: only video from it says that such streams start there.
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream", via: "kept-file" }, opened);
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("failing");
+    opens.playedFromFile(DIRECT_ENGINE, false);
     const [direct] = opens.view([path("direct")]);
     expect(direct?.startHealth).toBe("known-only");
     expect(direct?.startHealthReason).toContain("kept transport file");
     const scrape = await registry.metrics();
     expect(scrape).toContain(
-      'aceswarm_path_session_opens_total{path="direct",result="opened",by="standby",via="kept-file"} 1',
+      'aceswarm_path_session_opens_total{path="direct",result="opened",by="stream",via="kept-file"} 1',
     );
     expect(scrape).not.toContain("aceswarm_path_last_session_open_timestamp_seconds{");
     expect(scrape).toContain('aceswarm_path_start_health{path="direct",state="known-only"} 1');
@@ -298,66 +301,73 @@ describe("SessionOpens", () => {
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
   });
 
-  it("says the lookup fails on a path whose last open by identifier failed to load, until one opens there", async () => {
+  it("says the lookup may fail on a path where a stream played from its kept file after its identifier failed to load there", async () => {
     const { opens, clock } = setup();
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
-    // The stream plays nowhere else, so the path's state stays ok: the failure still counts here.
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
+    // A content that loads nowhere (a broadcast that ended) says nothing about the lookup.
     await expect(
       opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
     ).rejects.toThrow();
-    expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
-    expect(opens.lookupFails(VPN_ENGINE)).toBe(false);
-    // Neither a session from a kept file nor one of a content the engine had loaded needs a lookup.
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
+    // Nor does a session from a kept file, which the engine opens for a stale file too.
     await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream", via: "kept-file" }, opened);
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
-    // Another stream opens there by its identifier.
-    clock.now += 60_000;
-    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
-    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
-    await expect(
-      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "move" }, loadFailed),
-    ).rejects.toThrow();
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
-    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
-    // A failure that is not the engine's answer says nothing either way.
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
+    // Nor a stream that played from its file where the lookup was not tried.
+    opens.playedFromFile(DIRECT_ENGINE, false);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
+
+    // Its content plays from the file there, so the lookup is what failed. The path's state stays
+    // ok: the stream plays nowhere else.
+    opens.playedFromFile(DIRECT_ENGINE, true);
+    expect(opens.view([path("direct")])[0]?.startHealth).toBe("ok");
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupMayFail(VPN_ENGINE)).toBe(false);
+    // Neither another session from a kept file, nor one of a content the engine had loaded, nor a
+    // failure that is not the engine's answer changes that.
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "standby", via: "kept-file" }, opened);
+    await opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, opened);
     await expect(
       opens.run({ stream: "c", engine: DIRECT_ENGINE, aceId: "c".repeat(40), by: "stream" }, () =>
         Promise.reject(new Error("timeout")),
       ),
     ).rejects.toThrow();
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(true);
+    // Another stream opens there by its identifier, on an engine that had to load it.
+    clock.now += 60_000;
+    await opens.run({ stream: "b", engine: DIRECT_ENGINE, aceId: "b".repeat(40), by: "stream" }, opened);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
   });
 
-  it("forgets the failed lookup after a while, or when the path goes down", async () => {
+  it("forgets it after a while, or when the path goes down or is gone", () => {
     const { opens, clock } = setup();
-    await expect(
-      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
-    ).rejects.toThrow();
+    opens.playedFromFile(DIRECT_ENGINE, true);
     clock.now += LOOKUP_FAILED_HOLD_MS - 1;
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(true);
     clock.now += 1;
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
 
-    await expect(
-      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
-    ).rejects.toThrow();
+    opens.playedFromFile(DIRECT_ENGINE, true);
     opens.observe([path("direct", false), path("wg:one")]);
     opens.observe([path("direct"), path("wg:one")]);
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(false);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
+
+    opens.playedFromFile(DIRECT_ENGINE, true);
+    opens.observe([path("wg:one")]);
+    opens.observe([path("direct"), path("wg:one")]);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(false);
   });
 
-  it("says the lookup fails on a path that is not ok, and not on an engine without a path", async () => {
-    const { opens, playing } = setup();
+  it("says the lookup may fail on a path that is not ok, however long ago, and not on an engine without a path", async () => {
+    const { opens, playing, clock } = setup();
     playing.set("a", "wg:one");
     await expect(
       opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "standby" }, loadFailed),
     ).rejects.toThrow();
+    clock.now += 2 * LOOKUP_FAILED_HOLD_MS;
     expect(opens.view([path("direct")])[0]?.startHealth).toBe("suspect");
-    expect(opens.lookupFails(DIRECT_ENGINE)).toBe(true);
-    expect(opens.lookupFails({ ip: "172.30.0.99" })).toBe(false);
+    expect(opens.lookupMayFail(DIRECT_ENGINE)).toBe(true);
+    expect(opens.lookupMayFail({ ip: "172.30.0.99" })).toBe(false);
+    opens.playedFromFile({ ip: "172.30.0.99" }, true);
   });
 
   it("holds nothing against a path the gateway says is down", async () => {

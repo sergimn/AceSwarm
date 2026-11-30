@@ -41,8 +41,9 @@ const LOAD_FAILED = "failed to load content";
 const REMEMBERED_ENGINES = 256;
 
 /**
- * How long a path's last open by a stream's identifier that failed to load the content, with no
- * open by identifier there since, has sessions there open from a kept transport file first.
+ * How long, after a stream that could not load its content on a path by its identifier played
+ * there from its kept transport file, with no open by an identifier there since, sessions there
+ * open from a kept transport file first (see `SessionOpens.lookupMayFail`).
  */
 export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
 
@@ -76,7 +77,10 @@ export class SessionOpens {
   private readonly health: PathStartHealth;
   /** The contents each engine container opened a session of, by container id, oldest engine first. */
   private readonly loaded = new Map<string, Set<string>>();
-  /** When an open by identifier last failed to load its content on each path, until one opens there. */
+  /**
+   * When a stream last played on each path from its kept file after it could not load its content
+   * there by its identifier, until a session opens there by an identifier.
+   */
   private readonly lookupFailedAt = new Map<string, number>();
 
   constructor(deps: SessionOpensDeps) {
@@ -131,21 +135,39 @@ export class SessionOpens {
   /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
   observe(paths: readonly PathStatus[]): void {
     this.health.observe(paths, this.now());
-    for (const path of paths) {
-      if (!path.up) {
-        this.lookupFailedAt.delete(path.id);
+    for (const path of this.lookupFailedAt.keys()) {
+      if (paths.every(({ id, up }) => id !== path || !up)) {
+        this.lookupFailedAt.delete(path);
       }
     }
   }
 
   /**
-   * The content lookup fails on the engine's path, as far as the tries tell: the path is not `ok`,
-   * or an open by a stream's identifier failed to load its content there within
-   * `LOOKUP_FAILED_HOLD_MS`, with none opening there since, of any stream. Unlike the path's
-   * state, the last failure counts whether or not the stream loads elsewhere: it only decides
-   * which way a stream with a kept transport file opens first (see `StreamRecord.openSession`).
+   * A stream played on the engine's path from a session opened from its kept transport file;
+   * `afterFailedLookup` when the engine could not load its content there by its identifier just
+   * before. It shows that streams with a kept file start there (see `PathStartHealth`), and in
+   * the second case, that the lookup fails there and not the content.
    */
-  lookupFails(engine: Pick<EngineHandle, "ip">): boolean {
+  playedFromFile(engine: Pick<EngineHandle, "ip">, afterFailedLookup: boolean): void {
+    const path = this.deps.enginePath(engine.ip);
+    if (path === undefined) {
+      return;
+    }
+    const now = this.now();
+    this.health.playedFromFile(path, now);
+    if (afterFailedLookup) {
+      this.lookupFailedAt.set(path, now);
+    }
+  }
+
+  /**
+   * The content lookup may fail on the engine's path, as far as the tries tell: the path is not
+   * `ok`, or within `LOOKUP_FAILED_HOLD_MS` a stream played there from its kept transport file
+   * after it could not load its content there by its identifier, with no session opening there by
+   * an identifier since. It only decides which way a stream with a kept file opens first (see
+   * `StreamRecord.openSession`).
+   */
+  lookupMayFail(engine: Pick<EngineHandle, "ip">): boolean {
     const path = this.deps.enginePath(engine.ip);
     if (path === undefined) {
       return false;
@@ -199,12 +221,8 @@ export class SessionOpens {
     if (result === "opened" && attempt.hadContent) {
       return;
     }
-    if (via === "id" && result === "opened") {
-      this.lookupFailedAt.delete(path);
-    } else if (via === "id" && result === "load-failed") {
-      this.lookupFailedAt.set(path, endedAt);
-    }
     if (result === "opened" && via === "id") {
+      this.lookupFailedAt.delete(path);
       this.deps.metrics.lastOpen.set({ path }, endedAt / 1000);
     }
     const playingOn = this.deps.playingOn(open.stream);

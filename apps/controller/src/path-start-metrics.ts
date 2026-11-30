@@ -45,8 +45,8 @@ export class PathStartMetrics {
       help:
         "Whether sessions start on each network path (1 for the current state): ok, suspect (one stream could " +
         "not load its content there while it loads on another path), failing (several streams could not, or " +
-        "a canary engine could not) or known-only (they could not, but sessions open there from a stream's " +
-        "kept transport file, so streams that have one start there); " +
+        "a canary engine could not) or known-only (they could not, but a stream played there from its kept " +
+        "transport file, so streams that have one start there); " +
         "no value while the path is down",
       labelNames: ["path", "state"],
       registers,

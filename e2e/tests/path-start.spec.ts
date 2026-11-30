@@ -354,10 +354,12 @@ test("the stream that played on the direct path starts there again on a new engi
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
 
   // It needs no lookup, so the path still can't start a stream that has no kept file; it starts
-  // the ones that have one.
+  // the ones that have one, as the video from the file shows.
+  await expect
+    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 30_000 })
+    .toBe("known-only");
   const direct = await pathView(request, "direct");
   expect(direct?.up).toBe(true);
-  expect(direct?.startHealth).toBe("known-only");
   expect(direct?.startHealthReason).toContain("kept transport file");
   run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
 });

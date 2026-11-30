@@ -205,7 +205,7 @@ function opensWith(health: Readonly<Record<string, StartHealthState>>, assigned:
     tookOver: () => undefined,
     startHealth,
     // As the real one on a path that is not ok: a stream with a kept transport file opens from it first.
-    lookupFails: (engine: { ip: string }) =>
+    lookupMayFail: (engine: { ip: string }) =>
       startHealth(assigned.findLast(({ ip }) => ip === engine.ip)?.path) !== "ok",
   } as unknown as SessionOpens;
 }

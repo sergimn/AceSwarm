@@ -85,8 +85,8 @@ interface PathLedger {
   upSince: number;
   /** When a session last opened here: a try that ended before no longer counts against the path. */
   openedAt: number;
-  /** When a session last opened here from a kept transport file, since the path was last `ok`. */
-  keptFileAt: number;
+  /** When a stream last played here from its kept transport file, since the path was last `ok`. */
+  playedFromFileAt: number;
 }
 
 const OK: StartHealth = { state: "ok", since: null, reason: null };
@@ -96,8 +96,8 @@ const REASONS = {
   failing: "several streams could not load their content here, while they load on other paths",
   checked: "a canary engine could not load a stream's content here, while it loads on another path",
   knownOnly:
-    "streams could not load their content here, while they load on other paths, but sessions open here " +
-    "from a stream's kept transport file: streams that have one start here",
+    "streams could not load their content here, while they load on other paths, but a stream played here " +
+    "from its kept transport file: streams that have one start here",
 } as const;
 
 /**
@@ -112,10 +112,11 @@ const REASONS = {
  * window make it `failing`, and so does a decisive try (a canary engine's). A session that opens on
  * the path makes it `ok` again, from any state.
  *
- * A session opened from a stream's kept transport file needs no lookup, so it doesn't make the path
- * `ok`, and its failure counts for nothing. It shows that streams with such a file start there: a
- * path that would be `failing` is `known-only` instead, until a session opens there by a stream's
- * identifier, or the path goes down.
+ * A session opened from a stream's kept transport file needs no lookup, so neither it nor its
+ * failure counts here: the engine opens a stale file all the same. A stream that then played from
+ * it (`playedFromFile`) shows that streams with such a file start there: a path that would be
+ * `failing` is `known-only` instead, until a session opens there by a stream's identifier, or the
+ * path goes down.
  * Nothing counts while the gateway says the path is down, and a path that comes back up starts `ok`.
  */
 export class PathStartHealth {
@@ -165,13 +166,7 @@ export class PathStartHealth {
   record(attempt: OpenAttempt): void {
     const { stream, path, result, endedAt: at } = attempt;
     this.forget(at);
-    if (attempt.via === "kept-file") {
-      if (result === "opened") {
-        this.keptFileOpened(path, at);
-      }
-      return;
-    }
-    if (result === "other") {
+    if (attempt.via === "kept-file" || result === "other") {
       return;
     }
     const ledger = this.ledger(path);
@@ -210,7 +205,7 @@ export class PathStartHealth {
         down: false,
         upSince: -Infinity,
         openedAt: -Infinity,
-        keptFileAt: -Infinity,
+        playedFromFileAt: -Infinity,
       };
       this.paths.set(path, ledger);
     }
@@ -235,15 +230,15 @@ export class PathStartHealth {
     return opens?.keys().some((path) => path !== attempt.path) === true;
   }
 
-  /** A session opened on the path from a stream's kept transport file. */
-  private keptFileOpened(path: string, at: number): void {
+  /** A stream played on the path from a session opened from its kept transport file. */
+  playedFromFile(path: string, at: number): void {
     const ledger = this.ledger(path);
     if (ledger.down) {
       return;
     }
-    ledger.keptFileAt = at;
+    ledger.playedFromFileAt = at;
     if (ledger.state === "failing") {
-      this.set(path, ledger, "known-only", at, "a session opened here from a kept transport file", REASONS.knownOnly);
+      this.set(path, ledger, "known-only", at, "a stream played here from its kept transport file", REASONS.knownOnly);
     }
   }
 
@@ -264,7 +259,7 @@ export class PathStartHealth {
     const several = ledger.blamed.size > 1;
     let state: StartHealthState = several || failure.decisive || lookupFails(ledger.state) ? "failing" : "suspect";
     let reason: string = REASONS.suspect;
-    if (state === "failing" && ledger.keptFileAt > -Infinity) {
+    if (state === "failing" && ledger.playedFromFileAt > -Infinity) {
       state = "known-only";
       reason = REASONS.knownOnly;
     } else if (state === "failing") {
@@ -279,7 +274,7 @@ export class PathStartHealth {
     this.held = this.held.filter((failure) => failure.path !== path);
     this.set(path, ledger, "ok", now, why, null);
     ledger.blamed.clear();
-    ledger.keptFileAt = -Infinity;
+    ledger.playedFromFileAt = -Infinity;
   }
 
   private set(
