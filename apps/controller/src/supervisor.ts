@@ -66,9 +66,10 @@ export class StreamSupervisor {
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
     this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway: this.engines.gateway });
-    const { paths, pathAllowed, pathLoad, favouritePath, settings } = deps;
-    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, strategy: settings.pathStrategy };
-    this.paths = new StreamPaths({ ...pathDeps, logger: this.logger });
+    const { paths, pathAllowed, pathLoad, favouritePath, canaryChecks, settings } = deps;
+    const startHealth = (path: string) => deps.opens?.startHealth(path) ?? "ok";
+    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks };
+    this.paths = new StreamPaths({ ...pathDeps, strategy: settings.pathStrategy, logger: this.logger });
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? sleep;
     this.policy = { baseDelayMs: deps.settings.recoveryBaseDelayMs, maxDelayMs: deps.settings.recoveryMaxDelayMs };
@@ -484,12 +485,15 @@ export class StreamSupervisor {
   /**
    * On a shared engine, other streams play from the same engine: the shared engines decide whether
    * it restarts. A path that is down says nothing about the engine: the stream leaves the path
-   * instead. Returns true when the shared engine is being replaced.
+   * instead. Nor is one replaced on a path that can't start streams (`avoided`): a new engine
+   * could load nothing there, and its streams would all go. Returns true when it is being replaced.
    */
   private reportToSharedEngine(report: { wantsRestart: boolean }): boolean {
+    const path = this.stream.path;
     return (
       this.engine !== undefined &&
-      !this.paths.isDown(this.stream.path) &&
+      !this.paths.isDown(path) &&
+      !this.paths.avoided(path) &&
       this.engines.reportFailure(this.engine, { watched: (this.deps.viewers?.() ?? 0) > 0, ...report })
     );
   }

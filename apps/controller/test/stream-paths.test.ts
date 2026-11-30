@@ -1,4 +1,4 @@
-import type { PathStatus } from "@aceswarm/shared/api-types";
+import type { PathStatus, StartHealthState } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { describe, expect, it } from "vitest";
 import type { Health } from "../src/health.ts";
@@ -106,5 +106,79 @@ describe("the favourite path", () => {
     expect(withFavourite(null, all).forStart(null, 0)).toBe("direct");
     // A stream that doesn't start there tries another path every second failed attempt.
     expect(withFavourite("wg:b", all).forStart(null, 2)).toBe("direct");
+  });
+});
+
+/**
+ * A stream whose favourite is the direct path, where sessions start as `health` says for each path,
+ * and which the canary checks while they don't (unless `canaryChecks` says otherwise).
+ */
+function withStartHealth(
+  health: Record<string, StartHealthState>,
+  all: PathStatus[],
+  canaryChecks: (path: string) => boolean = () => true,
+): StreamPaths {
+  return new StreamPaths({
+    paths: () => all,
+    pathLoad: () => new Map(),
+    favouritePath: () => "direct",
+    startHealth: (id) => health[id] ?? "ok",
+    canaryChecks,
+    strategy: "sticky-best",
+    logger: createLogger("test", "silent"),
+  });
+}
+
+describe("a path that can't start streams", () => {
+  const all = [path("direct", 1), path("wg:a", 0.9), path("wg:b", 0.85)];
+
+  it("is left out of a start, a path switch, the standbys and the favourite path", () => {
+    const streamPaths = withStartHealth({ direct: "failing" }, all);
+    expect(streamPaths.avoided("direct")).toBe(true);
+    expect(streamPaths.forStart(null, 0)).toBe("wg:a");
+    // Also for a stream whose saved path it is.
+    expect(streamPaths.forStart("direct", 0)).toBe("wg:a");
+    expect(streamPaths.switchTarget("wg:a")).toBe("wg:b");
+    expect(streamPaths.standbyCandidates("wg:a")).toEqual(["wg:b"]);
+    expect(streamPaths.favourite()).toBeUndefined();
+    expect(streamPaths.hasAlternative("wg:a")).toBe(true);
+    expect(withStartHealth({ direct: "failing", "wg:b": "failing" }, all).hasAlternative("wg:a")).toBe(false);
+  });
+
+  it("is still chosen while it only may not start streams", () => {
+    const streamPaths = withStartHealth({ direct: "suspect" }, all);
+    expect(streamPaths.avoided("direct")).toBe(false);
+    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
+    expect(streamPaths.favourite()).toBe("direct");
+  });
+
+  it("is chosen like any other while the canary doesn't check it, so that a stream's try finds when it works again", () => {
+    // The canary is off, or no stream plays on another path to check it with.
+    const streamPaths = withStartHealth({ direct: "failing" }, all, () => false);
+    expect(streamPaths.avoided("direct")).toBe(false);
+    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
+    expect(streamPaths.favourite()).toBe("direct");
+    expect(streamPaths.canSwitch("direct", 0, 300_000)).toBe(false);
+  });
+
+  it("is chosen when no other path that is up can start streams, rather than wait", () => {
+    const streamPaths = withStartHealth({ direct: "failing", "wg:a": "failing" }, [
+      ...all.slice(0, 2),
+      path("wg:b", 0.85, false),
+    ]);
+    expect(streamPaths.avoided("direct")).toBe(false);
+    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.switchTarget("direct")).toBe("wg:a");
+    expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a"]);
+  });
+
+  it("is left by a stream that stalls there without waiting for the dwell time, when another path can start streams", () => {
+    const streamPaths = withStartHealth({ direct: "failing" }, all);
+    expect(streamPaths.canSwitch("direct", 0, 300_000)).toBe(true);
+    expect(streamPaths.canSwitch("wg:a", 0, 300_000)).toBe(false);
+    const everywhere = withStartHealth({ direct: "failing", "wg:a": "failing", "wg:b": "failing" }, all);
+    expect(everywhere.canSwitch("direct", 0, 300_000)).toBe(false);
   });
 });

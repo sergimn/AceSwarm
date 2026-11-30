@@ -131,3 +131,94 @@ test("the standby on the worst path goes for the favourite path's when every pat
   expect(paths()).toEqual(["wg:a", "wg:fav"]);
   expect(removed).toEqual(["c3"]);
 });
+
+test("a path given up while it could not start streams gets a new standby once it can", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { wg: "ok" | "suspect" | "failing" } = { wg: "suspect" };
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: failed to load content")),
+    startHealth: () => health.wg,
+  });
+  await check(blocked, 40);
+  // Its standbys could not load the content there, round after round: the path is given up.
+  const tried = created();
+  expect(tried).toBeGreaterThan(1);
+  await check(blocked, 10);
+  expect(created()).toBe(tried);
+
+  // It can't start streams, then a canary finds it can again: the next check tries it again.
+  health.wg = "failing";
+  await check(blocked, 2);
+  expect(created()).toBe(tried);
+  health.wg = "ok";
+  await check(context(["wg:a"], { startHealth: () => health.wg }), 2);
+  expect(created()).toBe(tried + 1);
+});
+
+test("a path given up gets one more round once it can start streams again, however often its state changes", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { wg: "ok" | "suspect" | "failing" } = { wg: "ok" };
+  // This stream's content doesn't load there, whatever the path's state.
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: failed to load content")),
+    startHealth: () => health.wg,
+  });
+  await check(blocked, 40);
+  const tried = created();
+  // Three rounds of three tries, each on a new engine.
+  expect(tried).toBe(9);
+  // Its failures make the path suspect, and another stream's session makes it ok: no new round.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    health.wg = "suspect";
+    await check(blocked, 5);
+    health.wg = "ok";
+    await check(blocked, 5);
+  }
+  expect(created()).toBe(tried);
+  // It could not start streams, and can again: one more round, which fails as well. Not again,
+  // as its standbys' own failures can make it fail.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    health.wg = "failing";
+    await check(blocked, 5);
+    health.wg = "ok";
+    await check(blocked, 40);
+    expect(created()).toBe(tried + 3);
+  }
+});
+
+test("a path given up while it started streams stays given up", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const blocked = context(["wg:a"], {
+    openSession: () => Promise.reject(new Error("start session: empty response")),
+    startHealth: () => "ok",
+  });
+  await check(blocked, 40);
+  const tried = created();
+  await check(context(["wg:a"], { startHealth: () => "ok" }), 5);
+  expect(created()).toBe(tried);
+});
+
+const openSession = (): Promise<never> => Promise.reject(new Error("start session: failed to load content"));
+
+test("a favourite path left out while it can't start streams is no new favourite when it is back", async () => {
+  const { context, check, created } = standbysOf({ policy: { baseDelayMs: 1, maxDelayMs: 1 } });
+  const health: { fav: "ok" | "failing" } = { fav: "failing" };
+  const at = (favourite: string | undefined): StandbyContext =>
+    context(["wg:fav"], { openSession, startHealth: () => health.fav, ...(favourite !== undefined && { favourite }) });
+  await check(at("wg:fav"), 40);
+  const tried = created();
+  // Left out of the favourite while the canary checks it, and back while it doesn't, still failing.
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await check(at(undefined), 2);
+    await check(at("wg:fav"), 5);
+  }
+  expect(created()).toBe(tried);
+  // Back once it can start streams: one more round, as for any path, and no fresh three.
+  for (let cycle = 0; cycle < 2; cycle += 1) {
+    health.fav = "failing";
+    await check(at(undefined), 2);
+    health.fav = "ok";
+    await check(at("wg:fav"), 40);
+    expect(created()).toBe(tried + 3);
+  }
+});

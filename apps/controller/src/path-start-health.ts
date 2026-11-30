@@ -26,7 +26,10 @@ export interface OpenAttempt {
 
 export interface StartHealth {
   state: StartHealthState;
-  /** When the path got into this state; null while nothing was ever held against it. */
+  /**
+   * When the path got into this state: when the try that put it there ended, also for a failure
+   * held until its stream loaded elsewhere. Null while nothing was ever held against it.
+   */
   since: number | null;
   /** Why it is not `ok`, in words; null while it is. */
   reason: string | null;

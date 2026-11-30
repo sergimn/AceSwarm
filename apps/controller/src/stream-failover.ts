@@ -97,6 +97,7 @@ export class StreamFailover {
       favourite: this.favourite(current),
       usable: (path) => paths.allowed(path) && paths.exists(path),
       up: (path) => !paths.isDown(path),
+      startHealth: (path) => paths.startHealth(path),
       // While the broadcast sends nothing new, standbys would only load the same old window: they
       // go, and come back once the stream plays again.
       active:

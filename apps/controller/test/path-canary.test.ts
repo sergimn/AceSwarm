@@ -42,6 +42,8 @@ interface Rig {
   calls: string[];
   /** Whether the canary engine starts. */
   engineStarts: { ok: boolean };
+  /** How many removals of the canary engine fail from now on. */
+  failedRemovals: { left: number };
   /** The canary's gateway assignments when each session was asked for. */
   routedAtOpen: unknown[];
 }
@@ -55,6 +57,7 @@ function rig(): Rig {
   const answers = new Map<string, "open" | "load-failed" | "other">();
   const calls: string[] = [];
   const engineStarts = { ok: true };
+  const failedRemovals = { left: 0 };
   const routedAtOpen: unknown[] = [];
   const streamEngines = new Map([
     [STREAM_ENGINE.ip, "direct"],
@@ -91,6 +94,10 @@ function rig(): Rig {
       },
       remove: (handle, reason) => {
         calls.push(`remove ${handle.name} ${reason ?? ""}`);
+        if (failedRemovals.left > 0) {
+          failedRemovals.left -= 1;
+          return Promise.reject(new Error("docker: connection refused"));
+        }
         return Promise.resolve();
       },
     },
@@ -133,7 +140,19 @@ function rig(): Rig {
     now: () => clock.now,
   });
   late.canary = canary;
-  return { canary, opens, registry, clock, statuses, playing, answers, calls, engineStarts, routedAtOpen };
+  return {
+    canary,
+    opens,
+    registry,
+    clock,
+    statuses,
+    playing,
+    answers,
+    calls,
+    engineStarts,
+    failedRemovals,
+    routedAtOpen,
+  };
 }
 
 const content = (letter: string): string => letter.repeat(40);
@@ -304,6 +323,63 @@ describe("PathCanary", () => {
     ]);
     expect(direct(setup)).toBe("suspect");
     expect(await setup.registry.metrics()).toContain('aceswarm_path_canary_runs_total{path="direct",result="error"} 1');
+  });
+
+  it("removes a canary engine that could not be removed a delay later, also once the path is ok", async () => {
+    const setup = rig();
+    await directSuspect(setup);
+    setup.failedRemovals.left = 2;
+    await tickAt(setup, 0);
+    await tickAt(setup, MINUTE);
+    expect(direct(setup)).toBe("ok");
+    const removals = (): string[] => setup.calls.filter((call) => call.startsWith("remove "));
+    expect(removals()).toEqual(["remove test-engine-canary-direct checked"]);
+    // Not at every read of the paths: once the canary's delay passed, and again a delay later.
+    await tickAt(setup, MINUTE - 1);
+    expect(removals()).toHaveLength(1);
+    await tickAt(setup, 1);
+    expect(removals()).toHaveLength(2);
+    await tickAt(setup, MINUTE);
+    expect(removals()).toHaveLength(3);
+    // Removed: nothing more to do.
+    await tickAt(setup, MINUTE);
+    expect(removals()).toHaveLength(3);
+    expect(setup.calls.filter((call) => call.startsWith("create "))).toEqual(["create direct"]);
+  });
+
+  it("can check a path while a stream plays on another one", () => {
+    const setup = rig();
+    setup.canary.tick();
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    setup.playing.push({ stream: "a", path: "direct", aceId: content("a"), kind: "content-id" });
+    setup.canary.tick();
+    // It needs a stream that loads elsewhere: one on the path itself may have loaded there before.
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    expect(setup.canary.canCheck("wg:one")).toBe(true);
+    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "content-id" });
+    setup.canary.tick();
+    expect(setup.canary.canCheck("direct")).toBe(true);
+  });
+
+  it("no longer can check a path whose last three checks ended in an error, until one gives a result", async () => {
+    const setup = rig();
+    await directSuspect(setup);
+    await tickAt(setup, 0);
+    expect(setup.canary.canCheck("direct")).toBe(true);
+    setup.engineStarts.ok = false;
+    // The first check after a minute, the next ones after waits that double up to four minutes.
+    for (const wait of [MINUTE, 2 * MINUTE, 4 * MINUTE]) {
+      expect(setup.canary.canCheck("direct")).toBe(true);
+      await tickAt(setup, wait);
+    }
+    expect(setup.calls.filter((call) => call.startsWith("create "))).toHaveLength(3);
+    // Streams try the path themselves now, rather than be kept off it with nothing to clear it.
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    setup.engineStarts.ok = true;
+    setup.answers.set(content("a"), "load-failed");
+    await tickAt(setup, 4 * MINUTE);
+    expect(direct(setup)).toBe("failing");
+    expect(setup.canary.canCheck("direct")).toBe(true);
   });
 
   it("counts another failure of the engine as an error, which says nothing about the path", async () => {

@@ -58,14 +58,21 @@ export interface PathCanaryDeps {
   now?: () => number;
 }
 
-/** When a path that doesn't start streams is checked next, and how long the wait after that is. */
+/**
+ * When a path that doesn't start streams is checked next, how long the wait after that is, and how
+ * many checks in a row ended in an `error`.
+ */
 interface Due {
   at: number;
   waitMs: number;
+  errors: number;
 }
 
 /** How many streams one check tries at most: as many as make a path `failing` (see `PathStartHealth`). */
 const STREAMS_PER_CHECK = 2;
+
+/** Checks of a path in a row that end in an `error` before it is no longer one the canary checks (see `canCheck`). */
+const ERRORS_IN_A_ROW = 3;
 
 /**
  * Checks, with an engine of its own, whether sessions start on a network path that the count of
@@ -98,6 +105,11 @@ export class PathCanary {
   private assignment: PathAssignment | undefined;
   /** Moves the first stream a check tries, so that one stream doesn't stand for every check. */
   private turn = 0;
+  /** The paths whose canary engine could not be removed, and when it is tried again. */
+  private readonly unremoved = new Set<string>();
+  private retryRemovalAt = 0;
+  /** The paths streams played from at the last read of the paths. */
+  private playingPaths: ReadonlySet<string> = new Set();
 
   constructor(deps: PathCanaryDeps) {
     this.deps = deps;
@@ -116,11 +128,24 @@ export class PathCanary {
   }
 
   /**
+   * Whether the path, while it doesn't start streams, gets checked: a stream played on another path
+   * at the last read of the paths, to check it with, and its last checks did not all end in an
+   * `error` (an engine that doesn't start, say). Only then are new sessions kept off a path that
+   * can't start streams (see `StreamPaths.avoided`): nothing else would find that it works again,
+   * as no stream tries it.
+   */
+  canCheck(path: string): boolean {
+    const errors = this.due.get(path)?.errors ?? 0;
+    return errors < ERRORS_IN_A_ROW && this.playingPaths.values().some((playing) => playing !== path);
+  }
+
+  /**
    * Called every time the gateway's paths are read: notes the paths that don't start streams, and
    * starts the check that is due, unless one is in progress. Resolves at once; `settled` waits.
    */
   tick(): void {
     const now = this.now();
+    this.playingPaths = new Set(this.deps.playing().map((stream) => stream.path));
     const candidates = this.deps
       .paths()
       .filter((path) => path.up && path.startHealth !== "ok" && this.deps.pathAllowed(path.id));
@@ -131,11 +156,18 @@ export class PathCanary {
     }
     for (const path of candidates) {
       if (!this.due.has(path.id)) {
-        this.due.set(path.id, { at: now + this.deps.delayMs, waitMs: this.deps.delayMs });
+        this.due.set(path.id, { at: now + this.deps.delayMs, waitMs: this.deps.delayMs, errors: 0 });
         this.countFromZero(path.id);
       }
     }
     if (this.running !== undefined) {
+      return;
+    }
+    if (this.unremoved.size > 0 && now >= this.retryRemovalAt) {
+      // A canary engine holds an engine's memory, and the check of a path that is ok now won't come.
+      this.running = this.removeUnremoved().finally(() => {
+        this.running = undefined;
+      });
       return;
     }
     const next = this.due
@@ -233,7 +265,10 @@ export class PathCanary {
     await this.deps.gateway.assign({ ip, path });
   }
 
-  /** Removes the canary engine and its path at the gateway; also one that never answered. */
+  /**
+   * Removes the canary engine and its path at the gateway; also one that never answered. An engine
+   * that can't be removed now is removed again at the first read of the paths `delayMs` later.
+   */
   private async removeEngine(path: string): Promise<void> {
     const assignment = this.assignment;
     this.assignment = undefined;
@@ -241,11 +276,23 @@ export class PathCanary {
       await this.deps.gateway.unassign(assignment.ip).catch(() => undefined);
     }
     const name = this.deps.engines.canaryName(path);
-    await this.deps.engines
-      .remove({ containerId: name, name }, "checked", "it checked its path")
-      .catch((error: unknown) => {
-        this.logger.warn({ err: error, engine: name }, "could not remove the canary engine");
-      });
+    try {
+      await this.deps.engines.remove({ containerId: name, name }, "checked", "it checked its path");
+      this.unremoved.delete(path);
+    } catch (error) {
+      // Once, rather than at every try while the engines can't be reached.
+      if (!this.unremoved.has(path)) {
+        this.logger.warn({ err: error, engine: name }, "could not remove the canary engine; trying again");
+      }
+      this.unremoved.add(path);
+      this.retryRemovalAt = this.now() + this.deps.delayMs;
+    }
+  }
+
+  private async removeUnremoved(): Promise<void> {
+    for (const path of this.unremoved) {
+      await this.removeEngine(path);
+    }
   }
 
   /** Counts the check, and sets when the path is checked next, unless it starts streams now. */
@@ -260,6 +307,7 @@ export class PathCanary {
       this.due.delete(path);
       return;
     }
+    due.errors = result === "error" ? due.errors + 1 : 0;
     due.waitMs = Math.min(due.waitMs * 2, this.deps.maxWaitMs);
     due.at = this.now() + due.waitMs;
   }

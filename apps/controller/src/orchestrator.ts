@@ -613,6 +613,7 @@ export class Orchestrator {
       standbyStarts: this.standbyStarts,
       pathLoad: () => this.pathLoad(),
       opens: this.opens,
+      canaryChecks: (path) => this.canary?.canCheck(path) === true,
       shared: this.deps.shared,
       sharedEngines: () => this.deps.settingsStore.get().sharedEngines,
       hotStandby: () => this.deps.settingsStore.get().hotStandby,
