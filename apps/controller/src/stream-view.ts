@@ -40,13 +40,14 @@ export function streamView(stream: StreamConfig, viewers: number, live?: LiveStr
     // The last video of any of its sessions: a pipeline only knows its own, and a stopped stream
     // has none.
     lastFrameAt: newestFrame(stream.lastFrameAt, live?.pipeline?.lastFrameAt ?? null),
+    transportFileKeptAt: stream.transportFile?.keptAt ?? null,
     viewers,
     hls: hlsUrls(stream.id, live?.pipeline?.original === true),
     ...(live === undefined ? stopped(stream) : running(live)),
   };
 }
 
-type LiveFields = Omit<StreamView, keyof StreamConfig | "viewers" | "hls">;
+type LiveFields = Omit<StreamView, keyof StreamConfig | "viewers" | "hls" | "transportFileKeptAt">;
 
 function stopped(stream: StreamConfig): LiveFields {
   return {

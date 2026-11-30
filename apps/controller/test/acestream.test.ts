@@ -37,3 +37,65 @@ describe("AcestreamClient.stats", () => {
     });
   });
 });
+
+describe("AcestreamClient.stats, the infohash", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("says what the session plays, in lower case", async () => {
+    answer({ response: { status: "dl", infohash: "ABCDEF0123456789ABCDEF0123456789ABCDEF01" }, error: null });
+    await expect(new AcestreamClient().stats("http://engine/stat")).resolves.toMatchObject({
+      infohash: "abcdef0123456789abcdef0123456789abcdef01",
+    });
+  });
+
+  it("leaves out one that isn't 40 hex characters", async () => {
+    answer({ response: { status: "dl", infohash: "not-an-infohash" }, error: null });
+    const stats = await new AcestreamClient().stats("http://engine/stat");
+    expect(stats).not.toHaveProperty("infohash");
+  });
+});
+
+describe("AcestreamClient.transportFile", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks get_media_files for the file of the infohash and gives it as the engine sent it", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(
+        Response.json({
+          result: { infohash: "c".repeat(40), type: "live", transport_file_data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" },
+        }),
+      );
+    });
+    await expect(new AcestreamClient().transportFile("http://engine:6878", "c".repeat(40))).resolves.toBe(
+      "QWNlU3RyZWFtVHJhbnNwb3J0AAI=",
+    );
+    const url = new URL(asked[0] ?? "");
+    expect(url.pathname).toBe("/server/api");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      api_version: "3",
+      method: "get_media_files",
+      infohash: "c".repeat(40),
+      dump_transport_file: "1",
+    });
+  });
+
+  it("fails with the engine's words when it can't give the file", async () => {
+    answer({ error: { code: 0, message: "cannot get transport file" } });
+    await expect(new AcestreamClient().transportFile("http://engine:6878", "c".repeat(40))).rejects.toThrow(
+      "transport file: cannot get transport file",
+    );
+  });
+
+  it("fails when the answer carries no file", async () => {
+    answer({ result: { infohash: "c".repeat(40), type: "live" } });
+    await expect(new AcestreamClient().transportFile("http://engine:6878", "c".repeat(40))).rejects.toThrow(
+      "transport file: none in the answer",
+    );
+  });
+});

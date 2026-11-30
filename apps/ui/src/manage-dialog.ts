@@ -84,7 +84,8 @@ export class ManageDialog {
 
   private renderRow(row: Row, stream: StreamView): void {
     row.name.textContent = stream.name;
-    row.identifier.textContent = `${stream.aceId}${KIND_LABELS[stream.aceIdKind ?? "unknown"]}`;
+    const kept = stream.transportFileKeptAt === null ? "" : " · transport file kept";
+    row.identifier.textContent = `${stream.aceId}${KIND_LABELS[stream.aceIdKind ?? "unknown"]}${kept}`;
     const state = shownState(stream);
     row.state.textContent = STATE_LABELS[state];
     row.state.className = `badge state-${state}`;

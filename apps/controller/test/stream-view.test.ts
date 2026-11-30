@@ -15,6 +15,7 @@ const stream: StreamConfig = {
   ownEngine: null,
   session: null,
   lastFrameAt: null,
+  transportFile: null,
 };
 
 const peers: PeerStats = {
@@ -124,6 +125,13 @@ describe("streamView", () => {
     const disabled = streamView({ ...stream, enabled: false, lastFrameAt: played }, 0);
     expect(disabled).toMatchObject({ state: "stopped", enabled: false, lastFrameAt: played, path: null });
     expect(streamView({ ...stream, enabled: false }, 0).lastFrameAt).toBeNull();
+  });
+
+  it("says when the stream's transport file was kept, and none while it has none", () => {
+    expect(streamView(stream, 0).transportFileKeptAt).toBeNull();
+    const keptAt = "2026-11-30T12:00:00.000Z";
+    const kept = { ...stream, transportFile: { infohash: "c".repeat(40), data: "QUJD", keptAt } };
+    expect(streamView(kept, 0).transportFileKeptAt).toBe(keptAt);
   });
 
   it("says when a running stream last had video in any of its sessions", () => {

@@ -168,6 +168,31 @@ describe("StreamStore", () => {
     expect(older.get(stream.id)?.lastFrameAt).toBeNull();
   });
 
+  it("keeps a stream's transport file, and loads files written before it was kept", async () => {
+    const directory = await tempDirectory();
+    const store = new StreamStore(directory);
+    await store.load();
+    const stream = await store.add({ aceId: ID_A });
+    expect(stream.transportFile).toBeNull();
+    const transportFile = {
+      infohash: "c".repeat(40),
+      data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=",
+      keptAt: "2026-11-30T12:00:00.000Z",
+    };
+    await store.update(stream.id, { transportFile });
+    const reloaded = new StreamStore(directory);
+    await reloaded.load();
+    expect(reloaded.get(stream.id)?.transportFile).toEqual(transportFile);
+
+    const legacy = { ...stream } as Partial<typeof stream>;
+    delete legacy.transportFile;
+    const { writeJsonFile } = await import("../src/json-file.ts");
+    await writeJsonFile(join(directory, "streams.json"), { version: 1, streams: [legacy] });
+    const older = new StreamStore(directory);
+    await older.load();
+    expect(older.get(stream.id)?.transportFile).toBeNull();
+  });
+
   it("never sets the last video time back to an older one", async () => {
     const directory = await tempDirectory();
     const store = new StreamStore(directory);

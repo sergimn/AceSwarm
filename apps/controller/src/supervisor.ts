@@ -407,7 +407,7 @@ export class StreamSupervisor {
     }
     this.pipeline = polled.pipeline;
     // Before the step goes on: a recovery replaces the pipeline, and its video with it.
-    await this.record.sawVideo(this.pipeline, this.now());
+    await this.record.sawVideo(this.pipeline, this.now(), { engine, stats: polled.stats });
     this.stats = polled.stats;
     this.peers = polled.peers;
   }

@@ -55,6 +55,7 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: null,
+    transportFileKeptAt: null,
     liveEdge: null,
     peers: { connected: 5, active: 2, uploading: 1, countries: [] },
     downloadKBps: 500,
@@ -353,6 +354,7 @@ function streamOnSharedEngine(id: string): StreamView {
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: null,
+    transportFileKeptAt: null,
     liveEdge: null,
     peers: {
       connected: 5,
@@ -401,6 +403,7 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: new Date(Date.now() - 90_000).toISOString(),
+    transportFileKeptAt: null,
     liveEdge: null,
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
@@ -456,6 +459,7 @@ test("a disabled stream has no up value, so it is neither an outage nor in the a
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: null,
+    transportFileKeptAt: null,
     liveEdge: null,
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
@@ -507,6 +511,7 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: ago(150_000),
+    transportFileKeptAt: null,
     // A retry opened a session 13 s ago, whose edge was first seen then. The broadcast sent its
     // last new data more than two minutes ago.
     liveEdge: {

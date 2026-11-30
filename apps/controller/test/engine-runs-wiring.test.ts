@@ -145,6 +145,7 @@ function stream(over: Partial<StreamView>): StreamView {
     stateSince: "2026-11-06T10:00:00.000Z",
     message: null,
     lastFrameAt: null,
+    transportFileKeptAt: null,
     liveEdge: null,
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,

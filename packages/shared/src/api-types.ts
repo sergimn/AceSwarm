@@ -65,6 +65,12 @@ export interface StreamView {
    */
   lastFrameAt: string | null;
   /**
+   * When the controller last kept the stream's transport file, from an engine that got it from
+   * Acestream's lookup; null while it has none. The file holds what an engine needs to find the
+   * stream's peers, which otherwise comes from the lookup.
+   */
+  transportFileKeptAt: string | null;
+  /**
    * The live edge of the session the stream plays from (see `LiveEdgeView`): whether its broadcast
    * sends new data. Null while there is no session, or without its stats.
    */

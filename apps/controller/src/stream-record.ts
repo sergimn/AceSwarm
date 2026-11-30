@@ -1,6 +1,6 @@
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import type { AcestreamClient, EngineSession } from "./acestream.ts";
+import type { AcestreamClient, EngineSession, EngineStats } from "./acestream.ts";
 import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
@@ -9,6 +9,7 @@ import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import type { OpenBy, SessionOpens } from "./session-opens.ts";
 import type { StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
+import { TransportFileKeeper } from "./transport-file.ts";
 
 /**
  * How often a playing stream's last frame time is saved. The UI shows it by the minute, so a
@@ -36,6 +37,8 @@ export class StreamRecord {
   config: StreamConfig;
   /** The session the stream plays from, which a restarted controller takes over. */
   readonly playback: SavedPlayback;
+  /** Keeps the stream's transport file, from the engines it plays from. */
+  readonly transportFile: TransportFileKeeper;
   private readonly deps: StreamRecordDeps;
   /** The last frame time the store has, and when it was last saved there. */
   private savedFrameAt: string | null;
@@ -46,6 +49,14 @@ export class StreamRecord {
     this.deps = deps;
     this.savedFrameAt = config.lastFrameAt;
     this.playback = new SavedPlayback(config.id, deps, deps.logger);
+    this.transportFile = new TransportFileKeeper(config.id, {
+      ace: deps.ace,
+      store: deps.store,
+      logger: deps.logger,
+      kept: (transportFile) => {
+        this.config = { ...this.config, transportFile };
+      },
+    });
   }
 
   /** Takes the config the user changed (its name, say), keeping the newer last frame time. */
@@ -56,9 +67,17 @@ export class StreamRecord {
   /**
    * Notes the video a pipeline of the stream published, and saves the time of the last frame now
    * and then (see `FRAME_SAVE_EVERY_MS`). Every pipeline starts without any video, so the stream's
-   * last frame time is the newest one any of its pipelines reported.
+   * last frame time is the newest one any of its pipelines reported. `source` is the engine the
+   * stream plays from with its session's stats, from which the stream keeps its transport file.
    */
-  async sawVideo(pipeline: PipelineStatus | undefined, now: number): Promise<void> {
+  async sawVideo(
+    pipeline: PipelineStatus | undefined,
+    now: number,
+    source?: { engine: EngineHandle; stats: EngineStats | undefined },
+  ): Promise<void> {
+    if (source !== undefined) {
+      this.transportFile.saw(source.engine, source.stats?.infohash, this.config.transportFile);
+    }
     this.note(pipeline);
     if (this.frameSavedAt === undefined || now - this.frameSavedAt >= FRAME_SAVE_EVERY_MS) {
       await this.saveLastFrame(now);
