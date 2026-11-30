@@ -337,7 +337,8 @@ test("the stream that played on the direct path starts there again on a new engi
   expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
   const fromFile = await directOpens(request, "opened", "stream", "kept-file");
   const loadFailures = await directOpens(request, "load-failed", "stream");
-  const timed = 'path="direct",result="opened",via="kept-file"';
+  // A histogram's series have the registry's service label before their own.
+  const timed = '[^}]*path="direct",result="opened",via="kept-file"';
   const timedBefore = await counted(request, "aceswarm_path_session_open_seconds_count", timed);
   // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
   await setEnabled(request, run.playingId, false);
