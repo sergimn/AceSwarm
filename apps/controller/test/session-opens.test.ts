@@ -87,6 +87,29 @@ describe("SessionOpens", () => {
     );
   });
 
+  it("starts the counts of each path the gateway reports at zero, before its first try", async () => {
+    const { opens, registry } = setup();
+    opens.observe([path("direct"), path("wg:one", false)]);
+    const scrape = await registry.metrics();
+    for (const id of ["direct", "wg:one"]) {
+      expect(scrape).toContain(
+        `aceswarm_path_session_opens_total{path="${id}",result="load-failed",by="stream",via="id"} 0`,
+      );
+      expect(scrape).toContain(
+        `aceswarm_path_session_opens_total{path="${id}",result="opened",by="standby",via="kept-file"} 0`,
+      );
+      expect(scrape).toContain(`aceswarm_path_session_open_seconds_count{path="${id}",result="other",via="id"} 0`);
+    }
+    // Once per path: a try counted since stays counted.
+    await expect(
+      opens.run({ stream: "a", engine: DIRECT_ENGINE, aceId: ACE_ID, by: "stream" }, loadFailed),
+    ).rejects.toThrow();
+    opens.observe([path("direct"), path("wg:one")]);
+    expect(await registry.metrics()).toContain(
+      'aceswarm_path_session_opens_total{path="direct",result="load-failed",by="stream",via="id"} 1',
+    );
+  });
+
   it("times each try it counts, by path, result and how it was asked for", async () => {
     const { opens, registry, clock } = setup();
     await expect(

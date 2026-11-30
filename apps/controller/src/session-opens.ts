@@ -83,6 +83,8 @@ export class SessionOpens {
    * there by its identifier, until a session opens there by an identifier.
    */
   private readonly lookupFailedAt = new Map<string, number>();
+  /** The paths whose counts start at zero. */
+  private readonly counted = new Set<string>();
 
   constructor(deps: SessionOpensDeps) {
     this.deps = deps;
@@ -133,9 +135,18 @@ export class SessionOpens {
     this.remember(open);
   }
 
-  /** Takes the gateway's paths as it last reported them: a path that is down has nothing held against it. */
+  /**
+   * Takes the gateway's paths as it last reported them: a path that is down has nothing held against
+   * it. The counts of a path the gateway reports start at zero.
+   */
   observe(paths: readonly PathStatus[]): void {
     this.health.observe(paths, this.now());
+    for (const { id } of paths) {
+      if (!this.counted.has(id)) {
+        this.counted.add(id);
+        this.deps.metrics.countFromZero(id);
+      }
+    }
     for (const path of this.lookupFailedAt.keys()) {
       if (paths.every(({ id, up }) => id !== path || !up)) {
         this.lookupFailedAt.delete(path);

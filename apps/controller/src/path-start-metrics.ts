@@ -1,7 +1,12 @@
 import type { PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client";
+import type { OpenResult, OpenVia } from "./path-start-health.ts";
+import type { OpenBy } from "./session-opens.ts";
 
 const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing", "known-only"];
+const RESULTS: readonly OpenResult[] = ["opened", "load-failed", "other"];
+const PURPOSES: readonly OpenBy[] = ["stream", "standby", "move", "canary"];
+const VIAS: readonly OpenVia[] = ["id", "kept-file"];
 
 /** Whether sessions start on each network path, and every try to open one (see `PathStartHealth`). */
 export class PathStartMetrics {
@@ -75,5 +80,21 @@ export class PathStartMetrics {
         }
       },
     });
+  }
+
+  /**
+   * Starts the counts of the tries on a path at zero, before its first try: Prometheus sees no
+   * increase in a series that first shows up with a value, and the first failed try on a path is
+   * often the one that matters.
+   */
+  countFromZero(path: string): void {
+    for (const result of RESULTS) {
+      for (const via of VIAS) {
+        this.openSeconds.zero({ path, result, via });
+        for (const by of PURPOSES) {
+          this.opens.inc({ path, result, by, via }, 0);
+        }
+      }
+    }
   }
 }
