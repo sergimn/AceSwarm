@@ -182,10 +182,10 @@ export interface PathStatus {
 /**
  * Whether sessions start on a path, as the tries to open one there tell: `ok` (they do, or nothing
  * says otherwise), `suspect` (one stream could not load its content there while it loads on another
- * path), `failing` (several streams could not) or `known-only` (they could not, but a session opened
- * there from a stream's kept transport file, which needs no lookup: streams that have one start
- * there). It says nothing about the path's probes: a path can be up and carry peers while the
- * engines' content lookup is blocked on it.
+ * path), `failing` (several streams could not) or `known-only` (they could not, but a stream played
+ * there from its kept transport file, which needs no lookup: streams that have one start there).
+ * It says nothing about the path's probes: a path can be up and carry peers while the engines'
+ * content lookup is blocked on it.
  */
 export type StartHealthState = "ok" | "suspect" | "failing" | "known-only";
 

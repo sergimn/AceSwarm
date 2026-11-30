@@ -1,11 +1,18 @@
 import type { PathView, StartHealthState } from "@aceswarm/shared/api-types";
-import { Counter, Gauge, type Registry } from "@prometheus-io/client";
+import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client";
+import type { OpenResult, OpenVia } from "./path-start-health.ts";
+import type { OpenBy } from "./session-opens.ts";
 
 const STATES: readonly StartHealthState[] = ["ok", "suspect", "failing", "known-only"];
+const RESULTS: readonly OpenResult[] = ["opened", "load-failed", "other"];
+const PURPOSES: readonly OpenBy[] = ["stream", "standby", "move", "canary"];
+const VIAS: readonly OpenVia[] = ["id", "kept-file"];
 
 /** Whether sessions start on each network path, and every try to open one (see `PathStartHealth`). */
 export class PathStartMetrics {
   readonly opens: Counter<"path" | "result" | "by" | "via">;
+  /** How long each of those tries took. */
+  readonly openSeconds: Histogram<"path" | "result" | "via">;
   readonly lastOpen: Gauge<"path">;
   /** The canary engine's checks (see `PathCanary`). */
   readonly canaryRuns: Counter<"path" | "result">;
@@ -21,6 +28,19 @@ export class PathStartMetrics {
         "stream's content ID or infohash, which the engine looks up; kept-file: from the stream's kept " +
         "transport file, which needs no lookup)",
       labelNames: ["path", "result", "by", "via"],
+      registers,
+    });
+    this.openSeconds = new Histogram({
+      name: "aceswarm_path_session_open_seconds",
+      help:
+        "How long each try to open an engine session took, from the request to the engine's answer, per " +
+        "network path of the engine, by result and by how it was asked for (as aceswarm_path_session_opens_total); " +
+        "a try by identifier that tried both kinds of id is one try, timed over both",
+      labelNames: ["path", "result", "via"],
+      // A tenth of a second to three minutes, with bounds on either side of the times a blocked
+      // lookup takes: an engine answers after about 45 s per kind of id (or at once when the lookup's
+      // servers refuse it), and a request times out after 90 s per kind.
+      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40, 50, 60, 80, 100, 120, 180],
       registers,
     });
     this.canaryRuns = new Counter({
@@ -61,5 +81,21 @@ export class PathStartMetrics {
         }
       },
     });
+  }
+
+  /**
+   * Starts the counts of the tries on a path at zero, before its first try: Prometheus sees no
+   * increase in a series that first shows up with a value, and the first failed try on a path is
+   * often the one that matters.
+   */
+  countFromZero(path: string): void {
+    for (const result of RESULTS) {
+      for (const via of VIAS) {
+        this.openSeconds.zero({ path, result, via });
+        for (const by of PURPOSES) {
+          this.opens.inc({ path, result, by, via }, 0);
+        }
+      }
+    }
   }
 }

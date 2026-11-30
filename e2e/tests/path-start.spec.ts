@@ -216,6 +216,9 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
   await expect
     .poll(async () => (await streamById(request, stream.id))?.transportFileKeptAt ?? null, { timeout: 60_000 })
     .not.toBeNull();
+  expect(
+    await counted(request, "aceswarm_stream_transport_file_kept_timestamp_seconds", `stream="${stream.id}"`),
+  ).toBeGreaterThan(0);
 
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
@@ -334,6 +337,9 @@ test("the stream that played on the direct path starts there again on a new engi
   expect((await pathView(request, "direct"))?.startHealth).toBe("failing");
   const fromFile = await directOpens(request, "opened", "stream", "kept-file");
   const loadFailures = await directOpens(request, "load-failed", "stream");
+  // A histogram's series have the registry's service label before their own.
+  const timed = '[^}]*path="direct",result="opened",via="kept-file"';
+  const timedBefore = await counted(request, "aceswarm_path_session_open_seconds_count", timed);
   // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
   await setEnabled(request, run.playingId, false);
   await expect.poll(() => engineContainers(run.playingId), { timeout: 60_000 }).toEqual([]);
@@ -352,6 +358,8 @@ test("the stream that played on the direct path starts there again on a new engi
   ).toEqual([]);
   expect(await directOpens(request, "opened", "stream", "kept-file"), timeline(shown)).toBeGreaterThan(fromFile);
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
+  // How long it took is timed with the others.
+  expect(await counted(request, "aceswarm_path_session_open_seconds_count", timed)).toBeGreaterThan(timedBefore);
 
   // It needs no lookup, so the path still can't start a stream that has no kept file; it starts
   // the ones that have one, as the video from the file shows.

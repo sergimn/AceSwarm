@@ -39,14 +39,19 @@ groups:
           summary: "Network path {{ $labels.path }} is down"
       - alert: AceSwarmPathCannotStartStreams
         # Up, but its engines could not load the content of streams that load on another path, as
-        # when their content lookup is blocked there: streams already playing on it play on. Not
-        # while it is known-only: streams with a kept transport file still start there.
-        expr: aceswarm_path_start_health{state="failing"} == 1
+        # when their content lookup is blocked there: streams already playing on it play on. Also
+        # while it is known-only: a stream played there from its kept transport file, so streams
+        # that have one still start there, and the others start on other paths. One series per
+        # path, so the 10 minutes go on when it turns from failing to known-only. It ends once a
+        # session opens there by a stream's identifier, as the canary's checks find.
+        expr: max by (path) (aceswarm_path_start_health{state=~"failing|known-only"}) == 1
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Network path {{ $labels.path }} is up but has not started new streams for 10 minutes"
+          summary: >-
+            Network path {{ $labels.path }} is up but has not started new streams by their identifier for
+            10 minutes; streams with a kept transport file may still start there
       - alert: AceSwarmNoPathUp
         expr: sum(aceswarm_path_up) == 0
         for: 2m

@@ -123,7 +123,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
+        "w": 4,
         "x": 0,
         "y": 1
       },
@@ -166,8 +166,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 5,
+        "w": 4,
+        "x": 4,
         "y": 1
       },
       "targets": [
@@ -211,7 +211,7 @@
       "gridPos": {
         "h": 4,
         "w": 4,
-        "x": 10,
+        "x": 8,
         "y": 1
       },
       "targets": [
@@ -255,8 +255,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 14,
+        "w": 4,
+        "x": 12,
         "y": 1
       },
       "targets": [
@@ -290,6 +290,77 @@
     },
     {
       "type": "stat",
+      "title": "Paths limiting new streams",
+      "id": 68,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Network paths that are up but where new streams can't start by themselves (see the row \"Can each path start streams?\"): \"Can't start new streams\" where the engines could not load the content of streams that load on another path, \"Only streams that played before\" where only streams with a kept transport file start, from that file. Streams already playing there play on, and new ones start on other paths. None is the usual state.",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 16,
+        "y": 1
+      },
+      "targets": [
+        {
+          "expr": "max by (path) (2 * aceswarm_path_start_health{state=\"failing\"} + ignoring (state) 3 * aceswarm_path_start_health{state=\"known-only\"}) > 0",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "None",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "2": {
+                  "text": "Can't start new streams",
+                  "color": "red"
+                },
+                "3": {
+                  "text": "Only streams that played before",
+                  "color": "yellow"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "stat",
       "title": "Recoveries in range",
       "id": 5,
       "datasource": {
@@ -298,8 +369,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 5,
-        "x": 19,
+        "w": 4,
+        "x": 20,
         "y": 1
       },
       "targets": [
@@ -2598,6 +2669,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
+      "description": "Whether each network path passes its probes (aceswarm_path_up), and for a path that is up, whether new streams start there (see \"Start health\"): \"Up, can't start new streams\" where engines could not load the content of streams that load on another path, as when the content lookup is blocked there; \"Up, starts only streams that played before\" where only streams with a kept transport file start, from that file. A suspect path shows as up, and a path that is down as down, whatever the controller last said of it.",
       "gridPos": {
         "h": 6,
         "w": 24,
@@ -2606,7 +2678,7 @@
       },
       "targets": [
         {
-          "expr": "aceswarm_path_up",
+          "expr": "max by (path) (aceswarm_path_up) * on (path) (1 + (max by (path) (aceswarm_path_start_health{state=\"failing\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"known-only\"}) or 0 * max by (path) (aceswarm_path_up)))",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}}",
@@ -2630,6 +2702,14 @@
                 "1": {
                   "text": "Up",
                   "color": "green"
+                },
+                "2": {
+                  "text": "Up, can't start new streams",
+                  "color": "dark-orange"
+                },
+                "3": {
+                  "text": "Up, starts only streams that played before",
+                  "color": "yellow"
                 }
               }
             }
@@ -2853,7 +2933,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could, or a canary engine could not (see \"Canary checks per hour\"). Starts only streams that played before: they could not, but a stream played there from its kept transport file, which needs no lookup, so streams that have one start there and the others go to other paths. It is ok again once a session opens there on an engine that had to load its content. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
+      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could, or a canary engine could not (see \"Canary checks per hour\"). Starts only streams that played before: they could not, but a stream played there from its kept transport file, which needs no lookup, so streams that have one start there and the others go to other paths. It is ok again once a session opens there by a stream's identifier, on an engine that had to load its content. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
       "gridPos": {
         "h": 6,
         "w": 24,
@@ -2917,7 +2997,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say). A path with only failed tries cannot start streams; a path with none was not tried.",
+      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move, a canary engine's check), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say); and by how the session was asked for: id (the stream's content ID or infohash, which the engine looks up) or kept-file (the stream's kept transport file, which needs no lookup, so it opens where the lookup is blocked). The bars of all paths stack, coloured by result: green (opened by id), blue (opened from a kept file), red (load-failed) and purple (other); hover to tell the paths apart. A path whose tries by id only fail cannot start new streams; a path with none was not tried.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2926,10 +3006,10 @@
       },
       "targets": [
         {
-          "expr": "sum by (path, result) (increase(aceswarm_path_session_opens_total[1h]))",
+          "expr": "sum by (path, via, result) (increase(aceswarm_path_session_opens_total[1h])) > 0",
           "range": true,
           "instant": false,
-          "legendFormat": "{{path}}: {{result}}",
+          "legendFormat": "{{path}}: {{result}} ({{via}})",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -2942,22 +3022,87 @@
           "unit": "short",
           "custom": {
             "drawStyle": "bars",
-            "fillOpacity": 60
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
           }
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: opened \\(id\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: opened \\(kept-file\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: load-failed .*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*: other .*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },
     {
       "type": "bargauge",
-      "title": "Failed session opens in range",
+      "title": "Failed opens by identifier in range",
       "id": 63,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The share of the tries to open a session on each path, over the dashboard's range, in which the engine could not load the content. A path nothing tried is not listed.",
+      "description": "The share of the tries to open a session on each path by a stream's identifier, over the dashboard's range, in which the engine could not load the content: how well the content lookup works there. Opens from a kept transport file are left out, as they need no lookup. A path nothing tried by identifier is not listed.",
       "gridPos": {
         "h": 8,
         "w": 6,
@@ -2966,7 +3111,7 @@
       },
       "targets": [
         {
-          "expr": "(sum by (path) (increase(aceswarm_path_session_opens_total{result=\"load-failed\"}[$__range])) or 0 * sum by (path) (increase(aceswarm_path_session_opens_total[$__range]))) / (sum by (path) (increase(aceswarm_path_session_opens_total[$__range])) > 0)",
+          "expr": "(sum by (path) (increase(aceswarm_path_session_opens_total{via=\"id\",result=\"load-failed\"}[$__range])) or 0 * sum by (path) (increase(aceswarm_path_session_opens_total{via=\"id\"}[$__range]))) / (sum by (path) (increase(aceswarm_path_session_opens_total{via=\"id\"}[$__range])) > 0)",
           "range": false,
           "instant": true,
           "legendFormat": "{{path}}",
@@ -3073,6 +3218,54 @@
     },
     {
       "type": "timeseries",
+      "title": "Time to open a session",
+      "id": 66,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long the tries to open an engine session on each path took in the hour before each point (aceswarm_path_session_open_seconds), whatever their result, by how they were asked for: id (by the stream's identifier, which the engine looks up) or kept-file (from its kept transport file). The median, and the time 19 tries in 20 took at most. Where the lookup is blocked, a try by identifier fails after 45 s per kind of id, so 90 s for a start that tries both, while one from a kept file needs no lookup. Gaps are hours without a try.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 220
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h]))) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}} ({{via}}): median",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (path, via, le) (increase(aceswarm_path_session_open_seconds_bucket[1h]))) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}} ({{via}}): 95th percentile",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
       "title": "Canary checks per hour",
       "id": 65,
       "datasource": {
@@ -3082,8 +3275,8 @@
       "description": "Checks of each path that may not or does not start streams, in the hour before each point, by result (aceswarm_path_canary_runs_total). A check starts a canary engine of its own on the path and opens a session of a stream that plays on another path. opened: the path starts streams again. load-failed: the engine could not load the content of up to two such streams, so the path can't start streams, as long as the last one is known to load elsewhere: it plays there as the check ends, or opens a session there within 2 minutes. not-run: no stream played on another path to compare with. error: the canary engine did not start or answer, which says nothing about the path. A path is first checked PATH_CANARY_DELAY_SECONDS after it became suspect, then after waits that double up to PATH_CANARY_MAX_WAIT_SECONDS, for as long as it does not start streams.",
       "gridPos": {
         "h": 8,
-        "w": 24,
-        "x": 0,
+        "w": 8,
+        "x": 12,
         "y": 220
       },
       "targets": [
@@ -3110,6 +3303,75 @@
         "overrides": []
       },
       "options": {}
+    },
+    {
+      "type": "stat",
+      "title": "Streams with a kept file",
+      "id": 67,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The enabled streams whose transport file the controller kept, out of all the enabled ones (aceswarm_stream_transport_file_kept_timestamp_seconds). It keeps a stream's file once the stream played from an engine that looked it up, and its later sessions open from it where the lookup fails. A stream that never played since it was added has none.",
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 20,
+        "y": 220
+      },
+      "targets": [
+        {
+          "expr": "count(max by (stream) (aceswarm_stream_transport_file_kept_timestamp_seconds) and on (stream) max by (stream) (aceswarm_stream_info{enabled=\"true\"})) or vector(0)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "With a kept file",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "count(max by (stream) (aceswarm_stream_info{enabled=\"true\"})) or vector(0)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "Enabled",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical"
+      }
     },
     {
       "type": "row",

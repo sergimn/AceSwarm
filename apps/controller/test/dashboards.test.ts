@@ -46,6 +46,11 @@ function controllerMetrics(): Set<string> {
   return new Set(registry.getMetricsAsArray().map(({ name }) => name));
 }
 
+/** The metric a query asks for: a histogram is exported under its own name, and asked for by its buckets. */
+function metric(name: string): string {
+  return name.replace(/_bucket$/, "");
+}
+
 test("every panel of a dashboard has an id of its own", () => {
   for (const file of ["aceswarm.json", "aceswarm-streams.json"]) {
     // Grafana tells panels apart by their id: two with one id share links, edits and "View".
@@ -64,13 +69,18 @@ test("the overview's row on starting streams only asks for metrics the controlle
   const next = panels.findIndex((panel, index) => index > row && panel.panels !== undefined);
   // The panels of a row that is not collapsed follow it, up to the next row.
   const ofRow = panels.slice(row + 1, next).flatMap((panel) => panel.targets ?? []);
-  expect(ofRow).toHaveLength(5);
-  const asked = new Set(ofRow.flatMap(({ expr }) => expr.match(/aceswarm_[a-z_]+/g) ?? []));
+  expect(ofRow).toHaveLength(9);
+  const asked = new Set(
+    ofRow.flatMap(({ expr }) => (expr.match(/aceswarm_[a-z_]+/g) ?? []).map((name) => metric(name))),
+  );
   expect([...asked].toSorted((one, other) => one.localeCompare(other))).toEqual([
     "aceswarm_path_canary_runs_total",
     "aceswarm_path_last_session_open_timestamp_seconds",
+    "aceswarm_path_session_open_seconds",
     "aceswarm_path_session_opens_total",
     "aceswarm_path_start_health",
+    "aceswarm_stream_info",
+    "aceswarm_stream_transport_file_kept_timestamp_seconds",
   ]);
   expect([...asked].filter((metric) => !exported.has(metric))).toEqual([]);
 });
