@@ -503,14 +503,21 @@ export function tryGatewayAssignments(): PathAssignment[] | undefined {
   }
 }
 
-/** A compose service's address on one of the stack's networks, by the network's name in compose.yaml. */
+/**
+ * A compose service's address on one of the stack's networks, by the network's key in compose.yaml.
+ * The network is looked up as `<project>_<key>`, which is what compose names a network that has no
+ * name of its own; the engines network has one, which stack.sh sets to that.
+ */
 export function serviceNetworkIp(service: string, network: string): string {
-  const [container] = compose("ps", "-q", service).split("\n", 1);
+  const [container = ""] = compose("ps", "-q", service).split("\n", 1);
+  if (container === "") {
+    throw new Error(`the compose service ${service} has no container`);
+  }
   return docker(
     "inspect",
     "-f",
     `{{(index .NetworkSettings.Networks "${PROJECT}_${network}").IPAddress}}`,
-    container ?? service,
+    container,
   ).trim();
 }
 

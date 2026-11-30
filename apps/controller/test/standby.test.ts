@@ -77,7 +77,7 @@ function standbysOf(settings: Partial<StandbySettings>) {
     active: true,
     sparePath: undefined,
     transcoderSources: [],
-    openSession: (baseUrl) =>
+    openSession: ({ baseUrl }) =>
       Promise.resolve({ playbackUrl: `${baseUrl}/play`, statUrl: `${baseUrl}/stat`, commandUrl: `${baseUrl}/cmd` }),
     ...more,
   });

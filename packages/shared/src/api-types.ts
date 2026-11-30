@@ -173,6 +173,23 @@ export interface PathStatus {
   error: string | null;
 }
 
+/**
+ * Whether sessions start on a path, as the tries to open one there tell: `ok` (they do, or nothing
+ * says otherwise), `suspect` (one stream could not load its content there while it loads on another
+ * path) or `failing` (several streams could not). It says nothing about the path's probes: a path
+ * can be up and carry peers while the engines' content lookup is blocked on it.
+ */
+export type StartHealthState = "ok" | "suspect" | "failing";
+
+/** A network path as the controller shows it: the gateway's status of it, and whether sessions start on it. */
+export interface PathView extends PathStatus {
+  startHealth: StartHealthState;
+  /** When it got into that state; null while nothing was ever held against the path. */
+  startHealthSince: string | null;
+  /** Why it is not `ok`, in words; null while it is. */
+  startHealthReason: string | null;
+}
+
 export interface WireguardProfileView {
   name: string;
   endpoint: string | null;
@@ -188,7 +205,7 @@ export interface Snapshot {
    * timed out) these are the paths of its last answer, none before it first answered: see
    * `gatewayReachable`. A profile removed meanwhile stays among them until it answers.
    */
-  paths: PathStatus[];
+  paths: PathView[];
   /**
    * Whether the gateway answered the controller's last poll (every 5 seconds). When it didn't, the
    * health in `paths` is unknown, not zero: the controller doesn't move or restart a stream because of it.

@@ -1,6 +1,6 @@
 import {
   STREAM_STATES,
-  type PathStatus,
+  type PathView,
   type PeerTraffic,
   type StreamView,
   type ViewerView,
@@ -9,6 +9,7 @@ import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client"
 import type { EngineCount, EngineMemory } from "./engine-resources.ts";
 import type { EnginePlace } from "./engine-places.ts";
 import { ENGINE_END_REASONS } from "./engine-runs.ts";
+import { PathStartMetrics } from "./path-start-metrics.ts";
 import { PeerBytesByPlace, type EnginePeers } from "./peer-traffic.ts";
 import type { SharedEngineView } from "./shared-engines.ts";
 
@@ -186,10 +187,12 @@ export class ControllerMetrics {
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
   /** How long each run of an engine lasted, by kind of engine and why it ended (see `EngineRuns`). */
   readonly engineLifetime: Histogram<"kind" | "reason">;
+  /** Whether sessions start on each network path, and every try to open one. */
+  readonly pathStarts: PathStartMetrics;
 
   constructor(
     registry: Registry,
-    snapshot: () => { streams: StreamView[]; paths: PathStatus[] },
+    snapshot: () => { streams: StreamView[]; paths: PathView[] },
     engineMemory: () => EngineMemory[] = () => [],
     sources: MetricSources = {},
   ) {
@@ -249,6 +252,8 @@ export class ControllerMetrics {
         this.engineLifetime.zero({ kind, reason });
       }
     }
+
+    this.pathStarts = new PathStartMetrics(registry, () => snapshot().paths);
 
     // prom-client calls collect() on every scrape; one gauge refreshes all of them. It is
     // registered before the gauges it fills, because a scrape reads each metric in turn: the ones

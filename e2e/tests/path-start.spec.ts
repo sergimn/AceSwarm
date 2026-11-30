@@ -1,5 +1,6 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import { addStream, resetStack, snapshot, streamById, waitForPlaying, waitForSteadyPlaying } from "./helpers.ts";
+import type { PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types";
+import { addStream, metricValue, resetStack, snapshot, waitForPlaying, waitForSteadyPlaying } from "./helpers.ts";
 import {
   MESH,
   broadcasts,
@@ -13,7 +14,8 @@ import {
  * A path that cannot start streams: the direct path answers its probes and carries peers, but the
  * engines' content lookup is blocked on it, as on a connection that blocks Acestream's lookup
  * servers and nothing else. A stream that already plays there plays on, and a new one can't load
- * its content there. See e2e/README.md.
+ * its content there. The controller notices, from the failed starts, and calls the path suspect.
+ * See e2e/README.md.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -50,28 +52,46 @@ interface Shown {
   state: string;
   path: string | null;
   message: string | null;
+  /** When the stream got into this state, by the controller's clock. */
+  since: string;
+}
+
+/** The stream as the snapshot shows it; undefined when the snapshot didn't answer. */
+async function tryStreamById(request: APIRequestContext, id: string): Promise<StreamView | undefined> {
+  try {
+    const response = await request.get("/api/snapshot");
+    return response.ok() ? ((await response.json()) as Snapshot).streams.find((stream) => stream.id === id) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * Follows a stream until it plays, or for `timeout`: its state, path and message, each time one
- * changes. It looks four times a second: a failed start shows as an error for only about a second,
- * until the next try (RECOVERY_BASE_DELAY_SECONDS in compose.e2e.yaml).
+ * changes, or the stream gets into its state again. It looks four times a second: a failed start
+ * shows as an error for only about a second, until the next try (RECOVERY_BASE_DELAY_SECONDS in
+ * compose.e2e.yaml), so one can be missed; the next start then shows as a new entry. A read that
+ * fails is skipped: hundreds of them are made.
  */
 async function followUntilPlaying(request: APIRequestContext, id: string, timeout: number): Promise<Shown[]> {
   const started = Date.now();
   const shown: Shown[] = [];
   while (Date.now() - started < timeout) {
-    const view = await streamById(request, id);
+    const view = await tryStreamById(request, id);
     const last = shown.at(-1);
     if (
       view !== undefined &&
-      (last?.state !== view.state || last.path !== view.path || last.message !== view.message)
+      (last?.state !== view.state ||
+        last.path !== view.path ||
+        last.message !== view.message ||
+        last.since !== view.stateSince)
     ) {
       shown.push({
         at: Math.round((Date.now() - started) / 1000),
         state: view.state,
         path: view.path,
         message: view.message,
+        since: view.stateSince,
       });
     }
     if (view?.state === "playing") {
@@ -80,6 +100,18 @@ async function followUntilPlaying(request: APIRequestContext, id: string, timeou
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   return shown;
+}
+
+async function pathView(request: APIRequestContext, id: string): Promise<PathView | undefined> {
+  return (await snapshot(request)).paths.find((path) => path.id === id);
+}
+
+/** How many tries to open a session for a stream's start ended with "failed to load content" on the direct path. */
+async function directLoadFailures(request: APIRequestContext): Promise<number> {
+  const response = await request.get("/metrics");
+  expect(response.ok()).toBe(true);
+  const labels = 'path="direct",result="load-failed",by="stream"';
+  return metricValue(await response.text(), "aceswarm_path_session_opens_total", labels) ?? 0;
 }
 
 /** Prints a line into the job's log, like the other specs' measurements. */
@@ -97,6 +129,8 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
   const stream = await addStream(request, run.broadcasts[0]!.infohash, "Playing before the block");
   run.playingId = stream.id;
   expect((await waitForPlaying(request, stream.id)).path).toBe("direct");
+  // Its session opened there, on an engine that had to load the content: the path starts streams.
+  expect((await pathView(request, "direct"))?.startHealth).toBe("ok");
 
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
@@ -115,6 +149,7 @@ test("a new stream cannot load its content on the direct path while its lookup i
   test.setTimeout(600_000);
   const added = run.broadcasts[1]!;
   run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
+  const loadFailures = await directLoadFailures(request);
 
   const announced = {
     self: await lastAnnounce(added.infohash, MESH.self),
@@ -129,11 +164,13 @@ test("a new stream cannot load its content on the direct path while its lookup i
   test.info().annotations.push({ type: "added during the block", description: timeline(shown) });
 
   // It tried the direct path first (the favourite), where the engine answered that it could not
-  // load the content. It never had the content there: the tracker is in the transport file, so an
-  // engine that had it would have announced from this runner's address. Every second failed start
-  // tries the next path: the VPN, where the lookup works.
+  // load the content, twice. It never had the content there: the tracker is in the transport file,
+  // so an engine that had it would have announced from this runner's address. Every second failed
+  // start tries the next path: the VPN, where the lookup works. The controller counts every start
+  // that failed so; the stream shows each one for only a second or two.
+  expect(await directLoadFailures(request), timeline(shown)).toBe(loadFailures + 2);
   const failed = shown.filter(({ state, path }) => state === "error" && path === "direct");
-  expect(failed, timeline(shown)).toHaveLength(2);
+  expect(failed.length, timeline(shown)).toBeGreaterThan(0);
   for (const { message } of failed) {
     expect(message, timeline(shown)).toContain("failed to load content");
   }
@@ -147,6 +184,15 @@ test("a new stream cannot load its content on the direct path while its lookup i
   await expect
     .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })
     .toBe(true);
+
+  // The controller holds the two failed starts against the direct path, since the stream loads on
+  // the VPN: one stream, so the path is suspect. It still answers its probes, and it stays up.
+  const direct = await pathView(request, "direct");
+  expect(direct?.up).toBe(true);
+  expect(direct?.startHealth, timeline(shown)).toBe("suspect");
+  expect(direct?.startHealthReason).toContain("could not load its content here");
+  expect(direct?.startHealthSince).not.toBeNull();
+  expect((await pathView(request, VPN_PATH))?.startHealth).toBe("ok");
 });
 
 test("the stream that played on the direct path before the block plays on there, and the path stays up", async ({
@@ -156,6 +202,8 @@ test("the stream that played on the direct path before the block plays on there,
   const playing = await waitForSteadyPlaying(request, run.playingId);
   expect(playing.path).toBe("direct");
   expect(playing.recoveries).toBe(run.recoveries);
-  const direct = (await snapshot(request)).paths.find((path) => path.id === "direct");
+  const direct = await pathView(request, "direct");
   expect(direct?.up).toBe(true);
+  // A stream that plays on opens no session, so nothing says that the path starts streams again.
+  expect(direct?.startHealth).toBe("suspect");
 });

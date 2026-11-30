@@ -1,4 +1,5 @@
 import type { PathStatus, PathStrategyName } from "@aceswarm/shared/api-types";
+import type { SessionOpens } from "./session-opens.ts";
 import type { StreamEnginesDeps } from "./stream-engines.ts";
 
 export interface SupervisorSettings {
@@ -26,6 +27,8 @@ export interface SupervisorDeps extends StreamEnginesDeps {
   pathAllowed?: (path: string) => boolean;
   /** Number of running streams per path. */
   pathLoad: () => ReadonlyMap<string, number>;
+  /** Records every try to open a session, per network path (shared by every stream). */
+  opens?: SessionOpens;
   /** Whether streams share one engine per path (the setting can change at any time). */
   sharedEngines?: () => boolean;
   /** Whether streams keep hot standbys on the other paths (the setting can change at any time). */

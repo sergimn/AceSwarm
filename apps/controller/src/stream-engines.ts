@@ -102,7 +102,7 @@ export interface EngineMove {
    * and the move fails (leaving the stream where it was) if it doesn't in time.
    */
   handover: HandoverTiming | undefined;
-  openSession: (baseUrl: string) => Promise<EngineSession>;
+  openSession: (engine: EngineHandle) => Promise<EngineSession>;
   /** Runs once the stream plays from the new engine, before the old one goes. */
   commit: (moved: MovedStream) => Promise<void>;
 }
@@ -358,7 +358,7 @@ export class StreamEngines {
       const engine = await this.forMove(move.from, move.target, move.shared, starting);
       ready = engine;
       const reused = await this.spareSession(engine);
-      const session = reused ?? (await move.openSession(engine.baseUrl));
+      const session = reused ?? (await move.openSession(engine));
       opened = session;
       const pipeline =
         move.handover === undefined

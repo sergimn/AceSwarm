@@ -1,5 +1,5 @@
-import type { PathStatus, Snapshot, StreamView } from "@aceswarm/shared/api-types";
-import { formatDisabledCount, pathLabel, shownState } from "./format.ts";
+import type { PathStatus, PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types";
+import { formatDisabledCount, formatDuration, pathLabel, shownState } from "./format.ts";
 
 /**
  * The direct path while WireGuard only is on. The gateway still probes it, and so it can report it
@@ -25,6 +25,26 @@ export function formatPathsUp(snapshot: Pick<Snapshot, "paths" | "wireguardOnly"
   }
   const usable = usablePaths(snapshot);
   return `${String(usable.filter((path) => path.up).length)}/${String(usable.length)} network paths up`;
+}
+
+/**
+ * What a path row says of whether sessions start on the path, such as "can't start new streams, for
+ * 14m": nothing while they do. A path that is down starts nothing anyway, and its row says Down.
+ * `now` is the controller's time, the clock `startHealthSince` was taken from.
+ */
+export function formatStartHealth(
+  path: Pick<PathView, "up" | "startHealth" | "startHealthSince">,
+  now: number,
+): string | undefined {
+  if (!path.up || path.startHealth === "ok") {
+    return undefined;
+  }
+  const since = path.startHealthSince === null ? NaN : Date.parse(path.startHealthSince);
+  const lasted = Number.isNaN(since) ? undefined : formatDuration(Math.max(0, (now - since) / 1000));
+  if (path.startHealth === "failing") {
+    return lasted === undefined ? "can't start new streams" : `can't start new streams, for ${lasted}`;
+  }
+  return lasted === undefined ? "a stream couldn't start here" : `a stream couldn't start here ${lasted} ago`;
 }
 
 /** The top bar: how many streams there are, how many play and how many are turned off, and the paths that are up. */

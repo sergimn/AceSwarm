@@ -1,4 +1,5 @@
 import type {
+  PathAssignment,
   PathStatus,
   Settings,
   Snapshot,
@@ -17,6 +18,7 @@ import { Mutex } from "./json-file.ts";
 import type { ControllerMetrics } from "./metrics.ts";
 import type { NetworkPolicyStore } from "./network-policy-store.ts";
 import { waitAtMost } from "./playback.ts";
+import { SessionOpens } from "./session-opens.ts";
 import type { SettingsStore } from "./settings-store.ts";
 import type { SharedEngines } from "./shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, type StandbySettings } from "./standby.ts";
@@ -109,12 +111,23 @@ export class Orchestrator {
    */
   private readonly standbyStarts = new MoveSlots(2);
   private readonly standby: StandbySettings;
+  /** Every try to open a session, added up into whether sessions start on each network path. */
+  private readonly opens: SessionOpens;
 
   constructor(deps: OrchestratorDeps) {
     this.deps = deps;
     this.spareSlots = new MoveSlots(deps.maxKeptEngines ?? 2);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
+    this.opens = new SessionOpens({
+      metrics: deps.metrics.pathStarts,
+      enginePath: (ip) => this.assignments().find((assignment) => assignment.ip === ip)?.path,
+      playingOn: (stream) => {
+        const view = this.supervisors.get(stream)?.view();
+        return view?.state === "playing" ? view.path : null;
+      },
+      logger: deps.logger,
+    });
   }
 
   async start(): Promise<void> {
@@ -194,7 +207,7 @@ export class Orchestrator {
     return {
       generatedAt: new Date().toISOString(),
       streams: this.deps.store.list().map((stream) => this.view(stream)),
-      paths: this.lastKnownPaths,
+      paths: this.opens.view(this.lastKnownPaths),
       gatewayReachable: this.gatewayReachable,
       pathStrategy: this.deps.settings.pathStrategy,
       wireguardOnly: this.deps.policy.get().wireguardOnly,
@@ -476,6 +489,7 @@ export class Orchestrator {
       this.paths = await this.deps.netgw.paths();
       this.lastKnownPaths = this.paths;
       this.gatewayReachable = true;
+      this.opens.observe(this.paths);
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "network gateway unreachable");
       this.paths = [];
@@ -521,15 +535,13 @@ export class Orchestrator {
     if (!this.allSettled()) {
       return;
     }
-    const supervisors = this.supervisors.values().toArray();
     const known = new Set(this.paths.map((path) => path.id));
     const policy = this.deps.policy.get();
     // Engines still waiting to leave a path the policy turned off are not sent: the gateway would
     // only refuse them.
-    const assignments = [
-      ...supervisors.flatMap((supervisor) => supervisor.assignments()),
-      ...this.deps.shared.assignments(),
-    ].filter((assignment) => known.has(assignment.path) && isPathAllowed(policy, assignment.path));
+    const assignments = this.assignments().filter(
+      (assignment) => known.has(assignment.path) && isPathAllowed(policy, assignment.path),
+    );
     try {
       const rejected = await this.deps.netgw.sync(assignments);
       if (rejected.length > 0) {
@@ -538,6 +550,12 @@ export class Orchestrator {
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "could not sync engine paths");
     }
+  }
+
+  /** The path of every engine, as the streams and the shared engines hold them. */
+  private assignments(): PathAssignment[] {
+    const own = this.supervisors.values().flatMap((supervisor) => supervisor.assignments());
+    return [...own, ...this.deps.shared.assignments()];
   }
 
   private launch(stream: StreamConfig): void {
@@ -557,6 +575,7 @@ export class Orchestrator {
       standby: this.standby,
       standbyStarts: this.standbyStarts,
       pathLoad: () => this.pathLoad(),
+      opens: this.opens,
       shared: this.deps.shared,
       sharedEngines: () => this.deps.settingsStore.get().sharedEngines,
       hotStandby: () => this.deps.settingsStore.get().hotStandby,

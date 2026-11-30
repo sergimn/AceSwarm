@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import type { PathStatus, Snapshot, ViewerView } from "../../packages/shared/src/api-types.ts";
+import type { PathView, Snapshot, ViewerView } from "../../packages/shared/src/api-types.ts";
 import {
   addStreamList,
   iptvEntries,
@@ -815,7 +815,7 @@ test("the favourite path's choice that has the focus keeps it while paths come a
   // the WireGuard paths in `profiles` as well, as while profiles are added and removed elsewhere.
   const real = await snapshot(request);
   expect(real.paths.map(({ id }) => id)).toEqual(["direct"]);
-  const vpn = (label: string): PathStatus => ({ ...real.paths[0]!, id: `wg:${label}`, kind: "wireguard", label });
+  const vpn = (label: string): PathView => ({ ...real.paths[0]!, id: `wg:${label}`, kind: "wireguard", label });
   let profiles = ["zeta"];
   const current = async (): Promise<Snapshot> => {
     const now = await snapshot(request);
