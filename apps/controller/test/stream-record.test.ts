@@ -158,3 +158,16 @@ test("a start from the file that brought video keeps the next ones on the file",
   await instance.openSession(engine, "stream");
   expect(tries.map(({ via }) => via)).toEqual(["kept-file", "kept-file"]);
 });
+
+test("a move or a failover that brought video ends the rule for a start from the file that brought none", async () => {
+  const { instance, tries } = record({ file: FILE });
+  const first = await instance.openSession(engine, "stream");
+  await instance.sawVideo(pipeline(first.playbackUrl, false), 0, { engine, stats: undefined });
+  expect(instance.opensFromFile()).toBe(false);
+  // The stream failed over to a standby, which plays.
+  const standby = await instance.openSession(engine, "standby");
+  await instance.movedTo(standby);
+  expect(instance.opensFromFile()).toBe(true);
+  await instance.openSession(engine, "stream");
+  expect(tries.map(({ via }) => via)).toEqual(["kept-file", "kept-file", "kept-file"]);
+});

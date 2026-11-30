@@ -35,8 +35,8 @@ export class PathStartMetrics {
     this.lastOpen = new Gauge({
       name: "aceswarm_path_last_session_open_timestamp_seconds",
       help:
-        "When an engine session last opened on each network path on an engine that had to load its content; " +
-        "no value until one did since the controller started",
+        "When an engine session last opened on each network path, by a stream's identifier, on an engine that " +
+        "had to load its content; no value until one did since the controller started",
       labelNames: ["path"],
       registers,
     });

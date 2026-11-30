@@ -137,6 +137,16 @@ describe("AcestreamClient.startSessionFromFile", () => {
     });
   });
 
+  it("fails without the request, which holds the file, when the engine doesn't answer or answers badly", async () => {
+    const file = "QUJD".repeat(500);
+    vi.stubGlobal("fetch", () => Promise.reject(new Error("connect ECONNREFUSED")));
+    const refused = await new AcestreamClient().startSessionFromFile("http://engine:6878", file, "p1").catch(String);
+    expect(refused).toBe("EngineError: start session from a transport file: no usable answer from the engine");
+    vi.stubGlobal("fetch", () => Promise.resolve(new Response("URI Too Long", { status: 414 })));
+    const tooLong = await new AcestreamClient().startSessionFromFile("http://engine:6878", file, "p1").catch(String);
+    expect(tooLong).toBe("EngineError: start session from a transport file: the engine answered HTTP 414");
+  });
+
   it("fails with the engine's words when it refuses the file", async () => {
     answer({ response: null, error: "failed to analyze content" });
     await expect(new AcestreamClient().startSessionFromFile("http://engine:6878", "QUJD", "p1")).rejects.toThrow(

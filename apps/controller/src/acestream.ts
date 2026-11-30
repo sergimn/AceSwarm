@@ -1,5 +1,5 @@
 import { getstreamParameter, type AceIdKind } from "@aceswarm/shared/ace-id";
-import { requestJson } from "@aceswarm/shared/http";
+import { HttpError, requestJson } from "@aceswarm/shared/http";
 
 /** Error reported by the engine itself (for example "failed to load content"). */
 export class EngineError extends Error {
@@ -107,10 +107,22 @@ export class AcestreamClient {
   /**
    * Starts a playback session from a content's transport file (base64, see `transportFile`), handed
    * to the engine in the request as a `data:` URL. The engine then needs no lookup to find the
-   * content's peers.
+   * content's peers. Any failure is an `EngineError` whose message leaves the request out: it holds
+   * the whole file.
    */
   async startSessionFromFile(baseUrl: string, transportFile: string, playerId: string): Promise<EngineSession> {
-    return this.getstream(baseUrl, "url", `data:application/octet-stream;base64,${transportFile}`, playerId);
+    try {
+      return await this.getstream(baseUrl, "url", `data:application/octet-stream;base64,${transportFile}`, playerId);
+    } catch (error) {
+      if (error instanceof EngineError) {
+        throw error;
+      }
+      const status = error instanceof HttpError ? error.status : undefined;
+      const reason =
+        status === undefined ? "no usable answer from the engine" : `the engine answered HTTP ${String(status)}`;
+      // Not the error itself as the cause: the log would show its request, and the file with it.
+      throw new EngineError(`start session from a transport file: ${reason}`);
+    }
   }
 
   private async getstream(baseUrl: string, parameter: string, value: string, playerId: string): Promise<EngineSession> {

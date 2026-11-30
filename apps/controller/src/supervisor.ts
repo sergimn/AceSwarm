@@ -508,7 +508,7 @@ export class StreamSupervisor {
     // here: the old engine goes once the commit is done, and a poll would hold that up.
     this.stats = undefined;
     this.peers = undefined;
-    await this.record.playback.save(moved.session);
+    await this.record.movedTo(moved.session);
     this.attemptStartedAt = this.now();
     await this.record.persistPath(target);
     if (switchingPath) {

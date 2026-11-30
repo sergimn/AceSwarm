@@ -207,6 +207,15 @@ export class StreamRecord {
   }
 
   /**
+   * The stream plays from `session` now, which a move or a failover opened and video came from: a
+   * start from the kept file before it no longer says anything about the file (see `openSession`).
+   */
+  async movedTo(session: EngineSession): Promise<void> {
+    this.unplayedFileStart = undefined;
+    await this.playback.save(session);
+  }
+
+  /**
    * The playback a previous run of the controller left on the engine, if it can be taken over (see
    * `SavedPlayback.takeOver`). The engine then has the stream's content already.
    */

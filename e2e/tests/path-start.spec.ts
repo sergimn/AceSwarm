@@ -371,7 +371,9 @@ test("a standby of the stream on the VPN starts on the direct path, from that st
     .poll(async () => (await streamById(request, run.vpnId))?.transportFileKeptAt ?? null, { timeout: 60_000 })
     .not.toBeNull();
   const fromFile = await directOpens(request, "opened", "standby", "kept-file");
-  await patchSettings(request, { hotStandby: true });
+  // Without a favourite path for now: the stream has a file, so the direct path is no longer kept
+  // from it, and as the favourite it would move to its standby there once that is stable.
+  await patchSettings(request, { favouritePath: null, hotStandby: true });
   await expect
     .poll(async () => (await standbys(request, run.vpnId)).join(", "), { timeout: 300_000, intervals: [2000] })
     .toBe("direct hot");
@@ -380,6 +382,7 @@ test("a standby of the stream on the VPN starts on the direct path, from that st
 
   await patchSettings(request, { hotStandby: false });
   await expect.poll(async () => standbys(request, run.vpnId), { timeout: 60_000 }).toEqual([]);
+  await patchSettings(request, { favouritePath: "direct" });
   // The streams play on where they were.
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
   const playing = await waitForSteadyPlaying(request, run.playingId);

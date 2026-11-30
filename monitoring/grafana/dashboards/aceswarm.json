@@ -3022,7 +3022,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How long ago an engine session last opened on each path on an engine that had to load its content (aceswarm_path_last_session_open_timestamp_seconds): another session of a content an engine already has opens without the lookup, also where it is blocked. A path no such session opened on since the controller started is not listed.",
+      "description": "How long ago an engine session last opened on each path, by a stream's identifier, on an engine that had to load its content (aceswarm_path_last_session_open_timestamp_seconds): another session of a content an engine already has opens without the lookup, also where it is blocked, and so does one opened from a stream's kept transport file. A path no such session opened on since the controller started is not listed.",
       "gridPos": {
         "h": 8,
         "w": 6,
