@@ -22,6 +22,8 @@ export interface EngineMemory {
   engine: string;
   /** The network path of a shared engine, from its container's label; null for a stream's own engine. */
   sharedPath: string | null;
+  /** The network path a canary engine checks, from its container's label; absent for every other engine. */
+  canaryPath?: string;
   /** Its address on the engines network, which the gateway knows it by; empty when it has none. */
   ip: string;
   usedBytes: number;
@@ -77,14 +79,35 @@ export interface EngineCount {
   own: number;
   /** Engines of a network path that all its streams share. */
   shared: number;
+  /** Canary engines, which check whether sessions start on a network path: one at most. */
+  canary: number;
+}
+
+/** The kind of an engine, from its container's labels. */
+function kindOf(container: ContainerSummary): keyof EngineCount {
+  if (container.Labels["aceswarm.canary"] !== undefined) {
+    return "canary";
+  }
+  return container.Labels["aceswarm.shared-path"] === undefined ? "own" : "shared";
+}
+
+/** Who an engine container is for, from its labels (see `EngineMemory`). */
+function ownerOf(container: ContainerSummary): Pick<EngineMemory, "stream" | "engine" | "sharedPath" | "canaryPath"> {
+  const canaryPath = container.Labels["aceswarm.canary"];
+  return {
+    stream: container.Labels["aceswarm.stream"] ?? "",
+    engine: (container.Names[0] ?? container.Id).replace(/^\//, ""),
+    sharedPath: container.Labels["aceswarm.shared-path"] ?? null,
+    ...(canaryPath !== undefined && { canaryPath }),
+  };
 }
 
 /** Counts the running engines of a container list; paused, restarting or stopped ones don't count. */
 function countRunning(containers: readonly ContainerSummary[]): EngineCount {
-  const count: EngineCount = { own: 0, shared: 0 };
+  const count: EngineCount = { own: 0, shared: 0, canary: 0 };
   for (const container of containers) {
     if (container.State === "running") {
-      count[container.Labels["aceswarm.shared-path"] === undefined ? "own" : "shared"] += 1;
+      count[kindOf(container)] += 1;
     }
   }
   return count;
@@ -152,12 +175,10 @@ export class EngineResourceMonitor {
     const seen = new Set<string>();
     for (const container of containers) {
       seen.add(container.Id);
-      const stream = container.Labels["aceswarm.stream"] ?? "";
-      const engine = (container.Names[0] ?? container.Id).replace(/^\//, "");
-      const sharedPath = container.Labels["aceswarm.shared-path"] ?? null;
+      const owner = ownerOf(container);
       const details = await this.docker.inspectContainer(container.Id);
       if (details !== undefined) {
-        this.checkExit(details, { stream, engine, sharedPath });
+        this.checkExit(details, owner);
       }
       if (container.State !== "running") {
         continue;
@@ -170,7 +191,7 @@ export class EngineResourceMonitor {
       if (engineCacheOnDisk(details?.Config.Env)) {
         // Nothing to estimate: the stream data is in a file, and what the engine uses above its
         // idle memory is not a cache.
-        memory.push({ stream, engine, sharedPath, ip, ...usage, cacheLimitBytes: null, cacheBytes: 0 });
+        memory.push({ ...owner, ip, ...usage, cacheLimitBytes: null, cacheBytes: 0 });
         continue;
       }
       const cacheLimitBytes = engineCacheLimit(details?.Config.Env);
@@ -179,7 +200,7 @@ export class EngineResourceMonitor {
         this.lowestBytes(details, usage.usedBytes),
         cacheLimitBytes,
       );
-      memory.push({ stream, engine, sharedPath, ip, ...usage, cacheLimitBytes, cacheBytes });
+      memory.push({ ...owner, ip, ...usage, cacheLimitBytes, cacheBytes });
     }
     for (const id of this.lastExit.keys()) {
       if (!seen.has(id)) {
@@ -219,7 +240,10 @@ export class EngineResourceMonitor {
    * That is also how a restart or a removal by the controller looks, which the engine manager tells
    * with its reason (see `EngineRuns`): only a run nobody told yet counts here.
    */
-  private checkExit(details: ContainerDetails, owner: Pick<EngineMemory, "stream" | "engine" | "sharedPath">): void {
+  private checkExit(
+    details: ContainerDetails,
+    owner: Pick<EngineMemory, "stream" | "engine" | "sharedPath" | "canaryPath">,
+  ): void {
     const { stream, engine } = owner;
     const { StartedAt: startedAt, FinishedAt: finishedAt, OOMKilled: oomKilled } = details.State;
     const previous = this.lastExit.get(details.Id);

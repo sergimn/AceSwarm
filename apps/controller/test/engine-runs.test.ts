@@ -90,6 +90,13 @@ describe("engineRun", () => {
     });
   });
 
+  it("is a canary engine's by the path it checks, and has none on every other engine", () => {
+    const canary = { ...container({}, { "aceswarm.canary": "direct" }), Name: "/aceswarm-engine-canary-direct" };
+
+    expect(engineRun(canary, NOW)).toMatchObject({ stream: "", sharedPath: null, canaryPath: "direct" });
+    expect(engineRun(container({}, { "aceswarm.stream": "s1" }), NOW)).not.toHaveProperty("canaryPath");
+  });
+
   it("has none for a container that never started", () => {
     expect(engineRun(container({ Running: false, Status: "created", StartedAt: NEVER }, {}), NOW)).toBeUndefined();
   });
@@ -138,6 +145,15 @@ describe("EngineRuns", () => {
     expect(observed).toEqual(["shared idle 3600", "own leftover 3600"]);
     expect(lines[0]).toMatchObject({ kind: "shared", role: "shared", path: "wg:a", stream: "" });
     expect(lines[1]).toMatchObject({ kind: "own", role: "", path: "" });
+  });
+
+  it("counts a canary engine's run as its own kind, on the path it checks", () => {
+    const { runs, observed, lines } = setup();
+
+    runs.end({ ...run, engine: "aceswarm-engine-canary-direct", stream: "", canaryPath: "direct" }, "checked");
+
+    expect(observed).toEqual(["canary checked 3600"]);
+    expect(lines[0]).toMatchObject({ kind: "canary", role: "canary", path: "direct", msg: "engine removed" });
   });
 
   it("counts a run once, and the container's next run again", () => {
@@ -266,5 +282,6 @@ describe("ENGINE_END_REASONS", () => {
       "exited",
     ]);
     expect(ENGINE_END_REASONS.shared).toEqual(["replaced", "idle", "unresponsive", "leftover", "oom-killed", "exited"]);
+    expect(ENGINE_END_REASONS.canary).toEqual(["checked", "leftover", "oom-killed", "exited"]);
   });
 });

@@ -134,6 +134,12 @@ test("an engine that is gone is forgotten: a new one with its name starts over",
   expect(places.resolve([own("e1")], [stopped])).toEqual([{ role: "starting", path: "" }]);
 });
 
+test("a canary engine checks its path, whatever the streams are doing", () => {
+  const { places } = placesWith();
+  const canary = { engine: "aceswarm-engine-canary-wg-a", sharedPath: null, canaryPath: "wg:a" };
+  expect(places.resolve([canary], [])).toEqual([{ role: "canary", path: "wg:a" }]);
+});
+
 test("a shared engine is its path's from its first moment, whatever the streams are doing", () => {
   const { places, clock } = placesWith();
   // Still starting, so no stream names it yet: its container says which path it is of.

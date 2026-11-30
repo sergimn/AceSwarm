@@ -44,7 +44,8 @@ export function formatStartHealth(
   if (path.startHealth === "failing") {
     return lasted === undefined ? "can't start new streams" : `can't start new streams, for ${lasted}`;
   }
-  return lasted === undefined ? "a stream couldn't start here" : `a stream couldn't start here ${lasted} ago`;
+  // Since the first stream that couldn't start here: its next failures don't make it newer.
+  return lasted === undefined ? "may not start new streams" : `may not start new streams, for ${lasted}`;
 }
 
 /** The top bar: how many streams there are, how many play and how many are turned off, and the paths that are up. */

@@ -6,6 +6,8 @@ import type { EnginePlace } from "./engine-places.ts";
 const OWN_REMOVALS = ["moved", "move-failed", "standby-removed", "sharing", "stopped", "leftover"] as const;
 /** Why the controller removed an engine that the streams of a network path share. */
 const SHARED_REMOVALS = ["replaced", "idle", "unresponsive", "leftover"] as const;
+/** Why the controller removed a canary engine (see `PathCanary`). */
+const CANARY_REMOVALS = ["checked", "leftover"] as const;
 /** How an engine's process exited without the controller: the container runtime then starts it again. */
 const EXITS = ["oom-killed", "exited"] as const;
 
@@ -26,29 +28,48 @@ const EXITS = ["oom-killed", "exited"] as const;
  * - idle: no stream used it any more.
  * - unresponsive: it stopped answering.
  *
- * Removed, either kind:
+ * Removed, a canary engine:
+ * - checked: it checked its network path, whatever it found.
+ *
+ * Removed, any kind:
  * - leftover: an engine nothing uses, such as one an earlier run of the controller left behind.
  *
  * Restarted in the container it has, an engine of one stream:
  * - restart: the controller restarted it: a recovery step, a restart by hand, or a standby that
  *   brought no data. (A shared engine is replaced instead.)
  *
- * Exited in the container it has, either kind; the container runtime starts the engine again,
+ * Exited in the container it has, any kind; the container runtime starts the engine again,
  * unless someone stopped it:
  * - oom-killed: the kernel killed it for exceeding its memory limit.
  * - exited: it exited by itself, or was stopped or restarted from outside.
  */
 export type EngineEndReason =
-  (typeof OWN_REMOVALS)[number] | (typeof SHARED_REMOVALS)[number] | "restart" | (typeof EXITS)[number];
+  | (typeof OWN_REMOVALS)[number]
+  | (typeof SHARED_REMOVALS)[number]
+  | (typeof CANARY_REMOVALS)[number]
+  | "restart"
+  | (typeof EXITS)[number];
 
-/** Whether an engine belongs to one stream, or to a network path whose streams share it. */
-export type EngineKind = "own" | "shared";
+/**
+ * Whether an engine belongs to one stream, to a network path whose streams share it, or checks
+ * whether sessions start on a network path (a canary engine).
+ */
+export type EngineKind = "own" | "shared" | "canary";
 
 /** The reasons a run of each kind of engine can end with, which the lifetime histogram starts at zero. */
 export const ENGINE_END_REASONS: Readonly<Record<EngineKind, readonly EngineEndReason[]>> = {
   own: [...OWN_REMOVALS, "restart", ...EXITS],
   shared: [...SHARED_REMOVALS, ...EXITS],
+  canary: [...CANARY_REMOVALS, ...EXITS],
 };
+
+/** The kind of the engine of a run, from its container's labels. */
+function engineKind(run: Pick<EngineRun, "sharedPath" | "canaryPath">): EngineKind {
+  if (run.canaryPath !== undefined) {
+    return "canary";
+  }
+  return run.sharedPath === null ? "own" : "shared";
+}
 
 /** What the log says happened to an engine whose run ended for this reason. */
 function ending(reason: EngineEndReason): string {
@@ -67,6 +88,8 @@ export interface EngineRun {
   stream: string;
   /** The network path of a shared engine; null for a stream's own engine. */
   sharedPath: string | null;
+  /** The network path a canary engine checks; absent for every other engine. */
+  canaryPath?: string;
   /** When the run started (the container's `State.StartedAt`), which also tells its runs apart. */
   startedAt: string;
   /** When the run ended, in milliseconds since the epoch. */
@@ -84,11 +107,13 @@ export function engineRun(details: ContainerDetails, now: number): EngineRun | u
     return undefined;
   }
   const finished = Date.parse(details.State.FinishedAt);
+  const canaryPath = details.Config.Labels["aceswarm.canary"];
   return {
     containerId: details.Id,
     engine: details.Name.replace(/^\//, ""),
     stream: details.Config.Labels["aceswarm.stream"] ?? "",
     sharedPath: details.Config.Labels["aceswarm.shared-path"] ?? null,
+    ...(canaryPath !== undefined && { canaryPath }),
     startedAt: details.State.StartedAt,
     endedAt: details.State.Running || !(finished >= started) ? now : finished,
   };
@@ -196,11 +221,14 @@ export class EngineRuns {
 
   /** What the engine of this run is for, as far as the controller knows. */
   private place(run: EngineRun): EnginePlace | undefined {
+    if (run.canaryPath !== undefined) {
+      return { role: "canary", path: run.canaryPath };
+    }
     return run.sharedPath === null ? this.deps.placeOf(run.engine) : { role: "shared", path: run.sharedPath };
   }
 
   private tell({ run, reason, detail }: Ending, place: EnginePlace | undefined): void {
-    const kind: EngineKind = run.sharedPath === null ? "own" : "shared";
+    const kind = engineKind(run);
     const lifetimeSeconds = Math.max(0, Math.round((run.endedAt - Date.parse(run.startedAt)) / 1000));
     this.deps.observe(kind, reason, lifetimeSeconds);
     this.logger.info(

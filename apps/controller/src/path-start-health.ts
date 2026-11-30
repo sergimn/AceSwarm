@@ -17,6 +17,11 @@ export interface OpenAttempt {
   endedAt: number;
   /** The path the stream plays from as the try ends, or null while it doesn't play. */
   playingOn: string | null;
+  /**
+   * The try settles it: if the content does not load here while the stream loads elsewhere, the
+   * path fails at once, without a second stream. A canary engine's last try is (see `PathCanary`).
+   */
+  decisive?: boolean;
 }
 
 export interface StartHealth {
@@ -49,6 +54,7 @@ interface Failure {
   stream: string;
   path: string;
   at: number;
+  decisive: boolean;
 }
 
 interface PathLedger {
@@ -67,10 +73,11 @@ interface PathLedger {
 
 const OK: StartHealth = { state: "ok", since: null, reason: null };
 
-const REASONS: Record<Exclude<StartHealthState, "ok">, string> = {
+const REASONS = {
   suspect: "one stream could not load its content here, while it loads on another path",
   failing: "several streams could not load their content here, while they load on other paths",
-};
+  checked: "a canary engine could not load a stream's content here, while it loads on another path",
+} as const;
 
 /**
  * Whether sessions start on each network path, from every try to open one there, of any stream
@@ -81,7 +88,8 @@ const REASONS: Record<Exclude<StartHealthState, "ok">, string> = {
  * the same stream loads on another path: it plays from one as the try ends, or it opened a session
  * on one within the window before or after. A stream whose source is gone fails on every path, and
  * that is not the path's doing. One such stream makes the path `suspect`; two of them within the
- * window make it `failing`. A session that opens on the path makes it `ok` again, from any state.
+ * window make it `failing`, and so does a decisive try (a canary engine's). A session that opens on
+ * the path makes it `ok` again, from any state.
  * Nothing counts while the gateway says the path is down, and a path that comes back up starts `ok`.
  */
 export class PathStartHealth {
@@ -151,7 +159,7 @@ export class PathStartHealth {
     if (ledger.down || attempt.startedAt < ledger.upSince) {
       return;
     }
-    const failure = { stream, path, at };
+    const failure = { stream, path, at, decisive: attempt.decisive === true };
     if (this.loadsElsewhere(attempt)) {
       this.blame(failure);
     } else {
@@ -208,25 +216,38 @@ export class PathStartHealth {
         ledger.blamed.delete(stream);
       }
     }
-    const state = ledger.blamed.size > 1 || ledger.state === "failing" ? "failing" : "suspect";
-    this.set(failure.path, ledger, state, failure.at, `stream ${failure.stream} could not load its content here`);
+    const several = ledger.blamed.size > 1;
+    const state = several || failure.decisive || ledger.state === "failing" ? "failing" : "suspect";
+    let reason: string = REASONS.suspect;
+    if (state === "failing") {
+      reason = failure.decisive && !several ? REASONS.checked : REASONS.failing;
+    }
+    const why = `stream ${failure.stream} could not load its content here${failure.decisive ? " (canary)" : ""}`;
+    this.set(failure.path, ledger, state, failure.at, why, reason);
   }
 
   /** Drops what is held against a path, which is `ok` again. */
   private clear(path: string, ledger: PathLedger, now: number, why: string): void {
     this.held = this.held.filter((failure) => failure.path !== path);
-    this.set(path, ledger, "ok", now, why);
+    this.set(path, ledger, "ok", now, why, null);
     ledger.blamed.clear();
   }
 
-  private set(path: string, ledger: PathLedger, state: StartHealthState, now: number, why: string): void {
+  private set(
+    path: string,
+    ledger: PathLedger,
+    state: StartHealthState,
+    now: number,
+    why: string,
+    reason: string | null,
+  ): void {
     if (ledger.state === state) {
       return;
     }
     const change = { path, from: ledger.state, to: state, why, streams: ledger.blamed.keys().toArray() };
     ledger.state = state;
     ledger.since = now;
-    ledger.reason = state === "ok" ? null : REASONS[state];
+    ledger.reason = reason;
     this.onChange?.(change);
   }
 

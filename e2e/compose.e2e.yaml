@@ -18,6 +18,9 @@ services:
       STALE_SOURCE_RETRY_SECONDS: "10"
       # Stickiness then comes only from a healthy stream never moving, which the tests check.
       PATH_MIN_DWELL_SECONDS: "0"
+      # The canary checks a path that may not start streams soon, and again soon (path-start.spec.ts).
+      PATH_CANARY_DELAY_SECONDS: "15"
+      PATH_CANARY_MAX_WAIT_SECONDS: "60"
     ports: !override
       - 127.0.0.1:${E2E_HTTP_PORT:-18080}:8080
 

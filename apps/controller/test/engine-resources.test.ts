@@ -15,6 +15,8 @@ interface FakeEngine {
   stream: string;
   /** Set for a path's shared engine, which has no stream label. */
   sharedPath?: string;
+  /** Set for a canary engine, which has no stream label either. */
+  canaryPath?: string;
   /** The container state when it is neither running nor exited, such as paused. */
   state?: string;
   running: boolean;
@@ -42,6 +44,15 @@ function engine(id: string, stream: string, usedMb: number): FakeEngine {
   };
 }
 
+function labelsOf(entry: FakeEngine): Record<string, string> {
+  if (entry.canaryPath !== undefined) {
+    return { "aceswarm.canary": entry.canaryPath };
+  }
+  return entry.sharedPath === undefined
+    ? { "aceswarm.stream": entry.stream }
+    : { "aceswarm.shared-path": entry.sharedPath };
+}
+
 /** Answers the three Docker calls the monitor makes from a list of fake engines. */
 function fakeDocker(engines: FakeEngine[]): DockerClient {
   const fake = {
@@ -51,10 +62,7 @@ function fakeDocker(engines: FakeEngine[]): DockerClient {
           Id: entry.id,
           Names: [`/aceswarm-engine-${entry.stream}-1`],
           State: entry.state ?? (entry.running ? "running" : "exited"),
-          Labels:
-            entry.sharedPath === undefined
-              ? { "aceswarm.stream": entry.stream }
-              : { "aceswarm.shared-path": entry.sharedPath },
+          Labels: labelsOf(entry),
         })),
       ),
     inspectContainer: (id: string): Promise<ContainerDetails | undefined> => {
@@ -368,27 +376,29 @@ describe("EngineResourceMonitor", () => {
     expect(kept).toEqual([["a", "b"], ["a"]]);
   });
 
-  it("counts the running engines, own and shared, from the last sample", async () => {
+  it("counts the running engines, own, shared and canary, from the last sample", async () => {
     const shared = { ...engine("d", "", 200), sharedPath: "wg:vpn" };
+    const canary = { ...engine("g", "", 150), canaryPath: "direct" };
     const restarting = { ...engine("e", "", 0), sharedPath: "direct", state: "restarting" };
     const paused = { ...engine("f", "s4", 100), state: "paused" };
     const stopped = { ...engine("c", "s3", 10), running: false };
-    const engines = [engine("a", "s1", 300), engine("b", "s1", 200), shared, restarting, paused, stopped];
+    const engines = [engine("a", "s1", 300), engine("b", "s1", 200), shared, canary, restarting, paused, stopped];
     const { monitor } = setup(engines);
     expect(monitor.running()).toBeUndefined();
 
     await monitor.sample();
-    expect(monitor.running()).toEqual({ own: 2, shared: 1 });
-    // A shared engine says which path it is of; an engine of a stream has none.
-    expect(monitor.latest().map(({ stream, sharedPath }) => [stream, sharedPath])).toEqual([
-      ["s1", null],
-      ["s1", null],
-      ["", "wg:vpn"],
+    expect(monitor.running()).toEqual({ own: 2, shared: 1, canary: 1 });
+    // A shared engine says which path it is of, and so does a canary engine; an engine of a stream has none.
+    expect(monitor.latest().map(({ stream, sharedPath, canaryPath }) => [stream, sharedPath, canaryPath])).toEqual([
+      ["s1", null, undefined],
+      ["s1", null, undefined],
+      ["", "wg:vpn", undefined],
+      ["", null, "direct"],
     ]);
 
-    engines.splice(0, 3);
+    engines.splice(0, 4);
     await monitor.sample();
-    expect(monitor.running()).toEqual({ own: 0, shared: 0 });
+    expect(monitor.running()).toEqual({ own: 0, shared: 0, canary: 0 });
   });
 
   it("drops the count when it can't list the engines, rather than keep an old one", async () => {
@@ -399,13 +409,13 @@ describe("EngineResourceMonitor", () => {
       createLogger("test", "silent"),
     );
     await monitor.sample();
-    expect(monitor.running()).toEqual({ own: 1, shared: 0 });
+    expect(monitor.running()).toEqual({ own: 1, shared: 0, canary: 0 });
 
     vi.spyOn(docker, "listContainers").mockRejectedValueOnce(new Error("socket proxy down"));
     await expect(monitor.sample()).rejects.toThrow("socket proxy down");
     expect(monitor.running()).toBeUndefined();
 
     await monitor.sample();
-    expect(monitor.running()).toEqual({ own: 1, shared: 0 });
+    expect(monitor.running()).toEqual({ own: 1, shared: 0, canary: 0 });
   });
 });

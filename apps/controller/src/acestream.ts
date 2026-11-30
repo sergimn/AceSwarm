@@ -9,6 +9,19 @@ export class EngineError extends Error {
   }
 }
 
+/**
+ * The engine refused every kind of id it was asked for: the message is the last refusal's, and
+ * `refusals` has them all, in the order the kinds were tried.
+ */
+export class SessionRefusedError extends EngineError {
+  readonly refusals: readonly string[];
+
+  constructor(refusals: readonly string[]) {
+    super(refusals.at(-1) ?? "start session: refused");
+    this.refusals = refusals;
+  }
+}
+
 export interface EngineSession {
   playbackUrl: string;
   statUrl: string;

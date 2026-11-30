@@ -131,6 +131,14 @@ const schema = z
      */
     MAX_KEPT_ENGINES: envInt(2),
     /**
+     * A network path that may not start streams (one stream could not load its content there while
+     * it loads elsewhere) is checked by a canary engine of its own once it has been so for this
+     * long, and a path that still doesn't start streams again after a wait that doubles each time,
+     * up to PATH_CANARY_MAX_WAIT_SECONDS. 0 turns the canary off.
+     */
+    PATH_CANARY_DELAY_SECONDS: envInt(60),
+    PATH_CANARY_MAX_WAIT_SECONDS: z.coerce.number().int().min(1).default(600),
+    /**
      * Hot standby (a switch in the UI, on by default) keeps an engine on every other path that
      * already pulls each stream. This limits how many other paths each stream keeps one on, best
      * first; 0 means all of them.

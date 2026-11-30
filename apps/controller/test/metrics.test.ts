@@ -23,7 +23,7 @@ test("every scrape shows the current values, not the previous scrape's", async (
 
   viewers = [{ viewer: "0123456789abcdef", stream: "s1", device: "Chrome on TV", since: "2026-11-05T19:00:00.000Z" }];
   shared = [{ path: "direct", engine: "aceswarm-engine-shared-direct-1", streams: 2, standbys: 0, retiring: false }];
-  engines = { own: 3, shared: 0 };
+  engines = { own: 3, shared: 0, canary: 0 };
   const scrape = await registry.metrics();
   expect(scrape).toContain('aceswarm_viewer_watching{viewer="0123456789abcdef",device="Chrome on TV",stream="s1"} 1');
   expect(scrape).toContain(
@@ -31,13 +31,15 @@ test("every scrape shows the current values, not the previous scrape's", async (
   );
   expect(scrape).toContain('aceswarm_engines{kind="own"} 3');
   expect(scrape).toContain('aceswarm_engines{kind="shared"} 0');
+  expect(scrape).toContain('aceswarm_engines{kind="canary"} 0');
 
   viewers = [];
-  engines = { own: 1, shared: 1 };
+  engines = { own: 1, shared: 1, canary: 1 };
   const last = await registry.metrics();
   expect(last).not.toContain("aceswarm_viewer_watching{");
   expect(last).toContain('aceswarm_engines{kind="own"} 1');
   expect(last).toContain('aceswarm_engines{kind="shared"} 1');
+  expect(last).toContain('aceswarm_engines{kind="canary"} 1');
 });
 
 test("exports each engine's estimated cache, its cap when it has one, and peers we upload to", async () => {
@@ -586,13 +588,14 @@ test("counts how long engines ran by kind and reason, with every reason there fr
     'aceswarm_engine_lifetime_seconds_count{kind="own",reason="oom-killed"} 0',
     'aceswarm_engine_lifetime_seconds_count{kind="shared",reason="replaced"} 0',
     'aceswarm_engine_lifetime_seconds_count{kind="shared",reason="exited"} 0',
+    'aceswarm_engine_lifetime_seconds_count{kind="canary",reason="checked"} 0',
     'aceswarm_engine_lifetime_seconds_bucket{le="30",kind="own",reason="move-failed"} 0',
   ]) {
     expect(before).toContain(series);
   }
   // Only a stream's own engine restarts in its container.
   expect(before).not.toContain('kind="shared",reason="restart"');
-  expect(before.match(/^aceswarm_engine_lifetime_seconds_count/gm)).toHaveLength(15);
+  expect(before.match(/^aceswarm_engine_lifetime_seconds_count/gm)).toHaveLength(19);
 
   metrics.engineLifetime.observe({ kind: "own", reason: "moved" }, 45);
   metrics.engineLifetime.observe({ kind: "own", reason: "moved" }, 7200);

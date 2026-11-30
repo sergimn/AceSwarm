@@ -626,7 +626,7 @@ export class StreamSupervisor {
    * (see `SavedPlayback`): nothing starts then, and health counts from when its ffmpeg started.
    */
   private async startPlayback(engine: EngineHandle): Promise<void> {
-    const running = await this.record.playback.takeOver(engine, this.now());
+    const running = await this.record.takeOver(engine, this.now());
     const session = running?.session ?? (await this.record.openSession(engine, "stream"));
     this.session = session;
     this.attemptStartedAt = running?.startedAt ?? this.now();
