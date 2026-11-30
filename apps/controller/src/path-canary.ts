@@ -58,14 +58,21 @@ export interface PathCanaryDeps {
   now?: () => number;
 }
 
-/** When a path that doesn't start streams is checked next, and how long the wait after that is. */
+/**
+ * When a path that doesn't start streams is checked next, how long the wait after that is, and how
+ * many checks in a row ended in an `error`.
+ */
 interface Due {
   at: number;
   waitMs: number;
+  errors: number;
 }
 
 /** How many streams one check tries at most: as many as make a path `failing` (see `PathStartHealth`). */
 const STREAMS_PER_CHECK = 2;
+
+/** Checks of a path in a row that end in an `error` before it is no longer one the canary checks (see `canCheck`). */
+const ERRORS_IN_A_ROW = 3;
 
 /**
  * Checks, with an engine of its own, whether sessions start on a network path that the count of
@@ -122,12 +129,14 @@ export class PathCanary {
 
   /**
    * Whether the path, while it doesn't start streams, gets checked: a stream played on another path
-   * at the last read of the paths, to check it with. Only then are new sessions kept off a path
-   * that can't start streams (see `StreamPaths.avoided`): nothing else would find that it works
-   * again, as no stream tries it.
+   * at the last read of the paths, to check it with, and its last checks did not all end in an
+   * `error` (an engine that doesn't start, say). Only then are new sessions kept off a path that
+   * can't start streams (see `StreamPaths.avoided`): nothing else would find that it works again,
+   * as no stream tries it.
    */
   canCheck(path: string): boolean {
-    return this.playingPaths.values().some((playing) => playing !== path);
+    const errors = this.due.get(path)?.errors ?? 0;
+    return errors < ERRORS_IN_A_ROW && this.playingPaths.values().some((playing) => playing !== path);
   }
 
   /**
@@ -147,7 +156,7 @@ export class PathCanary {
     }
     for (const path of candidates) {
       if (!this.due.has(path.id)) {
-        this.due.set(path.id, { at: now + this.deps.delayMs, waitMs: this.deps.delayMs });
+        this.due.set(path.id, { at: now + this.deps.delayMs, waitMs: this.deps.delayMs, errors: 0 });
         this.countFromZero(path.id);
       }
     }
@@ -298,6 +307,7 @@ export class PathCanary {
       this.due.delete(path);
       return;
     }
+    due.errors = result === "error" ? due.errors + 1 : 0;
     due.waitMs = Math.min(due.waitMs * 2, this.deps.maxWaitMs);
     due.at = this.now() + due.waitMs;
   }

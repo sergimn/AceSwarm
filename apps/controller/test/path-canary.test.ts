@@ -361,6 +361,27 @@ describe("PathCanary", () => {
     expect(setup.canary.canCheck("direct")).toBe(true);
   });
 
+  it("no longer can check a path whose last three checks ended in an error, until one gives a result", async () => {
+    const setup = rig();
+    await directSuspect(setup);
+    await tickAt(setup, 0);
+    expect(setup.canary.canCheck("direct")).toBe(true);
+    setup.engineStarts.ok = false;
+    // The first check after a minute, the next ones after waits that double up to four minutes.
+    for (const wait of [MINUTE, 2 * MINUTE, 4 * MINUTE]) {
+      expect(setup.canary.canCheck("direct")).toBe(true);
+      await tickAt(setup, wait);
+    }
+    expect(setup.calls.filter((call) => call.startsWith("create "))).toHaveLength(3);
+    // Streams try the path themselves now, rather than be kept off it with nothing to clear it.
+    expect(setup.canary.canCheck("direct")).toBe(false);
+    setup.engineStarts.ok = true;
+    setup.answers.set(content("a"), "load-failed");
+    await tickAt(setup, 4 * MINUTE);
+    expect(direct(setup)).toBe("failing");
+    expect(setup.canary.canCheck("direct")).toBe(true);
+  });
+
   it("counts another failure of the engine as an error, which says nothing about the path", async () => {
     const setup = rig();
     await directSuspect(setup);

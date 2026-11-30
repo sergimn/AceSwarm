@@ -42,12 +42,12 @@ export class StreamStandbys {
   /** Standbys that went and are not removed yet (some wait for their start to end). */
   private readonly leaving = new Set<StandbyEngine>();
   /**
-   * Failed standbys per path, when the path may get a new one, why the last one failed, and whether
-   * the path could not start streams since (`forgetPathRetries`).
+   * Failed standbys per path, when the path may get a new one, why the last one failed, whether the
+   * path could not start streams since, and whether that already gave it a round (`forgetPathRetries`).
    */
   private readonly pathRetries = new Map<
     string,
-    { failures: number; retryAt: number; reason: string; wasFailing?: boolean }
+    { failures: number; retryAt: number; reason: string; wasFailing?: boolean; revived?: boolean }
   >();
   /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
   private wanted = false;
@@ -424,21 +424,19 @@ export class StreamStandbys {
   }
 
   /**
-   * A path that went down, or a stream that moved, gives every path a new chance. So does making a
-   * path the favourite, for that path, unless it can't start streams: the favourite is left out
-   * while new sessions are kept off it, and is no new favourite when it is back.
+   * A path that went down, or a stream that moved, gives every path a new chance. So does making
+   * another path the favourite, for that path: a favourite that was left out for a while (down, or
+   * kept off while it can't start streams) is no new one when it is back.
    *
    * A path that could not start streams (`failing`, see `PathStartHealth`) after its standbys
-   * failed gets its next round at once when it can again: they may have failed for that. Only the
-   * next round, with the failures it had: one stream's content may not load there whatever the
-   * path's state says, and its standbys would otherwise start over each time the state changes.
+   * failed gets its next round at once when it can again, once: they may have failed for that. Not
+   * more, and not more rounds: one stream's content may not load there whatever the path's state
+   * says, and the standbys' own failures can change it.
    */
   private forgetPathRetries(context: StandbyContext): void {
-    if (context.favourite !== this.lastFavourite) {
+    if (context.favourite !== undefined && context.favourite !== this.lastFavourite) {
       this.lastFavourite = context.favourite;
-      if (context.favourite !== undefined && context.startHealth?.(context.favourite) !== "failing") {
-        this.pathRetries.delete(context.favourite);
-      }
+      this.pathRetries.delete(context.favourite);
     }
     if (context.current !== this.lastCurrent) {
       this.lastCurrent = context.current;
@@ -450,8 +448,8 @@ export class StreamStandbys {
         this.pathRetries.delete(path);
       } else if (context.startHealth?.(path) === "failing") {
         retry.wasFailing = true;
-      } else if (retry.wasFailing === true) {
-        retry.wasFailing = false;
+      } else if (retry.wasFailing === true && retry.revived !== true) {
+        retry.revived = true;
         retry.retryAt = 0;
       }
     }
@@ -523,8 +521,9 @@ export class StreamStandbys {
       failures,
       retryAt: done ? Infinity : this.retryAfter(failures),
       reason: shown,
-      // The path could not start streams, as `forgetPathRetries` last saw.
+      // What `forgetPathRetries` saw of the path's state, and did for it.
       wasFailing: previous?.wasFailing === true,
+      revived: previous?.revived === true,
     });
     if (done) {
       this.logger.warn({ path: standby.path }, "no new standby on the path until it goes down or the stream moves");

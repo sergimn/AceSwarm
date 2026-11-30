@@ -167,12 +167,12 @@ function canaryEngines(): string[] {
 /**
  * Waits until the direct path's start health is `state`, and returns the path. A check takes the
  * canary engine's start and one or two tries to open a session (up to about 45 s each), after the
- * wait before it (60 s at most here): about three minutes at worst, with a check in progress when
- * the state can change. Four minutes leave room for slow engine starts.
+ * wait before it (60 s at most here): three and a half minutes at worst, with a check in progress
+ * when the state can change. Five minutes leave room for slow engine starts.
  */
 async function directBecomes(request: APIRequestContext, state: string): Promise<PathView> {
   await expect
-    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 240_000, intervals: [2000] })
+    .poll(async () => (await pathView(request, "direct"))?.startHealth, { timeout: 300_000, intervals: [2000] })
     .toBe(state);
   return (await pathView(request, "direct"))!;
 }
@@ -280,7 +280,7 @@ test("the stream that played on the direct path before the block plays on there,
 test("a canary engine can't load the VPN stream's content on the direct path either, so the path can't start streams", async ({
   request,
 }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(420_000);
   // PATH_CANARY_DELAY_SECONDS (compose.e2e.yaml) after the path became suspect, a canary engine of
   // the controller's own starts on the direct path, and opens a session of the stream that plays on
   // the VPN, with the kind of id its engine took. The engine gives up on it after about 45 s. The
