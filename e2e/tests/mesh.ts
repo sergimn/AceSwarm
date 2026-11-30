@@ -85,9 +85,9 @@ function iptables(args: string[], options: { stdio?: "ignore" } = {}): void {
 }
 
 /** Adds or removes a DROP rule for traffic this runner's containers forward. */
-function setForwardDrop(match: string[], drop: boolean): void {
+function setForwardDrop(match: string[], drop: boolean, target: string[] = ["DROP"]): void {
   const chain = PODMAN ? "FORWARD" : "DOCKER-USER";
-  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", "DROP"];
+  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", ...target];
   const present = (): boolean => {
     try {
       iptables(["-C", ...rule], { stdio: "ignore" });
@@ -169,10 +169,15 @@ export function setVpnServerUnreachable(unreachable: boolean): void {
  * Experiment (never merged): drops the TCP that leaves the gateway's own network for anything
  * outside the mesh, like a connection that blocks Acestream's lookup servers. Only the direct path
  * goes out that way as TCP: a tunnel is UDP to the WireGuard server, inside the mesh, and the
- * broadcasts and their tracker are inside the mesh too.
+ * broadcasts and their tracker are inside the mesh too. "reject" answers each connection with a
+ * TCP reset instead, so the engine learns at once that the server cannot be reached.
  */
-export function setLookupBlocked(gatewayEgressIp: string, blocked: boolean): void {
-  setForwardDrop(["-s", `${gatewayEgressIp}/32`, "!", "-d", "192.0.2.0/24", "-p", "tcp"], blocked);
+export function setLookupBlocked(gatewayEgressIp: string, blocked: boolean, how: "drop" | "reject" = "drop"): void {
+  setForwardDrop(
+    ["-s", `${gatewayEgressIp}/32`, "!", "-d", "192.0.2.0/24", "-p", "tcp"],
+    blocked,
+    how === "drop" ? ["DROP"] : ["REJECT", "--reject-with", "tcp-reset"],
+  );
 }
 
 /** Fetches the stream's full-quality HLS playlist and its newest segment. */
