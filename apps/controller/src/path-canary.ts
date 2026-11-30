@@ -98,6 +98,8 @@ export class PathCanary {
   private assignment: PathAssignment | undefined;
   /** Moves the first stream a check tries, so that one stream doesn't stand for every check. */
   private turn = 0;
+  /** The paths whose canary engine could not be removed: it is removed again before the next check. */
+  private readonly unremoved = new Set<string>();
 
   constructor(deps: PathCanaryDeps) {
     this.deps = deps;
@@ -136,6 +138,13 @@ export class PathCanary {
       }
     }
     if (this.running !== undefined) {
+      return;
+    }
+    if (this.unremoved.size > 0) {
+      // A canary engine holds an engine's memory, and the check of a path that is ok now won't come.
+      this.running = this.removeUnremoved().finally(() => {
+        this.running = undefined;
+      });
       return;
     }
     const next = this.due
@@ -233,7 +242,10 @@ export class PathCanary {
     await this.deps.gateway.assign({ ip, path });
   }
 
-  /** Removes the canary engine and its path at the gateway; also one that never answered. */
+  /**
+   * Removes the canary engine and its path at the gateway; also one that never answered. An engine
+   * that can't be removed now is removed again at the next read of the paths.
+   */
   private async removeEngine(path: string): Promise<void> {
     const assignment = this.assignment;
     this.assignment = undefined;
@@ -241,11 +253,22 @@ export class PathCanary {
       await this.deps.gateway.unassign(assignment.ip).catch(() => undefined);
     }
     const name = this.deps.engines.canaryName(path);
-    await this.deps.engines
-      .remove({ containerId: name, name }, "checked", "it checked its path")
-      .catch((error: unknown) => {
-        this.logger.warn({ err: error, engine: name }, "could not remove the canary engine");
-      });
+    try {
+      await this.deps.engines.remove({ containerId: name, name }, "checked", "it checked its path");
+      this.unremoved.delete(path);
+    } catch (error) {
+      // Once, rather than at every read of the paths while the engines can't be reached.
+      if (!this.unremoved.has(path)) {
+        this.logger.warn({ err: error, engine: name }, "could not remove the canary engine; trying again");
+      }
+      this.unremoved.add(path);
+    }
+  }
+
+  private async removeUnremoved(): Promise<void> {
+    for (const path of this.unremoved) {
+      await this.removeEngine(path);
+    }
   }
 
   /** Counts the check, and sets when the path is checked next, unless it starts streams now. */
