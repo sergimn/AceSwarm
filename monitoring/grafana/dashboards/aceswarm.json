@@ -2834,6 +2834,241 @@
     },
     {
       "type": "row",
+      "title": "Can each path start streams?",
+      "id": 60,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 205
+      },
+      "panels": []
+    },
+    {
+      "type": "state-timeline",
+      "title": "Start health",
+      "id": 61,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whether new sessions open on each network path, as the controller finds from every try to open one there (aceswarm_path_start_health). Suspect: one stream could not load its content there while it loads on another path. Can't start streams: several could. A path can be up in \"Path status\" and still not start streams, as when the engines' content lookup is blocked on it: streams already playing there play on. No value while the path is down.",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 206
+      },
+      "targets": [
+        {
+          "expr": "max by (path) (aceswarm_path_start_health{state=\"suspect\"} + ignoring (state) 2 * aceswarm_path_start_health{state=\"failing\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Starts streams",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "Suspect",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "Can't start streams",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Session opens per hour",
+      "id": 62,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Tries to open an engine session on each path in the hour before each point, of any stream and for any purpose (a start or restart, a standby, a move), by result: opened, load-failed (the engine could not load the content) or other (the engine did not answer in time, say). A path with only failed tries cannot start streams; a path with none was not tried.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "sum by (path, result) (increase(aceswarm_path_session_opens_total[1h]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}: {{result}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "bargauge",
+      "title": "Failed session opens in range",
+      "id": 63,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The share of the tries to open a session on each path, over the dashboard's range, in which the engine could not load the content. A path nothing tried is not listed.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "sum by (path) (increase(aceswarm_path_session_opens_total{result=\"load-failed\"}[$__range])) / sum by (path) (increase(aceswarm_path_session_opens_total[$__range]))",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.1
+              },
+              {
+                "color": "red",
+                "value": 0.5
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Since a session last opened",
+      "id": 64,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long ago an engine session last opened on each path (aceswarm_path_last_session_open_timestamp_seconds). A path no session opened on since the controller started is not listed.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "time() - max by (path) (aceswarm_path_last_session_open_timestamp_seconds)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "row",
       "title": "Logs",
       "id": 24,
       "collapsed": false,
@@ -2841,7 +3076,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 220
       },
       "panels": []
     },
@@ -2857,7 +3092,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 221
       },
       "targets": [
         {
@@ -2891,7 +3126,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 216
+        "y": 231
       },
       "targets": [
         {

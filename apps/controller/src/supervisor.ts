@@ -94,7 +94,7 @@ export class StreamSupervisor {
       setState: this.setState,
       steps: this.steps,
       commit: async (moved, path) => this.commitMove(moved, path, true),
-      openSession: async (baseUrl) => this.record.openSession(baseUrl),
+      openSession: async (engine) => this.record.openSession(engine, "standby"),
     });
   }
 
@@ -589,7 +589,7 @@ export class StreamSupervisor {
       handover: options.handover
         ? { timeoutMs, pollMs, now: this.now, sleep: this.sleep, starting: this.steps.handingOver }
         : undefined,
-      openSession: async (baseUrl) => this.record.openSession(baseUrl),
+      openSession: async (engine) => this.record.openSession(engine, "move"),
       commit: async (moved) => {
         await this.commitMove(moved, target, options.switchingPath);
       },
@@ -627,7 +627,7 @@ export class StreamSupervisor {
    */
   private async startPlayback(engine: EngineHandle): Promise<void> {
     const running = await this.record.playback.takeOver(engine, this.now());
-    const session = running?.session ?? (await this.record.openSession(engine.baseUrl));
+    const session = running?.session ?? (await this.record.openSession(engine, "stream"));
     this.session = session;
     this.attemptStartedAt = running?.startedAt ?? this.now();
     this.stats = running?.stats;

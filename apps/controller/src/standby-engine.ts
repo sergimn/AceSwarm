@@ -21,7 +21,8 @@ export interface StandbyEngineDeps {
   now: () => number;
 }
 
-export type OpenSession = (baseUrl: string) => Promise<EngineSession>;
+/** Opens a session of the stream on an engine (see `StreamRecord.openSession`). */
+export type OpenSession = (engine: EngineHandle) => Promise<EngineSession>;
 
 /**
  * How old the last data of a stable standby may be when the stream moves to it (see `isStable`).
@@ -162,7 +163,7 @@ export class StandbyEngine {
       return;
     }
     try {
-      this.session = await openSession(engine.baseUrl);
+      this.session = await openSession(engine);
     } catch (error) {
       if (!this.shared && !(await this.answers(engine))) {
         await this.forgetOwnEngine(engine.containerId, "it does not answer");
