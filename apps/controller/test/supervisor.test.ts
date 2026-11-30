@@ -555,7 +555,8 @@ test("keeps the transport file of what it plays, from the engine it plays from",
   expect(fake.transportFileAsks).toEqual([{ baseUrl: engine.baseUrl, infohash }]);
   expect(fake.saved().transportFile).toMatchObject({ infohash, data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" });
 
-  // It has it now: the next polls ask for nothing.
+  // The stream has it now: it shows, and the next polls ask for nothing.
+  expect(fake.instance.view().transportFileKeptAt).toBe(fake.saved().transportFile?.keptAt);
   await fake.instance.tick();
   await setImmediate();
   expect(fake.transportFileAsks).toHaveLength(1);

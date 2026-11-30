@@ -58,7 +58,7 @@ interface RawStats {
   speed_up?: number;
   downloaded?: number;
   uploaded?: number;
-  infohash?: string;
+  infohash?: unknown;
 }
 
 /** What `get_media_files` answers: `result` when it worked, `error` alone when it did not. */
@@ -70,8 +70,8 @@ interface MediaFiles {
 const INFOHASH = /^[0-9a-f]{40}$/;
 
 /** The stat answer's infohash, when it has a well-formed one. */
-function infohashOf(value: string | undefined): { infohash?: string } {
-  const infohash = value?.toLowerCase();
+function infohashOf(value: unknown): { infohash?: string } {
+  const infohash = typeof value === "string" ? value.toLowerCase() : undefined;
   return infohash !== undefined && INFOHASH.test(infohash) ? { infohash } : {};
 }
 

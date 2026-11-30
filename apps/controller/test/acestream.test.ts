@@ -50,9 +50,10 @@ describe("AcestreamClient.stats, the infohash", () => {
     });
   });
 
-  it("leaves out one that isn't 40 hex characters", async () => {
-    answer({ response: { status: "dl", infohash: "not-an-infohash" }, error: null });
+  it.each(["not-an-infohash", 12_345, null])("leaves out one that isn't 40 hex characters: %j", async (infohash) => {
+    answer({ response: { status: "dl", infohash }, error: null });
     const stats = await new AcestreamClient().stats("http://engine/stat");
+    expect(stats).toMatchObject({ status: "dl" });
     expect(stats).not.toHaveProperty("infohash");
   });
 });
