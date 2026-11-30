@@ -498,6 +498,9 @@ const LOOK_MODELS = [
   ["the pipeline looks every second, and a player asks every two", 1, 2],
 ] as const;
 
+/** How late the stream came back from its first pause and how long its second pause lasts, in seconds: the cases of the test of all it delivers at once. */
+const AT_ONCE_CASES = [17, 30].flatMap((behind) => [6, 8, 10, 12].map((pause) => ({ behind, pause })));
+
 /**
  * Notes in `listedAt` when each entry of `listed` was first listed, at `now`, and returns `now` if
  * one of the stream's segments is listed for the first time right behind the slate after `after`.
@@ -1612,39 +1615,41 @@ describe("ExternalPlaylist", () => {
     }
   });
 
-  it("waits for all a stream that is behind delivers at once after a pause, and lists the newest of it", () => {
-    // The stream stops at 20 and comes back 17 or 30 seconds late, and stays so. At 99 the engine
-    // sends nothing for 6 to 12 seconds, and then all the stream is behind at once: ffmpeg writes it
-    // at 7 to 15 times real time, or as it comes in lots of 9 seconds 1 to 3 seconds apart, or 9
-    // seconds of it and the rest 1 to 4 seconds later at 3 or 13 times real time, and then in its
-    // own time.
-    const ways: AtOnce[] = [];
-    for (const behind of [17, 30]) {
-      for (const pause of [6, 8, 10, 12]) {
-        ways.push(
-          ...[7, 9, 11, 13, 15].map((rate) => ({ behind, pause, rate })),
-          ...[1, 1.5, 2, 2.5, 3].map((gap) => ({ behind, pause, rate: 0, lot: 9, gap })),
-          ...[3, 13].flatMap((rate) => [1, 2, 3, 4].map((after) => ({ behind, pause, rate, first: 9, after }))),
-        );
+  // One test for each time the stream came back late and each pause. Together they take about 1.5
+  // seconds of processor time, so one test for all of them ran out of the 5 seconds a test gets on
+  // a runner a few times slower. Each of these takes a fifth of a second, and a failure names its
+  // case.
+  it.each(AT_ONCE_CASES)(
+    "waits for all a stream that is behind delivers at once after a pause, and lists the newest of it: $behind s late, a pause of $pause s",
+    ({ behind, pause }) => {
+      // The stream stops at 20 and comes back `behind` (17 or 30) seconds late, and stays so. At 99
+      // the engine sends nothing for `pause` (6 to 12) seconds, and then all the stream is behind at
+      // once: ffmpeg writes it at 7 to 15 times real time, or as it comes in lots of 9 seconds 1 to
+      // 3 seconds apart, or 9 seconds of it and the rest 1 to 4 seconds later at 3 or 13 times real
+      // time, and then in its own time.
+      const ways: AtOnce[] = [
+        ...[7, 9, 11, 13, 15].map((rate) => ({ behind, pause, rate })),
+        ...[1, 1.5, 2, 2.5, 3].map((gap) => ({ behind, pause, rate: 0, lot: 9, gap })),
+        ...[3, 13].flatMap((rate) => [1, 2, 3, 4].map((after) => ({ behind, pause, rate, first: 9, after }))),
+      ];
+      for (const how of ways) {
+        for (const [model, looks, asks] of LOOK_MODELS) {
+          const name = `${JSON.stringify(how)}, ${model}`;
+          const { writes, listedAt, backs } = playedAtOnce(how, looks, asks);
+          // The newest of what the stream delivers faster than in real time: later than its own time.
+          const lastOfBacklog = writes.findLastIndex((one, index) => one > 2 * (index + 1) + 0.05);
+          // The slate waits until the stream delivered all it is behind, and then the newest of it
+          // are listed: the jump in its video is over at once, and the files of the ones listed last.
+          // (The ones listed before the pause go sooner: 22 seconds after they were listed, as ffmpeg
+          // writes the backlog within a few seconds.)
+          expect(backs, name).toHaveLength(1);
+          expect(backs[0]?.index, name).toBeGreaterThanOrEqual(lastOfBacklog - 2);
+          const after = new Map([...listedAt].filter(([, at]) => at >= 99 + how.pause));
+          expect(shortestLife(writes, after), name).toBeGreaterThanOrEqual(CATCH_UP_LIFE);
+        }
       }
-    }
-    for (const how of ways) {
-      for (const [model, looks, asks] of LOOK_MODELS) {
-        const name = `${JSON.stringify(how)}, ${model}`;
-        const { writes, listedAt, backs } = playedAtOnce(how, looks, asks);
-        // The newest of what the stream delivers faster than in real time: later than its own time.
-        const lastOfBacklog = writes.findLastIndex((one, index) => one > 2 * (index + 1) + 0.05);
-        // The slate waits until the stream delivered all it is behind, and then the newest of it
-        // are listed: the jump in its video is over at once, and the files of the ones listed last.
-        // (The ones listed before the pause go sooner: 22 seconds after they were listed, as ffmpeg
-        // writes the backlog within a few seconds.)
-        expect(backs, name).toHaveLength(1);
-        expect(backs[0]?.index, name).toBeGreaterThanOrEqual(lastOfBacklog - 2);
-        const after = new Map([...listedAt].filter(([, at]) => at >= 99 + how.pause));
-        expect(shortestLife(writes, after), name).toBeGreaterThanOrEqual(CATCH_UP_LIFE);
-      }
-    }
-  });
+    },
+  );
 
   it("gives way to a stream that is behind once it delivers no more than the time that passed after a pause", () => {
     // As above, but after its pause of eight seconds the stream delivers that and four seconds
