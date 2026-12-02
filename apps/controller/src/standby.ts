@@ -589,7 +589,7 @@ export class StreamStandbys {
       return;
     }
     this.readersSynced = status !== undefined;
-    // Without a pipeline the transcoder reads nothing for the stream.
+    // A transcoder that reads standbys only for a stream with a pipeline reads nothing without one.
     this.readerSources = status === undefined ? [] : sources;
     this.learn(sessions, status ?? []);
   }

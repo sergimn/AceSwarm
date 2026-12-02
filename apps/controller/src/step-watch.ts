@@ -17,8 +17,9 @@ export class StepWatch {
   private timer: NodeJS.Timeout | undefined;
 
   /**
-   * `observe` brings what the stream shows up to date, as a check would, and decides nothing. It
-   * runs every `everyMs` while a step has taken that long, and not again before it is done.
+   * `observe` brings what the stream shows up to date, as a check would, and decides nothing about
+   * where the stream plays (a stream without a session keeps its standbys meanwhile, which race its
+   * start). It runs every `everyMs` while a step has taken that long, and not again before it is done.
    */
   constructor(everyMs: number, now: () => number, logger: Logger, observe: () => Promise<void>) {
     this.everyMs = everyMs;

@@ -145,6 +145,13 @@ const schema = z
      */
     STANDBY_MAX_PATHS: envInt(0),
     /**
+     * How many standbys start at once across all streams: each starts an engine (or a session on a
+     * path's shared engine, which may have to start first), which costs memory and CPU while it
+     * starts. A stream that starts already races its standbys on the other paths, so a controller
+     * that starts many streams wants many at once.
+     */
+    STANDBY_START_CONCURRENCY_MAX: z.coerce.number().int().min(1).default(10),
+    /**
      * A stream with a hot standby fails over once no new video came for this long, before the stall
      * that STALL_SECONDS waits for.
      */

@@ -75,10 +75,15 @@ describe("standby readers of a stream", () => {
     await rm(hlsDir, { recursive: true, force: true });
   });
 
-  test("reads standbys only while the stream has a pipeline, and never the source ffmpeg reads", async () => {
-    expect(manager.setStandbys("s1", ["http://e2/play"])).toBeUndefined();
+  test("reads standbys before the stream has a pipeline, and never the source ffmpeg reads", async () => {
+    expect(manager.standbyStatus("s1")).toBeUndefined();
+    expect(manager.setStandbys("s1", []).length).toBe(0);
+    expect(manager.standbyStatus("s1")).toBeUndefined();
+    // A stream that starts races its standbys: they are read before it has a pipeline.
+    expect(manager.setStandbys("s1", ["http://e2/play"]).map(({ source }) => source)).toEqual(["http://e2/play"]);
+    expect(manager.standbyStatus("s1")?.map(({ source }) => source)).toEqual(["http://e2/play"]);
     await manager.start("s1", "http://e1/play", false);
-    const sources = manager.setStandbys("s1", ["http://e1/play", "http://e2/play"])?.map(({ source }) => source);
+    const sources = manager.setStandbys("s1", ["http://e1/play", "http://e2/play"]).map(({ source }) => source);
     expect(sources).toEqual(["http://e2/play"]);
 
     // A failover: ffmpeg takes the standby's source, and its reader lets go at once (one reader
@@ -89,6 +94,15 @@ describe("standby readers of a stream", () => {
 
     await manager.stop("s1");
     expect(manager.standbyStatus("s1")).toBeUndefined();
+  });
+
+  test("stops the readers of a stream that has no pipeline when it stops", async () => {
+    manager.setStandbys("s1", ["http://e2/play"]);
+    manager.setStandbys("s2", ["http://e3/play"]);
+    expect(await manager.stop("s1")).toBe(false);
+    expect(manager.standbyStatus("s1")).toBeUndefined();
+    await manager.stopAll();
+    expect(manager.standbyStatus("s2")).toBeUndefined();
   });
 
   test("opens a standby's source again when ffmpeg fails at once after its reader let go", async () => {

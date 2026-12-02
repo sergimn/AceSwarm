@@ -127,6 +127,7 @@ const orchestrator: Orchestrator = new Orchestrator({
   metrics,
   logger,
   maxKeptEngines: config.MAX_KEPT_ENGINES,
+  standbyStartsMax: config.STANDBY_START_CONCURRENCY_MAX,
   canary: {
     delayMs: config.PATH_CANARY_DELAY_SECONDS * 1000,
     maxWaitMs: config.PATH_CANARY_MAX_WAIT_SECONDS * 1000,

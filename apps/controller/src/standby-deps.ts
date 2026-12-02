@@ -85,8 +85,9 @@ export interface StandbyContext {
   /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
   startHealth?: (path: string) => StartHealthState;
   /**
-   * The stream played lately (see `StreamFailover`): only then do standbys start or start again.
-   * Otherwise they go, since a broadcast that is off for hours would only make them churn.
+   * The stream played lately, or started lately and never played (see `StreamFailover`): only then
+   * do standbys start or start again. Otherwise they go, since a broadcast that is off for hours
+   * would only make them churn.
    */
   active: boolean;
   /** The path of the engine the stream kept from a failed move, which gets no standby of its own. */

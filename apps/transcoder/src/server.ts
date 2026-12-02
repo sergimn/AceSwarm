@@ -333,17 +333,14 @@ export class PipelineManager {
 
   /**
    * Reads exactly these standby sources of the stream from now on, leaving out any that ffmpeg
-   * reads. Returns undefined when the stream has no pipeline.
+   * reads. Also before the stream has a pipeline: the standbys of a stream that starts race its
+   * own start (the controller tells which one won by starting the pipeline on it).
    */
-  setStandbys(id: string, sources: readonly (string | StandbySource)[]): StandbyReaderStatus[] | undefined {
-    const pipeline = this.pipelines.get(id);
-    if (pipeline === undefined) {
-      return undefined;
-    }
-    const status = pipeline.status();
+  setStandbys(id: string, sources: readonly (string | StandbySource)[]): StandbyReaderStatus[] {
+    const status = this.pipelines.get(id)?.status();
     const wanted = sources
       .map((source) => (typeof source === "string" ? { source } : source))
-      .filter(({ source }) => source !== status.source && source !== status.pendingSource);
+      .filter(({ source }) => source !== status?.source && source !== status?.pendingSource);
     let readers = this.standbys.get(id);
     if (readers === undefined) {
       if (wanted.length === 0) {
@@ -366,8 +363,9 @@ export class PipelineManager {
     return result;
   }
 
+  /** The stream's standby readers; undefined while it has neither a pipeline nor a reader. */
   standbyStatus(id: string): StandbyReaderStatus[] | undefined {
-    return this.pipelines.has(id) ? (this.standbys.get(id)?.status() ?? []) : undefined;
+    return this.standbys.get(id)?.status() ?? (this.pipelines.has(id) ? [] : undefined);
   }
 
   /**
@@ -463,7 +461,8 @@ export class PipelineManager {
   }
 
   async stopAll(): Promise<void> {
-    await Promise.all(this.pipelines.keys().map((id) => this.stop(id)));
+    const streams = new Set([...this.pipelines.keys(), ...this.standbys.keys()]);
+    await Promise.all(streams.values().map(async (id) => this.stop(id)));
   }
 
   /** Removes output left behind by a previous run (the HLS directory is a tmpfs volume). */
@@ -495,18 +494,15 @@ export function registerRoutes(service: Service, manager: PipelineManager): void
   app.get("/standbys/:id", async (request, reply) => {
     const params = idParams.safeParse(request.params);
     const status = params.success ? manager.standbyStatus(params.data.id) : undefined;
-    return status ?? reply.code(404).send({ error: "pipeline not found" });
+    return status ?? reply.code(404).send({ error: "no pipeline and no standby readers" });
   });
 
   app.put("/standbys/:id", async (request, reply) => {
     const params = idParams.safeParse(request.params);
     const body = standbysBody.safeParse(request.body);
-    if (!params.success || !body.success) {
-      return reply.code(400).send({ error: "expected /standbys/:id with { sources }" });
-    }
-    return (
-      manager.setStandbys(params.data.id, body.data.sources) ?? reply.code(404).send({ error: "pipeline not found" })
-    );
+    return params.success && body.success
+      ? manager.setStandbys(params.data.id, body.data.sources)
+      : reply.code(400).send({ error: "expected /standbys/:id with { sources }" });
   });
 
   app.delete("/pipelines/:id", async (request, reply) => {
