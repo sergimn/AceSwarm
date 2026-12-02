@@ -177,8 +177,11 @@ export class StreamFailover {
       return false;
     }
     this.host.logger.info({ from: path, to: standby.path }, "a standby delivered first; starting the stream from it");
+    const stale = this.host.sourceStale();
     try {
-      await this.handOver(engine, standby, "starting", "a standby delivered first", { opening });
+      await this.handOver(engine, standby, stale ? "stale-source" : "starting", "a standby delivered first", {
+        opening,
+      });
       return true;
     } catch (error) {
       this.host.logger.warn({ err: error, path: standby.path }, "could not start the stream from the standby");
@@ -186,8 +189,12 @@ export class StreamFailover {
       if (this.host.playing().engine !== engine) {
         return true;
       }
+      // With a session, the check that follows says what the stream shows.
       if (opening !== undefined) {
-        this.host.setState("starting", "opening stream");
+        this.host.setState(stale ? "stale-source" : "starting", "opening stream");
+      } else if (this.host.playing().session === undefined) {
+        const message = `starting from ${standby.path} failed: ${describeError(error)}`;
+        this.host.setState(stale ? "stale-source" : "error", message);
       }
       return false;
     }
@@ -375,7 +382,8 @@ export class StreamFailover {
           fromPath: path,
           session,
           pipeline,
-          commit: this.host.commit,
+          // Late video of a start from a standby (see `startFrom`) is no path switch either.
+          commit: async (moved, to) => this.host.commit(moved, to, this.lastVideoAt !== undefined),
         }))
       );
     } finally {

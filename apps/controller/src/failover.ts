@@ -66,9 +66,10 @@ export async function failOverTo(host: FailoverHost, failover: EngineFailover): 
   try {
     pipeline = await handOverTo(host.transcoder, host.streamId, standby.session, false, failover.handover);
   } catch (error) {
-    host.standbys.restore(standby);
-    if (failover.start !== undefined && failover.session === undefined) {
-      // The stream had no source of its own to keep: the transcoder's only one was the standby's.
+    // The stream had no source of its own to keep: the transcoder's only one was the standby's.
+    const stop = failover.start !== undefined && failover.session === undefined;
+    host.standbys.restore(standby, stop);
+    if (stop) {
       await host.transcoder.stop(host.streamId).catch(() => undefined);
     }
     throw error;
@@ -101,7 +102,6 @@ async function finish(
   pipeline: PipelineStatus,
   opening?: Promise<EngineSession>,
 ): Promise<void> {
-  const { from } = failover;
   const engine = standby.engine;
   host.standbys.promoted(standby);
   if (engine.sharedPath === null) {
@@ -111,7 +111,28 @@ async function finish(
   }
   // First, so that a restarted controller takes over the engine the transcoder already plays from.
   await host.remember(engine);
-  await failover.commit({ engine, session: standby.session, pipeline }, standby.path);
+  // The stream plays from the standby once the commit took it (a store write may fail after): the
+  // engine it left is let go of all the same.
+  let failed: { error: unknown } | undefined;
+  try {
+    await failover.commit({ engine, session: standby.session, pipeline }, standby.path);
+  } catch (error) {
+    failed = { error };
+  }
+  await leave(host, failover, engine, opening);
+  if (failed !== undefined) {
+    throw failed.error;
+  }
+}
+
+/** Lets go of what the stream played from before it moved to `engine` (see `finish`). */
+async function leave(
+  host: FailoverHost,
+  failover: FailoverFrom,
+  engine: EngineHandle,
+  opening: Promise<EngineSession> | undefined,
+): Promise<void> {
+  const { from } = failover;
   if (failover.session !== undefined) {
     await host.ace.stopSession(failover.session.commandUrl).catch(() => undefined);
   }

@@ -344,3 +344,15 @@ test("a check starts no standby on the path of one taken for a move, nor goes on
   expect(other.paths()).toEqual([]);
   expect(other.created()).toBe(1);
 });
+
+test("no standby counts as hot once the transcoder stopped every reader, until a check has them read again", async () => {
+  const fake = standbysOf({});
+  const on = fake.context(["wg:a", "wg:b"]);
+  await fake.check(on, 4);
+  expect(fake.standbys.view().map(({ path, state }) => `${path} ${state}`)).toEqual(["wg:a hot", "wg:b hot"]);
+  const taken = fake.standbys.takeHot((path) => path === "wg:a", 0)!;
+  fake.standbys.restore(taken, true);
+  expect(fake.standbys.hasHot(() => true, 0)).toBe(false);
+  await fake.check(on);
+  expect(fake.standbys.hasHot((path) => path === "wg:b", 0)).toBe(true);
+});

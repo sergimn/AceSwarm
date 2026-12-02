@@ -192,10 +192,12 @@ export class StreamStandbys {
   /**
    * A failover to the standby failed: it goes back, and no failover tries it again for a while.
    * The transcoder stopped reading it, so the next check has it read again, and it has to bring
-   * data from then on to count as hot.
+   * data from then on to count as hot. With `readersStopped`, the transcoder stops every reader of
+   * the stream's: none counts as hot until the next check has them read again.
    */
-  restore(taken: TakenStandby): void {
+  restore(taken: TakenStandby, readersStopped = false): void {
     const { standby } = taken;
+    this.readersSynced &&= !readersStopped;
     standby.failedFailovers += 1;
     standby.blockedUntil = this.retryAfter(standby.failedFailovers);
     standby.lastDataAt = undefined;
@@ -677,12 +679,9 @@ export class StreamStandbys {
    * data is as old as the stream's last video, and moving would not help.
    */
   private hot(eligible: (path: string) => boolean, freshAfter: number): StandbyEngine | undefined {
-    if (!this.readersSynced) {
-      return undefined;
-    }
-    return this.ready().find(
-      (standby) => this.isHot(standby) && (standby.lastDataAt ?? 0) >= freshAfter && eligible(standby.path),
-    );
+    const fresh = (standby: StandbyEngine): boolean =>
+      (standby.lastDataAt ?? 0) >= freshAfter && eligible(standby.path);
+    return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fresh(standby)) : undefined;
   }
 
   /** Standbys a failover can take, best path first. */
