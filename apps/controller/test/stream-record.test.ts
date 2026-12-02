@@ -45,6 +45,8 @@ function record(
     lookup?: { fails: boolean };
     kind?: AceIdKind | null;
     played?: boolean;
+    /** A kind the engine refuses as the wrong one, whatever `refuse` says. */
+    wrongKind?: AceIdKind;
   } = {},
 ) {
   let stored: StreamConfig = {
@@ -70,6 +72,9 @@ function record(
   const ace = {
     startSession: (_baseUrl: string, _aceId: string, kind: AceIdKind) => {
       kinds.push(kind);
+      if (kind === options.wrongKind) {
+        return Promise.reject(new EngineError("start session: failed to load content"));
+      }
       if (refusal.now === "id-other") {
         return Promise.reject(new EngineError("start session: empty response"));
       }
@@ -328,4 +333,19 @@ test("a stream that played opens from its kept file after the one try that faile
   expect((await instance.openSession(engine, "stream")).playbackUrl).toContain("/play/file/");
   expect(kinds).toEqual(["infohash"]);
   expect(tries.map(({ via }) => via)).toEqual(["id", "kept-file"]);
+});
+
+test("keeps the kind the engine accepted over a change of the user's that read the store before it was saved", async () => {
+  // Added from a link whose parameter says the wrong kind.
+  const { instance, kinds } = record({ kind: "content-id", wrongKind: "content-id" });
+  const read = { ...instance.config };
+  const first = await instance.openSession(engine, "stream");
+  expect(instance.config.aceIdKind).toBe("infohash");
+  instance.update({ ...read, name: "Renamed" });
+  expect(instance.config).toMatchObject({ name: "Renamed", aceIdKind: "infohash" });
+  await instance.sawVideo(pipeline(first.playbackUrl, true), 0, { engine, stats: undefined });
+
+  // It played, so it asks for the kind the engine took, and only that one.
+  await instance.openSession(engine, "stream");
+  expect(kinds).toEqual(["content-id", "infohash", "infohash"]);
 });

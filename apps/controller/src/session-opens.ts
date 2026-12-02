@@ -1,6 +1,6 @@
 import type { PathStatus, PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { EngineError, SessionRefusedError } from "./acestream.ts";
+import { EngineError, LOAD_FAILED, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
 import { PathStartHealth, type OpenResult, type OpenVia } from "./path-start-health.ts";
@@ -33,9 +33,6 @@ export interface SessionOpensDeps {
   logger: Logger;
   now?: () => number;
 }
-
-/** What an engine answers when it can't get a content's transport file, as when its lookup is blocked. */
-const LOAD_FAILED = "failed to load content";
 
 /** Engines whose loaded contents are remembered; the oldest is forgotten past this. */
 const REMEMBERED_ENGINES = 256;

@@ -73,9 +73,18 @@ export class StreamRecord {
     });
   }
 
-  /** Takes the config the user changed (its name, say), keeping the newer last frame time. */
+  /**
+   * Takes the config the user changed (its name, say), keeping the newer last frame time and the
+   * kind of identifier the engine accepted. Only this record saves that kind, and the change may
+   * have read the store just before it did: an older kind back with a newer last frame time would
+   * leave the stream asking for a kind no engine took (see `openById`).
+   */
   update(config: StreamConfig): void {
-    this.config = { ...config, lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt) };
+    this.config = {
+      ...config,
+      aceIdKind: this.config.aceIdKind,
+      lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt),
+    };
   }
 
   /**

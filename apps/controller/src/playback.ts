@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import { kindsToTry, type AceIdKind } from "@aceswarm/shared/ace-id";
-import { EngineError, SessionRefusedError, type AcestreamClient, type EngineSession } from "./acestream.ts";
+import {
+  EngineError,
+  LOAD_FAILED,
+  SessionRefusedError,
+  type AcestreamClient,
+  type EngineSession,
+} from "./acestream.ts";
 import type { TranscoderClient } from "./clients.ts";
-import { failedOpenResult } from "./session-opens.ts";
 
 export async function sleep(ms: number): Promise<void> {
   await wait(ms);
@@ -57,7 +62,7 @@ export async function startSessionOfAnyKind(
         throw error;
       }
       refusals.push(error.message);
-      if (knownWorked && kind === known && failedOpenResult(error) === "load-failed") {
+      if (knownWorked && kind === known && error.message.includes(LOAD_FAILED)) {
         break;
       }
     }
