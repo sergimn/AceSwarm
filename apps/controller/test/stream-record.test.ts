@@ -300,15 +300,12 @@ test("a move or a failover ends the rule for a start from the file that brought 
 
 test("a stream that played asks for its own kind of identifier only when the engine can't load its content", async () => {
   const { instance, tries, kinds } = record({ kind: "infohash", played: true, refuse: "id" });
-  await expect(instance.openSession(engine, "stream")).rejects.toThrow("failed to load content");
-  expect(kinds).toEqual(["infohash"]);
   // One try, whatever it is for.
-  await expect(instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
-  expect(kinds).toEqual(["infohash", "infohash"]);
-  expect(tries).toEqual([
-    { via: "id", by: "stream" },
-    { via: "id", by: "standby" },
-  ]);
+  for (const by of PURPOSES) {
+    await expect(instance.openSession(engine, by)).rejects.toThrow("failed to load content");
+  }
+  expect(kinds).toEqual(["infohash", "infohash", "infohash"]);
+  expect(tries).toEqual(PURPOSES.map((by) => ({ via: "id", by })));
   expect(instance.config.aceIdKind).toBe("infohash");
 });
 

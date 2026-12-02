@@ -134,6 +134,19 @@ describe("startSessionOfAnyKind", () => {
     expect((await startSessionOfAnyKind(opened.ace, "http://engine", aceId, "infohash", true)).kind).toBe("content-id");
   });
 
+  test("asks for both kinds when it knows none, whatever played before", async () => {
+    const { ace, asked } = engine({
+      "content-id": new EngineError("start session: failed to load content"),
+      infohash: new EngineError("start session: failed to load content"),
+    });
+
+    // A stream saved before the kind was, which played then.
+    await expect(startSessionOfAnyKind(ace, "http://engine", aceId, null, true)).rejects.toMatchObject({
+      refusals: ["start session: failed to load content", "start session: failed to load content"],
+    });
+    expect(asked).toEqual(["content-id", "infohash"]);
+  });
+
   test("keeps the other kind as the way out for a kind no engine took yet", async () => {
     const { ace, asked } = engine({ infohash: new EngineError("start session: failed to load content") });
 
