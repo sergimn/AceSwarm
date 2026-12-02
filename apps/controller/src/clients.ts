@@ -50,8 +50,9 @@ export class TranscoderClient {
 
   /**
    * Has the transcoder read exactly these standby sources of the stream, which keeps them pulling
-   * the stream (see `StreamStandbys`). Returns their status, or undefined while the stream has no
-   * pipeline.
+   * the stream (see `StreamStandbys`), also before the stream has a pipeline. Returns their status,
+   * or undefined from a transcoder that reads standbys only while the stream has a pipeline, and
+   * has none.
    */
   async setStandbys(id: string, sources: StandbySource[]): Promise<StandbyReaderStatus[] | undefined> {
     try {
@@ -70,7 +71,8 @@ export class TranscoderClient {
 
   /**
    * What each standby source of the stream brought so far, without changing which ones the
-   * transcoder reads (unlike `setStandbys`). Returns undefined while the stream has no pipeline.
+   * transcoder reads (unlike `setStandbys`). Returns undefined while the stream has neither a
+   * pipeline nor a standby reader.
    */
   async standbyStatus(id: string): Promise<StandbyReaderStatus[] | undefined> {
     try {

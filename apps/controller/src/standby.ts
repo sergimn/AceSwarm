@@ -52,7 +52,8 @@ export class StreamStandbys {
   >();
   /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
   private wanted = false;
-  private readonly running = new Set<Promise<void>>();
+  /** The work running in the background, and the standby each is for. */
+  private readonly running = new Map<Promise<void>, StandbyEngine>();
   /** The candidates of the last check, best first, to pick the best standby for a failover. */
   private ranking: readonly string[] = [];
   /** The path the stream played on at the last check: a move gives every path a new chance. */
@@ -194,7 +195,7 @@ export class StreamStandbys {
     if (this.standbys.has(standby.path)) {
       // Another standby took the path meanwhile: this one goes.
       standby.dropped = true;
-      void this.track(this.remove(standby, "the path has another standby"));
+      void this.track(this.remove(standby, "the path has another standby"), standby);
       return;
     }
     this.standbys.set(standby.path, standby);
@@ -250,7 +251,8 @@ export class StreamStandbys {
 
   /**
    * Removes the standbys with engines of their own, for a stream that starts sharing engines, and
-   * waits until they are gone.
+   * waits until they are gone. It doesn't wait for the work on standby sessions on shared engines:
+   * one that opens can take minutes, and the stream's start waits for this.
    */
   async dropOwn(why: string): Promise<void> {
     for (const standby of this.standbys.values()) {
@@ -258,7 +260,7 @@ export class StreamStandbys {
         this.drop(standby, why);
       }
     }
-    await this.settle();
+    await this.settle((standby) => !standby.shared);
   }
 
   /** Removes every standby, in the background. */
@@ -275,10 +277,21 @@ export class StreamStandbys {
     await this.syncReaders();
   }
 
-  /** Waits until no standby work runs in the background (for teardown and tests). */
-  async settle(): Promise<void> {
-    while (this.running.size > 0) {
-      await Promise.allSettled(this.running);
+  /**
+   * Waits until no standby work runs in the background (for teardown and tests), or with `only`,
+   * none for the standbys it accepts.
+   */
+  async settle(only: (standby: StandbyEngine) => boolean = () => true): Promise<void> {
+    for (;;) {
+      const tasks = this.running
+        .entries()
+        .filter(([, standby]) => only(standby))
+        .map(([task]) => task)
+        .toArray();
+      if (tasks.length === 0) {
+        return;
+      }
+      await Promise.allSettled(tasks);
     }
   }
 
@@ -484,11 +497,11 @@ export class StreamStandbys {
       }
       await this.remove(standby, "it went while starting");
     })();
-    void this.track(task);
+    void this.track(task, standby);
   }
 
-  private async track(task: Promise<void>): Promise<void> {
-    this.running.add(task);
+  private async track(task: Promise<void>, standby: StandbyEngine): Promise<void> {
+    this.running.set(task, standby);
     try {
       await task;
     } catch (error) {
@@ -555,7 +568,7 @@ export class StreamStandbys {
       this.logger.info({ path: standby.path, reason: why }, "removing the standby once it finished starting");
       return;
     }
-    void this.track(this.remove(standby, why));
+    void this.track(this.remove(standby, why), standby);
   }
 
   /** Removes a standby that went; `owns` still knows its engine until it is gone. */
@@ -589,7 +602,7 @@ export class StreamStandbys {
       return;
     }
     this.readersSynced = status !== undefined;
-    // Without a pipeline the transcoder reads nothing for the stream.
+    // A transcoder that reads standbys only for a stream with a pipeline reads nothing without one.
     this.readerSources = status === undefined ? [] : sources;
     this.learn(sessions, status ?? []);
   }

@@ -14,7 +14,7 @@ import type { StreamPaths } from "./stream-paths.ts";
 const HOT_HANDOVER_TIMEOUT_MS = 30_000;
 /** How much newer than the stream's last video a standby's data must be, at most, to fail over to it. */
 const FRESH_MARGIN_MS = 4000;
-/** A stream keeps standbys only while it played within this long. */
+/** A stream keeps standbys only while it played within this long, or started within it and never played. */
 const STANDBY_ACTIVE_MS = 10 * 60_000;
 
 /** Where a stream plays from right now, as its supervisor knows it. */
@@ -56,6 +56,8 @@ export class StreamFailover {
   private readonly host: StreamFailoverHost;
   /** When the stream last got video, as far as this supervisor saw. */
   private lastVideoAt: number | undefined;
+  /** When this supervisor first checked the stream, which then started (enabled, or the controller started). */
+  private startedAt: number | undefined;
 
   constructor(engines: StreamEngines, paths: StreamPaths, host: StreamFailoverHost) {
     this.engines = engines;
@@ -65,29 +67,67 @@ export class StreamFailover {
 
   /** Keeps the stream's standbys on the other paths (see `StreamStandbys.maintain`). */
   async maintain(): Promise<void> {
-    await this.check(this.paths.known);
+    await this.check(this.paths.known, this.host.playing().path);
   }
 
   /**
-   * A check for a stream that plays from no session (it is starting, or waits for a path): drops the
-   * standbys it no longer wants and learns which are hot, but starts and changes none, since where
-   * the stream plays from is not settled.
+   * A check for a stream that plays from no session: it is starting, its last start failed, a
+   * step stopped its session, or it waits for a path. It drops the standbys it no longer wants and
+   * learns which are hot, but starts and changes none: the stream's next start may take another
+   * path, whose standby would then go at once (see `observe` for the time a start runs).
    */
   async keepStandbys(): Promise<void> {
+    await this.keep(false, this.host.playing().path);
+  }
+
+  /**
+   * While one of the stream's steps takes long (see `StepWatch`): brings its standbys' data up to
+   * date. A stream without a session is starting meanwhile (or starting again), and once its
+   * engine has the path it starts on (`startPath`), it keeps standbys on the other paths, as a
+   * check of a stream that plays does. They race its start: on a path that can't load the stream,
+   * its own session takes long to fail. Before that, it starts and changes none, since where it
+   * starts is not settled; after a controller restart, that also keeps a standby from starting
+   * before the stream took over its engines from the previous run.
+   */
+  async observe(hasSession: boolean): Promise<void> {
+    if (hasSession) {
+      await this.engines.standbys.refreshReaders();
+      return;
+    }
+    const start = this.startPath();
+    await this.keep(this.paths.known && start !== undefined, start ?? this.host.playing().path);
+  }
+
+  /** A check of a stream that has no session, which it runs before or during its start. */
+  private async keep(known: boolean, current: string | null): Promise<void> {
     try {
-      await this.check(false);
+      await this.check(known, current);
     } catch (error) {
-      // It runs before the start, which it must not hold up.
+      // The start must not wait for it.
       this.host.logger.warn({ err: error }, "could not keep the standbys of a stream that has no session");
     }
   }
 
-  private async check(known: boolean): Promise<void> {
+  /**
+   * The path the stream's own engine starts on: the path its own engine has at the gateway, or that
+   * of its shared engine. Undefined while it has no engine, or its engine has no path yet.
+   */
+  private startPath(): string | undefined {
+    const { engine, path } = this.host.playing();
+    if (engine?.sharedPath !== null) {
+      return engine?.sharedPath;
+    }
+    return this.engines.gateway.has(engine.ip) ? (path ?? undefined) : undefined;
+  }
+
+  private async check(known: boolean, current: string | null): Promise<void> {
     const { paths } = this;
-    const { path: current, pipeline } = this.host.playing();
+    const { pipeline } = this.host.playing();
+    const now = this.host.now();
     if (pipeline?.lastFrameAt !== null && pipeline?.lastFrameAt !== undefined) {
       this.lastVideoAt = Math.max(this.lastVideoAt ?? 0, Date.parse(pipeline.lastFrameAt));
     }
+    this.startedAt ??= now;
     await this.engines.standbys.maintain({
       enabled: this.host.enabled(),
       sharing: this.host.sharing(),
@@ -99,11 +139,9 @@ export class StreamFailover {
       up: (path) => !paths.isDown(path),
       startHealth: (path) => paths.startHealth(path),
       // While the broadcast sends nothing new, standbys would only load the same old window: they
-      // go, and come back once the stream plays again.
-      active:
-        !this.host.sourceStale() &&
-        this.lastVideoAt !== undefined &&
-        this.host.now() - this.lastVideoAt < STANDBY_ACTIVE_MS,
+      // go, and come back once the stream plays again. A stream that never played since it
+      // started counts from its start, so that its standbys race it there (see `observe`).
+      active: !this.host.sourceStale() && now - (this.lastVideoAt ?? this.startedAt) < STANDBY_ACTIVE_MS,
       sparePath: this.engines.kept?.path,
       transcoderSources: [pipeline?.source, pipeline?.pendingSource].filter(
         (source): source is string => typeof source === "string" && source !== "",

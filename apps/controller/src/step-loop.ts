@@ -63,14 +63,14 @@ export class StepLoop {
   }
 
   /**
-   * No step starts after this. Waits at most `waitMs` for the one in progress: a step can take
-   * minutes, and what it leaves the next run takes over.
+   * No step starts after this. Waits at most `waitMs` for the one in progress, and for an
+   * observation of it: a step can take minutes, and what it leaves the next run takes over.
    */
   async stop(waitMs: number): Promise<void> {
     this.active = false;
     clearTimeout(this.timer);
-    this.watch.stop();
-    await waitAtMost(this.current, waitMs);
+    const done = Promise.all([this.current, this.watch.stop()]).then(() => undefined);
+    await waitAtMost(done, waitMs);
   }
 
   private schedule(delayMs: number): void {
