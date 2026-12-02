@@ -94,7 +94,7 @@ export class StreamFailover {
    * date. While the stream's own session opens (see `openRacing`), it keeps its standbys on the
    * other paths, as a check of a stream that plays does, and once one of them is hot, the start
    * stops waiting for its own session. Otherwise a stream without a session starts and changes
-   * none, as its checks do.
+   * none, as its checks do: also while its start moves to a standby, whose path must get no other.
    */
   async observe(hasSession: boolean): Promise<void> {
     if (hasSession) {
@@ -102,7 +102,7 @@ export class StreamFailover {
       return;
     }
     const { race } = this;
-    await this.keep(race !== undefined && this.paths.known, race?.path ?? this.host.playing().path);
+    await this.keep(race?.waiting === true && this.paths.known, race?.path ?? this.host.playing().path);
     if (race !== undefined && this.hotAtStart(race.path)) {
       race.standbyHot();
     }
@@ -182,6 +182,13 @@ export class StreamFailover {
       return true;
     } catch (error) {
       this.host.logger.warn({ err: error, path: standby.path }, "could not start the stream from the standby");
+      // What failed came after the move (see `failOverTo`): the stream plays from the standby.
+      if (this.host.playing().engine !== engine) {
+        return true;
+      }
+      if (opening !== undefined) {
+        this.host.setState("starting", "opening stream");
+      }
       return false;
     }
   }
@@ -345,7 +352,7 @@ export class StreamFailover {
       fromPath: path,
       session,
       standby,
-      opening: start?.opening,
+      start,
       handover: { timeoutMs, pollMs: Math.min(tickMs, 1000), now, sleep, starting: steps.handingOver },
       commit: async (moved, to) => this.host.commit(moved, to, start === undefined),
     });

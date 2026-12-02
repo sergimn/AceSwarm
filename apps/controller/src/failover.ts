@@ -41,10 +41,11 @@ export interface EngineFailover extends FailoverFrom {
   standby: TakenStandby;
   handover: HandoverTiming;
   /**
-   * The session the stream still opens on `from`: it starts, and a standby delivered first (see
-   * `StreamFailover.openRacing`). It becomes the session of the standby on the path it leaves.
+   * The stream starts, and a standby delivered first (see `StreamFailover.startFrom`). `opening` is
+   * the session it still opens on `from`, which becomes the session of the standby on the path it
+   * leaves.
    */
-  opening?: Promise<EngineSession> | undefined;
+  start?: { opening: Promise<EngineSession> | undefined } | undefined;
 }
 
 /** A failover that may have delivered after it gave up: see `finishLateFailover`. */
@@ -66,9 +67,13 @@ export async function failOverTo(host: FailoverHost, failover: EngineFailover): 
     pipeline = await handOverTo(host.transcoder, host.streamId, standby.session, false, failover.handover);
   } catch (error) {
     host.standbys.restore(standby);
+    if (failover.start !== undefined && failover.session === undefined) {
+      // The stream had no source of its own to keep: the transcoder's only one was the standby's.
+      await host.transcoder.stop(host.streamId).catch(() => undefined);
+    }
     throw error;
   }
-  await finish(host, failover, standby, pipeline, failover.opening);
+  await finish(host, failover, standby, pipeline, failover.start?.opening);
 }
 
 /**

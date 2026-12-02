@@ -318,3 +318,29 @@ test("a stream that starts sharing engines waits for a standby engine whose sess
   await dropping;
   expect(removed).toEqual(["c2"]);
 });
+
+test("a check starts no standby on the path of one taken for a move, nor goes on once the stream moved", async () => {
+  const fake = standbysOf({});
+  const onA = fake.context(["wg:a"]);
+  await fake.check(onA, 2);
+  const taken = fake.standbys.takeHot(() => true, 0);
+  expect(taken?.path).toBe("wg:a");
+  // The move to it runs: its path has its standby still.
+  await fake.check(onA);
+  expect(fake.paths()).toEqual([]);
+  expect(fake.created()).toBe(1);
+  fake.standbys.restore(taken!);
+  expect(fake.paths()).toEqual(["wg:a"]);
+
+  const other = standbysOf({});
+  await other.check(onA, 2);
+  const moving = other.standbys.takeHot(() => true, 0)!;
+  // A check for the path the stream plays on runs while the stream moves to the standby: once it
+  // moved, the check's paths are stale, and it starts nothing.
+  const checking = other.standbys.maintain(other.context(["wg:a", "wg:b"]));
+  other.standbys.promoted(moving);
+  await checking;
+  await other.standbys.settle();
+  expect(other.paths()).toEqual([]);
+  expect(other.created()).toBe(1);
+});

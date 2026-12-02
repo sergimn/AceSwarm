@@ -29,6 +29,11 @@ export class StartRace {
     }
   }
 
+  /** Whether the start waits (see `next`): not while it starts from a standby, say. */
+  get waiting(): boolean {
+    return this.wake !== undefined;
+  }
+
   /** A standby is hot: the start stops waiting for its own session. */
   standbyHot(): void {
     this.wake?.();

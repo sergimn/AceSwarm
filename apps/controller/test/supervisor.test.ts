@@ -193,6 +193,8 @@ interface Hold {
   sessionOn?: Map<string, Promise<unknown>>;
   /** A stats request waits for the promise of its stat URL. */
   stats?: Map<string, Promise<unknown>>;
+  /** A wait (a handover's polls, say) waits for this too. */
+  sleep?: Promise<unknown>;
 }
 
 /**
@@ -391,6 +393,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     }));
   };
   const transcoderStarts: string[] = [];
+  let transcoderStops = 0;
   const transcoder = {
     start: (_id: string, input: { source: string }, handover?: boolean) => {
       if (fakes.transcoderStartFails !== undefined && fakes.transcoderStartFails.left > 0) {
@@ -441,7 +444,14 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
           : { ...pipeline, source, liveEdge },
       );
     },
-    stop: () => Promise.resolve(),
+    stop: () => {
+      transcoderStops += 1;
+      if (fakes.sources !== undefined) {
+        real.active = undefined;
+        real.pending = undefined;
+      }
+      return Promise.resolve();
+    },
     setStandbys: (_id: string, standbys: StandbySource[]) => {
       if (fakes.transcoderDown?.on === true) {
         return Promise.reject(new Error("transcoder unreachable"));
@@ -510,9 +520,9 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     viewers: () => fakes.viewers ?? 0,
     pathLoad: () => new Map(),
     now: () => clock.now,
-    sleep: (ms) => {
+    sleep: async (ms) => {
+      await fakes.hold?.sleep;
       clock.now += ms;
-      return Promise.resolve();
     },
   });
   return {
@@ -529,6 +539,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     handovers,
     sessions: () => sessions,
     transcoderStarts,
+    transcoderStops: () => transcoderStops,
     creates: () => creates,
     readers,
     updates,
@@ -3003,6 +3014,101 @@ describe("hot standby on the other paths", () => {
       expect(fake.creates()).toBe(2);
     });
 
+    test("what observes it while it moves to the standby starts no other standby there", async () => {
+      const gate = latch();
+      const pause = latch();
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine, own(3), own(4)],
+        sources: new Set([play(main)]),
+        standbyData: new Set([play(standbyEngine)]),
+        // The transcoder gets video from it a few seconds into the handover.
+        arrives: new Map([[play(standbyEngine), 6000]]),
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]), sleep: pause.promise },
+      });
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      expect(fake.instance.view().message).toContain("a standby delivered first");
+      // The handover waits for video: an observation now finds no standby on the path it moves to.
+      await fake.instance.observe();
+      await settle();
+      expect(fake.creates()).toBe(2);
+      pause.open();
+      await step;
+      await settle();
+      expect(fake.instance.path).toBe("wg:a");
+      expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", engine: { name: main.name } }]);
+      expect(fake.creates()).toBe(2);
+      gate.open();
+    });
+
+    test("goes on waiting for its own session when the standby brings it no video", async () => {
+      const gate = latch();
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine],
+        sources: new Set([play(main)]),
+        // Its reader gets data, but the transcoder gets no video from it.
+        standbyData: new Set([play(standbyEngine)]),
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
+      });
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      // The standby goes back, and the transcoder stops reading it: the stream has no source of its
+      // own yet that it would keep.
+      expect(fake.instance.view()).toMatchObject({ state: "starting", message: "opening stream", path: "direct" });
+      expect(fake.handovers).toEqual([play(standbyEngine)]);
+      expect(fake.transcoderStops()).toBe(1);
+      expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", engine: { name: standbyEngine.name } }]);
+      // Nor is it tried again at once.
+      await fake.instance.observe();
+      expect(fake.handovers).toHaveLength(1);
+
+      gate.open();
+      await step;
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "direct", recoveries: 0 });
+      expect(fake.real.active).toBe(play(main));
+    });
+
+    test("starts from the standby on its next check when its own session failed to open", async () => {
+      const refused = Promise.withResolvers<undefined>();
+      const standbyData = new Set<string>();
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine],
+        sources: new Set([play(standbyEngine)]),
+        standbyData,
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, refused.promise]]) },
+      });
+      const step = fake.instance.tick();
+      await settle();
+      refused.reject(new Error("engine said no"));
+      await step;
+      expect(fake.instance.view()).toMatchObject({ state: "error", path: "direct" });
+
+      standbyData.add(play(standbyEngine));
+      await settle();
+      await fake.instance.tick();
+      expect(fake.instance.path).toBe("wg:a");
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", recoveries: 0 });
+      // Its engine on the direct path became the standby there, which goes once it can't open a
+      // session either (the fake engine doesn't answer the check that follows): the path gets a new
+      // one later.
+      expect(fake.instance.view().standbys).toMatchObject([{ path: "direct" }]);
+      expect(fake.removed).toEqual([main.containerId]);
+      expect(fake.creates()).toBe(2);
+    });
+
     test("plays from its own session when that opens first, and keeps the standby", async () => {
       const fake = await opening();
       fake.open();
@@ -3881,7 +3987,7 @@ describe("hot standby on the other paths", () => {
     const onDirect = sharedOn("direct", 20);
     const onVpn = sharedOn("wg:a", 21);
 
-    function sharedEngines() {
+    function sharedEngines(demotes = true) {
       const byPath = new Map([
         ["direct", onDirect],
         ["wg:a", onVpn],
@@ -3910,7 +4016,7 @@ describe("hot standby on the other paths", () => {
         },
         demote: (handle: EngineHandle) => {
           calls.push(`demote ${handle.sharedPath ?? "?"}`);
-          return true;
+          return demotes;
         },
         isCurrent: () => true,
         reportFailure: () => false,
@@ -3984,6 +4090,31 @@ describe("hot standby on the other paths", () => {
       expect(fake.stopped).toEqual([]);
       expect(pool.calls.slice(4)).toEqual([]);
       expect(fake.creates()).toBe(0);
+    });
+
+    test("stops the session it still opens on an engine that is gone, once it opens", async () => {
+      const pool = sharedEngines(false);
+      const gate = latch();
+      const fake = supervisor([direct, vpn], {
+        shared: pool.shared,
+        sharing: { on: true },
+        sources: new Set([play(onDirect), play(onVpn)]),
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[onDirect.baseUrl, gate.promise]]) },
+      });
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await step;
+      expect(fake.instance.path).toBe("wg:a");
+      // The direct path's engine was replaced meanwhile: the stream leaves it.
+      expect(pool.calls.slice(2)).toEqual(["promote wg:a", "demote direct", "release direct"]);
+      expect(fake.stopped).toEqual([]);
+      gate.open();
+      await settle();
+      expect(fake.stopped).toEqual([`${onDirect.baseUrl}/cmd`]);
     });
 
     test("moves to the favourite path's shared engine once its standby session there is stable", async () => {
