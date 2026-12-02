@@ -231,7 +231,7 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
   await patchSettings(request, { favouritePath: "direct" });
 });
 
-test("a new stream cannot load its content on the direct path while its lookup is blocked, and starts on the VPN", async ({
+test("a new stream cannot load its content on the direct path while its lookup is blocked, and starts from its standby on the VPN", async ({
   request,
 }) => {
   test.setTimeout(600_000);
@@ -244,44 +244,52 @@ test("a new stream cannot load its content on the direct path while its lookup i
     self: await lastAnnounce(added.infohash, MESH.self),
     wg: await lastAnnounce(added.infohash, MESH.wg),
   };
+  // Its standbys race its start.
+  await patchSettings(request, { hotStandby: true });
   setDirectLookupBlocked(true);
   const stream = await addStream(request, added.contentId, "Added during the block");
   run.vpnId = stream.id;
-  // Each failed start takes about 90 s: the engine gives up on each kind of id after about 45 s.
-  // It plays on the VPN a little over three minutes after it was added.
-  const shown = await followUntilPlaying(request, stream.id, 360_000);
+  // It starts on the direct path, the favourite, where the engine gives up on each kind of id after
+  // about 45 s: its session fails to open after about 90 s. Its standby on the VPN, where the lookup
+  // works, starts at once and delivers long before that, and the stream starts from it.
+  const shown = await followUntilPlaying(request, stream.id, 180_000);
   note(`the stream added during the block:\n${timeline(shown)}`);
   test.info().annotations.push({ type: "added during the block", description: timeline(shown) });
-
-  // It tried the direct path first (the favourite), where the engine answered that it could not
-  // load the content, twice. It never had the content there: the tracker is in the transport file,
-  // so an engine that had it would have announced from this runner's address. Every second failed
-  // start tries the next path: the VPN, where the lookup works. The controller counts every start
-  // that failed so; the stream shows each one for only a second or two.
-  expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures + 2);
-  const failed = shown.filter(({ state, path }) => state === "error" && path === "direct");
-  expect(failed.length, timeline(shown)).toBeGreaterThan(0);
-  for (const { message } of failed) {
-    expect(message, timeline(shown)).toContain("failed to load content");
-  }
-  const onVpn = shown.findIndex(({ path }) => path === VPN_PATH);
-  expect(onVpn, timeline(shown)).toBeGreaterThan(shown.lastIndexOf(failed.at(-1)!));
-  expect(await lastAnnounce(added.infohash, MESH.self)).toBe(announced.self);
 
   const playing = await waitForPlaying(request, stream.id, 30_000);
   expect(playing.path, timeline(shown)).toBe(VPN_PATH);
   expect(playing.aceIdKind).toBe("content-id");
+  // A start, not a recovery, and before its own session on the direct path gave up.
+  expect(
+    shown.filter(({ state }) => state === "error"),
+    timeline(shown),
+  ).toEqual([]);
+  expect(playing.recoveries).toBe(0);
+  expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
+  // Its own engine on the direct path is its standby there now, with the session it still opens.
+  expect((await standbys(request, stream.id)).map((standby) => standby.split(" ", 1)[0])).toContain("direct");
 
-  // The controller holds the two failed starts against the direct path, since the stream loads on
-  // the VPN: one stream, so the path is suspect. It still answers its probes, and it stays up. Read
-  // at once: the canary's check (the next test) can make it failing from 15 s on.
+  // That session fails as the start would have: the engine could not load the content there. It
+  // never had the content there: the tracker is in the transport file, so an engine that had it
+  // would have announced from this runner's address. The controller counts the failure against the
+  // direct path, since the stream loads on the VPN: one stream, so the path is suspect. It still
+  // answers its probes, and it stays up. Read at once: the canary's check (the next test) can make
+  // it failing from 15 s on.
+  await expect
+    .poll(async () => directOpens(request, "load-failed", "stream"), { timeout: 150_000, intervals: [1000] })
+    .toBe(loadFailures + 1);
   const direct = await pathView(request, "direct");
   expect(direct?.up).toBe(true);
   expect(direct?.startHealth, timeline(shown)).toBe("suspect");
   expect(direct?.startHealthReason).toContain("could not load its content here");
   expect(direct?.startHealthSince).not.toBeNull();
   expect((await pathView(request, VPN_PATH))?.startHealth).toBe("ok");
+  expect(await lastAnnounce(added.infohash, MESH.self)).toBe(announced.self);
 
+  // The tests that follow run without standbys.
+  await patchSettings(request, { hotStandby: false });
+  await expect.poll(async () => standbys(request, stream.id), { timeout: 60_000 }).toEqual([]);
+  await expect.poll(async () => standbys(request, run.playingId), { timeout: 60_000 }).toEqual([]);
   await expect
     .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })
     .toBe(true);

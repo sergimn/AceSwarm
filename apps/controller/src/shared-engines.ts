@@ -194,6 +194,22 @@ export class SharedEngines {
   }
 
   /**
+   * The stream no longer plays from the engine, and the session it opens there stays as its standby
+   * session: it started, and a standby on another path delivered first. The reverse of `promote`.
+   * Returns false when the engine is gone.
+   */
+  demote(handle: EngineHandle, streamId: string): boolean {
+    const instance = this.find(handle);
+    if (instance === undefined) {
+      return false;
+    }
+    leave(instance, streamId, "play");
+    instance.failures.delete(streamId);
+    join(instance, streamId, "standby");
+    return true;
+  }
+
+  /**
    * The stream left the engine. A replaced engine without streams is removed. A path's engine stays
    * for the idle timeout (see `sweepIdle`): a stream whose move to it failed comes back to it, and a
    * new engine would start cold, which can take minutes to find peers. A stream that never `played`

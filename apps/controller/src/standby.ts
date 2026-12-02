@@ -209,10 +209,12 @@ export class StreamStandbys {
   /**
    * The engine of its own the stream played from before it failed over, which becomes the standby
    * on its path. Its address has its path at the gateway already. A path that has a standby keeps
-   * that one, and this engine goes. It opens a session on the next check.
+   * that one, and this engine goes. It opens a session on the next check. With `opening`, the
+   * stream started, and a standby on another path delivered first: the engine may be the path's
+   * shared engine, and the session the stream still opens there becomes the standby's.
    */
-  async adopt(path: string, engine: EngineHandle): Promise<void> {
-    const standby = StandbyEngine.adopted(path, engine, this.engineDeps);
+  async adopt(path: string, engine: EngineHandle, opening?: Promise<EngineSession>): Promise<void> {
+    const standby = StandbyEngine.adopted(path, engine, this.engineDeps, opening);
     if (this.standbys.has(path) || this.usable?.(path) === false) {
       standby.dropped = true;
       const why = this.standbys.has(path) ? "the path has a standby already" : "the stream may not use its path";

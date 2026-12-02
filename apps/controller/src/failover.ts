@@ -40,6 +40,11 @@ interface FailoverFrom {
 export interface EngineFailover extends FailoverFrom {
   standby: TakenStandby;
   handover: HandoverTiming;
+  /**
+   * The session the stream still opens on `from`: it starts, and a standby delivered first (see
+   * `StreamFailover.openRacing`). It becomes the session of the standby on the path it leaves.
+   */
+  opening?: Promise<EngineSession> | undefined;
 }
 
 /** A failover that may have delivered after it gave up: see `finishLateFailover`. */
@@ -63,7 +68,7 @@ export async function failOverTo(host: FailoverHost, failover: EngineFailover): 
     host.standbys.restore(standby);
     throw error;
   }
-  await finish(host, failover, standby, pipeline);
+  await finish(host, failover, standby, pipeline, failover.opening);
 }
 
 /**
@@ -89,6 +94,7 @@ async function finish(
   failover: FailoverFrom,
   standby: TakenStandby,
   pipeline: PipelineStatus,
+  opening?: Promise<EngineSession>,
 ): Promise<void> {
   const { from } = failover;
   const engine = standby.engine;
@@ -109,10 +115,24 @@ async function finish(
   }
   if (from.sharedPath === null && failover.fromPath !== null) {
     host.gateway.forget(from.ip);
-    await host.standbys.adopt(failover.fromPath, from);
+    await host.standbys.adopt(failover.fromPath, from, opening);
     return;
   }
+  // A session it still opens there stays as its standby session, which it no longer plays from.
+  if (opening !== undefined && failover.fromPath !== null && host.shared?.demote(from, host.streamId) === true) {
+    await host.standbys.adopt(failover.fromPath, from, opening);
+    return;
+  }
+  void stopWhenOpen(host, opening);
   await host.release(from).catch((error: unknown) => {
     host.logger.warn({ err: error, engine: from.name }, "could not let go of the engine the stream left");
   });
+}
+
+/** Stops the session the stream still opened on an engine it left, once it opens. */
+async function stopWhenOpen(host: FailoverHost, opening: Promise<EngineSession> | undefined): Promise<void> {
+  const session = await opening?.catch(() => undefined);
+  if (session !== undefined) {
+    await host.ace.stopSession(session.commandUrl).catch(() => undefined);
+  }
 }
