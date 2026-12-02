@@ -390,7 +390,7 @@ export class StreamSupervisor {
   /**
    * Brings the stream's pipeline, stats and peers up to date, and its standbys' data (see
    * `StepWatch`, which calls it while a step takes long). A stream without a session keeps its
-   * standbys meanwhile, as each check of it does: they race its start. Public for tests.
+   * standbys meanwhile, which race its start (see `StreamFailover.observe`). Public for tests.
    */
   async observe(): Promise<void> {
     await Promise.all([this.poll(), this.failover.observe(this.session !== undefined)]);

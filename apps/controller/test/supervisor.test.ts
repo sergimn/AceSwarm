@@ -2665,7 +2665,7 @@ describe("hot standby on the other paths", () => {
   const vpnB: PathStatus = { ...direct, id: "wg:b", kind: "wireguard", label: "VPN B", score: 0.4 };
 
   /** A stream that starts on the direct path, whose own session opens once `open` is called. */
-  async function opening(fakes: Fakes = {}) {
+  async function opening() {
     const gate = latch();
     const hold: Hold = { sessionOn: new Map([[main.baseUrl, gate.promise]]) };
     const sources = new Set([play(main), play(standbyEngine)]);
@@ -2674,7 +2674,6 @@ describe("hot standby on the other paths", () => {
       sources,
       hotStandby: { on: true },
       hold,
-      ...fakes,
     });
     const step = fake.instance.tick();
     await settle();
@@ -2930,9 +2929,7 @@ describe("hot standby on the other paths", () => {
   describe("while the stream can't open a session", () => {
     test("keeps learning which standbys are hot", async () => {
       const fake = await stuck();
-      // Longer than a standby stays hot without new data. Its next start is on the direct path
-      // again, and the one after on the VPN (see `StreamPaths.forStart`), whose standby then goes.
-      for (let check = 0; check < 2; check += 1) {
+      for (let check = 0; check < 5; check += 1) {
         fake.clock.now += 6000;
         await fake.instance.tick();
       }
@@ -2965,7 +2962,7 @@ describe("hot standby on the other paths", () => {
     test("starts a standby on the other path while its own session opens, and keeps it hot", async () => {
       const fake = await opening();
       expect(fake.instance.path).toBe("direct");
-      // The check before the start had no engine to tell where the stream starts.
+      // A check of a stream without a session starts none: its next start may take another path.
       expect(fake.instance.view().standbys).toEqual([]);
 
       // A long step: what observes the stream meanwhile keeps its standbys, as a check would.
@@ -3020,9 +3017,11 @@ describe("hot standby on the other paths", () => {
         hotStandby: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
       });
+      // It played on the direct path before, as after a controller restart.
+      fake.instance.updateConfig({ ...stream, path: "direct" });
       const step = fake.instance.tick();
       await settle();
-      // The paths come while its session opens: its engine has none yet.
+      // The paths come while its session opens: its engine has none at the gateway yet.
       paths.push(direct, vpn);
       await fake.instance.observe();
       await settle();

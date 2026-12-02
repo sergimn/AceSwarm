@@ -13,7 +13,8 @@ export class StepWatch {
   private readonly logger: Logger;
   private readonly observe: () => Promise<void>;
   private since: number | undefined;
-  private observing = false;
+  /** The observation in progress. */
+  private observing: Promise<void> | undefined;
   private timer: NodeJS.Timeout | undefined;
 
   /**
@@ -44,23 +45,26 @@ export class StepWatch {
     }, this.everyMs);
   }
 
-  stop(): void {
+  /**
+   * No observation starts after this. Waits for the one in progress, if any: it may start standbys,
+   * which a stream that stops must not leave behind.
+   */
+  async stop(): Promise<void> {
     clearInterval(this.timer);
     this.timer = undefined;
+    await this.observing;
   }
 
   /** Observes the stream when a step has run for `everyMs` and the last observation is done. */
   async check(): Promise<void> {
-    if (this.since === undefined || this.observing || this.now() - this.since < this.everyMs) {
+    if (this.since === undefined || this.observing !== undefined || this.now() - this.since < this.everyMs) {
       return;
     }
-    this.observing = true;
-    try {
-      await this.observe();
-    } catch (error) {
+    const observing = this.observe().catch((error: unknown) => {
       this.logger.warn({ err: error }, "could not observe the stream during a long step");
-    } finally {
-      this.observing = false;
-    }
+    });
+    this.observing = observing;
+    await observing;
+    this.observing = undefined;
   }
 }
