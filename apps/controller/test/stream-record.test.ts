@@ -1,3 +1,4 @@
+import type { AceIdKind } from "@aceswarm/shared/ace-id";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, test } from "vitest";
@@ -34,13 +35,29 @@ type Refusal = "file" | "id" | "both" | "id-other";
 
 /**
  * A stream record whose engine opens what `refuse` (then `refusal.now`) doesn't name; the store
- * holds `file`, and the lookup may fail on the engine's path while `lookup.fails`.
+ * holds `file`, and the lookup may fail on the engine's path while `lookup.fails`. `kind` is the
+ * kind of identifier the stream has saved, and `played` says it had video before.
  */
-function record(options: { file?: KeptTransportFile | null; refuse?: Refusal; lookup?: { fails: boolean } } = {}) {
-  let stored: StreamConfig = { ...config, transportFile: options.file ?? null };
+function record(
+  options: {
+    file?: KeptTransportFile | null;
+    refuse?: Refusal;
+    lookup?: { fails: boolean };
+    kind?: AceIdKind | null;
+    played?: boolean;
+  } = {},
+) {
+  let stored: StreamConfig = {
+    ...config,
+    aceIdKind: options.kind === undefined ? config.aceIdKind : options.kind,
+    lastFrameAt: options.played === true ? "2026-11-30T11:00:00.000Z" : null,
+    transportFile: options.file ?? null,
+  };
   const lookup = options.lookup ?? { fails: false };
   const refusal: { now: Refusal | undefined } = { now: options.refuse };
   const tries: { via: string; by: string }[] = [];
+  // The kind of identifier each start by an identifier asked the engine for.
+  const kinds: AceIdKind[] = [];
   // Each start that played from the file: whether its identifier failed to load first.
   const played: boolean[] = [];
   let opened = 0;
@@ -51,7 +68,8 @@ function record(options: { file?: KeptTransportFile | null; refuse?: Refusal; lo
   };
   const refused = (via: "file" | "id"): boolean => refusal.now === via || refusal.now === "both";
   const ace = {
-    startSession: () => {
+    startSession: (_baseUrl: string, _aceId: string, kind: AceIdKind) => {
+      kinds.push(kind);
       if (refusal.now === "id-other") {
         return Promise.reject(new EngineError("start session: empty response"));
       }
@@ -92,10 +110,12 @@ function record(options: { file?: KeptTransportFile | null; refuse?: Refusal; lo
     opens,
     logger: createLogger("test", "silent"),
   } as unknown as StreamRecordDeps;
-  const instance = new StreamRecord(config, deps);
+  // The record has not read the store's kept file yet.
+  const instance = new StreamRecord({ ...stored, transportFile: null }, deps);
   return {
     instance,
     tries,
+    kinds,
     played,
     lookup,
     refusal,
@@ -276,4 +296,39 @@ test("a move or a failover ends the rule for a start from the file that brought 
   expect(instance.opensFromFile()).toBe(true);
   await instance.openSession(engine, "stream");
   expect(tries.map(({ via }) => via)).toEqual(["kept-file", "kept-file", "kept-file"]);
+});
+
+test("a stream that played asks for its own kind of identifier only when the engine can't load its content", async () => {
+  const { instance, tries, kinds } = record({ kind: "infohash", played: true, refuse: "id" });
+  await expect(instance.openSession(engine, "stream")).rejects.toThrow("failed to load content");
+  expect(kinds).toEqual(["infohash"]);
+  // One try, whatever it is for.
+  await expect(instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
+  expect(kinds).toEqual(["infohash", "infohash"]);
+  expect(tries).toEqual([
+    { via: "id", by: "stream" },
+    { via: "id", by: "standby" },
+  ]);
+  expect(instance.config.aceIdKind).toBe("infohash");
+});
+
+test("a stream that played still asks for the other kind when its own was refused some other way", async () => {
+  const { instance, kinds } = record({ kind: "infohash", played: true, refuse: "id-other" });
+  await expect(instance.openSession(engine, "stream")).rejects.toThrow("empty response");
+  expect(kinds).toEqual(["infohash", "content-id"]);
+});
+
+test("a stream that never played, whose kind a link may only have implied, asks for both kinds", async () => {
+  for (const kind of ["infohash", null] as const) {
+    const { instance, kinds } = record({ kind, refuse: "id" });
+    await expect(instance.openSession(engine, "stream")).rejects.toThrow("failed to load content");
+    expect(kinds).toEqual(kind === "infohash" ? ["infohash", "content-id"] : ["content-id", "infohash"]);
+  }
+});
+
+test("a stream that played opens from its kept file after the one try that failed to load the content", async () => {
+  const { instance, tries, kinds } = record({ file: FILE, kind: "infohash", played: true, refuse: "id" });
+  expect((await instance.openSession(engine, "stream")).playbackUrl).toContain("/play/file/");
+  expect(kinds).toEqual(["infohash"]);
+  expect(tries.map(({ via }) => via)).toEqual(["id", "kept-file"]);
 });

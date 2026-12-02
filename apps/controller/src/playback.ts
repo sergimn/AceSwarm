@@ -4,6 +4,7 @@ import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import { kindsToTry, type AceIdKind } from "@aceswarm/shared/ace-id";
 import { EngineError, SessionRefusedError, type AcestreamClient, type EngineSession } from "./acestream.ts";
 import type { TranscoderClient } from "./clients.ts";
+import { failedOpenResult } from "./session-opens.ts";
 
 export async function sleep(ms: number): Promise<void> {
   await wait(ms);
@@ -33,12 +34,19 @@ export function exitedPipeline(previous: PipelineStatus | undefined, error: stri
  * the engine rejects the wrong kind quickly, so the other kind is tried next. Returns the kind
  * that worked, for the caller to remember. When the engine refuses every kind, the error says the
  * last refusal and keeps them all (`SessionRefusedError`).
+ *
+ * When an engine took the `known` kind before (`knownWorked`) and now can't load the content, the
+ * other kind is not tried: it is the wrong content, and an engine whose lookup is blocked only
+ * says so after about 45 s for each kind, so the second try would double the wait for nothing. Any
+ * other refusal still goes on to the other kind. A kind that only a link implies, which no engine
+ * took yet, may be wrong, so it keeps the other kind as the way out.
  */
 export async function startSessionOfAnyKind(
   ace: AcestreamClient,
   baseUrl: string,
   aceId: string,
   known: AceIdKind | null,
+  knownWorked = false,
 ): Promise<{ session: EngineSession; kind: AceIdKind }> {
   const refusals: string[] = [];
   for (const kind of kindsToTry(known)) {
@@ -49,6 +57,9 @@ export async function startSessionOfAnyKind(
         throw error;
       }
       refusals.push(error.message);
+      if (knownWorked && kind === known && failedOpenResult(error) === "load-failed") {
+        break;
+      }
     }
   }
   throw new SessionRefusedError(refusals);

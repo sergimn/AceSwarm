@@ -50,7 +50,8 @@ export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
 /**
  * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
  * both kinds of id only failed to load the content when the engine said so for each of them: the
- * wrong kind is refused with the same words, quickly.
+ * wrong kind is refused with the same words, quickly. One that tried only the kind an engine took
+ * before (see `startSessionOfAnyKind`) has the one refusal to go by.
  */
 export function failedOpenResult(error: unknown): OpenResult {
   if (!(error instanceof EngineError)) {
