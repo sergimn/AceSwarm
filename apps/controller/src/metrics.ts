@@ -197,6 +197,8 @@ export class ControllerMetrics {
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
   /** How long each run of an engine lasted, by kind of engine and why it ended (see `EngineRuns`). */
   readonly engineLifetime: Histogram<"kind" | "reason">;
+  /** How long streams took from their start to their first video, by where it came from (see `StartClock`). */
+  readonly streamStarts: Histogram<"from">;
   /** Whether sessions start on each network path, and every try to open one. */
   readonly pathStarts: PathStartMetrics;
 
@@ -256,6 +258,21 @@ export class ControllerMetrics {
       buckets: [30, 60, 120, 300, 900, 3600, 21_600, 86_400, 604_800, 2_592_000],
       registers,
     });
+    this.streamStarts = new Histogram({
+      name: "aceswarm_stream_start_seconds",
+      help:
+        "Time from a stream's start (added, enabled, or the controller started) to its first video, by where " +
+        "that came from: its own session (own) or a hot standby on another path (standby)",
+      labelNames: ["from"],
+      // A stream on a path that delivers starts within seconds; one that fails on a path tries again
+      // after 45 to 90 seconds, and one whose broadcast is off waits for it.
+      buckets: [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1800],
+      registers,
+    });
+    // From zero, so that a dashboard sees the first start of each kind as an increase.
+    for (const from of ["own", "standby"]) {
+      this.streamStarts.zero({ from });
+    }
     // From zero, so that the first run that ends for a reason shows as an increase.
     for (const [kind, reasons] of Object.entries(ENGINE_END_REASONS)) {
       for (const reason of reasons) {

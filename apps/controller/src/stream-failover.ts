@@ -4,8 +4,10 @@ import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import { lastSignOfVideo } from "./health.ts";
+import type { ControllerMetrics } from "./metrics.ts";
 import type { RecoverySteps } from "./recovery-steps.ts";
 import type { OpenSession } from "./standby-engine.ts";
+import { StartClock } from "./start-clock.ts";
 import { StartRace } from "./start-race.ts";
 import type { TakenStandby } from "./standby.ts";
 import type { MovedStream, StreamEngines } from "./stream-engines.ts";
@@ -42,6 +44,7 @@ export interface StreamFailoverHost {
   setState: (state: StreamState, message: string | null) => void;
   /** The stream's recovery steps, which a failover is one of. */
   steps: RecoverySteps;
+  metrics: Pick<ControllerMetrics, "streamStarts">;
   /**
    * The stream plays from the engine it moved to, on `path`; a move that is no path switch (a
    * start, see `openRacing`) says so with `switchingPath` false.
@@ -67,11 +70,14 @@ export class StreamFailover {
   private startedAt: number | undefined;
   /** The stream's start while its own session opens, which its standbys race (see `openRacing`). */
   private race: StartRace | undefined;
+  /** How long the stream took to start, and from where. */
+  private readonly clock: StartClock;
 
   constructor(engines: StreamEngines, paths: StreamPaths, host: StreamFailoverHost) {
     this.engines = engines;
     this.paths = paths;
     this.host = host;
+    this.clock = new StartClock(host.metrics);
   }
 
   /** Keeps the stream's standbys on the other paths (see `StreamStandbys.maintain`). */
@@ -218,6 +224,7 @@ export class StreamFailover {
       this.lastVideoAt = Math.max(this.lastVideoAt ?? 0, Date.parse(pipeline.lastFrameAt));
     }
     this.startedAt ??= now;
+    this.clock.saw(pipeline, this.startedAt);
     await this.engines.standbys.maintain({
       enabled: this.host.enabled(),
       sharing: this.host.sharing(),
@@ -361,8 +368,14 @@ export class StreamFailover {
       standby,
       start,
       handover: { timeoutMs, pollMs: Math.min(tickMs, 1000), now, sleep, starting: steps.handingOver },
-      commit: async (moved, to) => this.host.commit(moved, to, start === undefined),
+      commit: async (moved, to) => this.committed(moved, to, start === undefined),
     });
+  }
+
+  /** The stream plays from a standby's engine now (see `StreamFailoverHost.commit`). */
+  private async committed(moved: MovedStream, to: string, switchingPath: boolean): Promise<void> {
+    this.clock.movedToStandby();
+    await this.host.commit(moved, to, switchingPath);
   }
 
   /**
@@ -383,7 +396,7 @@ export class StreamFailover {
           session,
           pipeline,
           // Late video of a start from a standby (see `startFrom`) is no path switch either.
-          commit: async (moved, to) => this.host.commit(moved, to, this.lastVideoAt !== undefined),
+          commit: async (moved, to) => this.committed(moved, to, this.lastVideoAt !== undefined),
         }))
       );
     } finally {

@@ -339,6 +339,8 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   // The source a path move asked the transcoder to cut over to, and the one it plays from.
   let pending: string | undefined;
   let active = pipeline.source;
+  // When the transcoder last started a pipeline (one a previous run left started long before).
+  let startedAt = pipeline.startedAt;
   // The sources of every handover the transcoder was asked for.
   const handovers: string[] = [];
   const real = {
@@ -346,6 +348,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     pending: undefined as string | undefined,
     since: 0,
     lastFrameAt: null as string | null,
+    startedAt: pipeline.startedAt,
     /** When the transcoder last followed a layout change of the source it plays (a test sets it). */
     layoutChangedAt: null as string | null,
   };
@@ -380,7 +383,8 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     }
     const source = real.active;
     const { lastFrameAt, layoutChangedAt } = real;
-    return { ...pipeline, state, source, pendingSource: real.pending ?? null, lastFrameAt, layoutChangedAt };
+    const pendingSource = real.pending ?? null;
+    return { ...pipeline, state, source, pendingSource, lastFrameAt, layoutChangedAt, startedAt: real.startedAt };
   };
   // Like the transcoder, it reads standbys also before the stream has a pipeline.
   const readerStatus = (sources: string[]): StandbyReaderStatus[] | undefined => {
@@ -415,6 +419,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
       }
       if (handover !== true) {
         active = input.source;
+        startedAt = new Date(clock.now).toISOString();
       }
       if (fakes.sources !== undefined) {
         fakes.exits?.delete(input.source);
@@ -426,10 +431,11 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
           real.active = input.source;
           real.pending = undefined;
           real.lastFrameAt = null;
+          real.startedAt = new Date(clock.now).toISOString();
         }
         return Promise.resolve(realStatus());
       }
-      return Promise.resolve(pipeline);
+      return Promise.resolve({ ...pipeline, startedAt });
     },
     status: () => {
       if (fakes.transcoderDown?.on === true) {
@@ -448,8 +454,8 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
       const liveEdge = fakes.liveEdge?.value ?? null;
       return Promise.resolve(
         delivers
-          ? { ...pipeline, source, liveEdge, lastFrameAt: new Date(clock.now).toISOString() }
-          : { ...pipeline, source, liveEdge },
+          ? { ...pipeline, source, liveEdge, startedAt, lastFrameAt: new Date(clock.now).toISOString() }
+          : { ...pipeline, source, liveEdge, startedAt },
       );
     },
     stop: () => {
@@ -571,6 +577,31 @@ async function succeeded(fake: { metrics: ControllerMetrics }): Promise<Record<s
       .map(({ labels, value }) => [String((labels as Record<string, unknown>)["action"]), value]),
   );
 }
+
+/** The starts timed so far (see `StartClock`), by where the first video came from: how many, and their seconds in all. */
+async function timedStarts(fake: { metrics: ControllerMetrics }): Promise<Record<string, [number, number]>> {
+  const { values } = await fake.metrics.streamStarts.get();
+  const of = (suffix: string, from: string): number =>
+    values.find(({ metricName, labels }) => metricName?.endsWith(suffix) === true && labels.from === from)?.value ?? 0;
+  return Object.fromEntries(
+    ["own", "standby"]
+      .filter((from) => of("_count", from) > 0)
+      .map((from) => [from, [of("_count", from), of("_sum", from)]]),
+  );
+}
+
+test("times the stream's start, from its first check to its first video", async () => {
+  const fake = supervisor([direct], { sources: new Set([`${engine.baseUrl}/play`]) });
+  await fake.instance.tick();
+  fake.clock.now += 7000;
+  await fake.instance.tick();
+  expect(fake.instance.view().state).toBe("playing");
+  expect(await timedStarts(fake)).toEqual({ own: [1, 7] });
+  // Only its first video: what follows is recovery.
+  fake.clock.now += 60_000;
+  await fake.instance.tick();
+  expect(await timedStarts(fake)).toEqual({ own: [1, 7] });
+});
 
 test("gives an engine a path at start when the gateway's paths are known", async () => {
   const { instance, assigned } = supervisor([direct]);
@@ -1126,6 +1157,8 @@ describe("taking over the playback after a controller restart", () => {
     await fake.instance.tick();
     expect(fake.instance.view()).toMatchObject({ state: "playing", recoveries: 0 });
     expect(fake.sessions()).toBe(0);
+    // It did not start: its ffmpeg began before this run.
+    expect(await timedStarts(fake)).toEqual({});
   });
 
   test("on a shared engine too", async () => {
@@ -3015,6 +3048,7 @@ describe("hot standby on the other paths", () => {
       await fake.instance.tick();
       expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a", recoveries: 0 });
       expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", state: "hot" }]);
+      expect(Object.keys(await timedStarts(fake))).toEqual(["standby"]);
       // One session on each engine: the one it opened on the direct path is that standby's.
       expect(fake.sessions()).toBe(2);
       expect(fake.stopped).toEqual([]);

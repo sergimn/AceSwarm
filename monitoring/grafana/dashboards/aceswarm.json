@@ -2914,6 +2914,237 @@
     },
     {
       "type": "row",
+      "title": "How fast streams start",
+      "id": 69,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 205
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Time to first video",
+      "id": 70,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How long the streams that started in the hour before each point took from their start (added, enabled, or the controller started) to their first video (aceswarm_stream_start_seconds): the median, and the time 19 starts in 20 took at most. By where that video came from: own (the stream's own session) or standby (a hot standby on another path, which raced the stream's own session and delivered first). A stream that the controller took over after a restart did not start, and a stream that waits for its broadcast counts the wait. Gaps are hours without a start.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 206
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (from, le) (increase(aceswarm_stream_start_seconds_bucket[1h]))) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{from}}: median",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum by (from, le) (increase(aceswarm_stream_start_seconds_bucket[1h]))) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{from}}: 95th percentile",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "showPoints": "always",
+            "pointSize": 5,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "bargauge",
+      "title": "Starts in range",
+      "id": 71,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many streams got their first video in the dashboard's range, by where it came from: own (the stream's own session) or standby (a hot standby on another path that delivered first). A stream that the controller took over after a restart is not a start.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 12,
+        "y": 206
+      },
+      "targets": [
+        {
+          "expr": "round(sum by (from) (increase(aceswarm_stream_start_seconds_count[$__range])))",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{from}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Median time to first video in range",
+      "id": 72,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The median time from a stream's start to its first video, over the starts in the dashboard's range (aceswarm_stream_start_seconds), by where the video came from: own (the stream's own session) or standby (a hot standby on another path). Read from the histogram's buckets, so it is an estimate within a bucket (5, 10, 15, 20, 30, 45, 60, 90 seconds and up).",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 206
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.5, sum by (from, le) (increase(aceswarm_stream_start_seconds_bucket[$__range]))) > 0",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{from}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Starts whose content did not load, per hour",
+      "id": 73,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Tries to open a stream's own session, to start or restart it, whose engine answered that it could not load the content, in the hour before each point, by the engine's path (aceswarm_path_session_opens_total with by=\"stream\" and result=\"load-failed\"). Each one is a start that waited 45 to 90 seconds for nothing, as where the content lookup is blocked. After one, the stream's next start goes to another of its paths. Standbys, moves and the canary's checks are in Session opens per hour.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 214
+      },
+      "targets": [
+        {
+          "expr": "sum by (path) (increase(aceswarm_path_session_opens_total{by=\"stream\",result=\"load-failed\"}[1h])) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
       "title": "Can each path start streams?",
       "id": 60,
       "collapsed": false,
@@ -2921,7 +3152,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 222
       },
       "panels": []
     },
@@ -2938,7 +3169,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 223
       },
       "targets": [
         {
@@ -3002,7 +3233,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 212
+        "y": 229
       },
       "targets": [
         {
@@ -3107,7 +3338,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 212
+        "y": 229
       },
       "targets": [
         {
@@ -3172,7 +3403,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 212
+        "y": 229
       },
       "targets": [
         {
@@ -3229,7 +3460,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 220
+        "y": 237
       },
       "targets": [
         {
@@ -3277,7 +3508,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 220
+        "y": 237
       },
       "targets": [
         {
@@ -3317,7 +3548,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 220
+        "y": 237
       },
       "targets": [
         {
@@ -3382,7 +3613,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 228
+        "y": 245
       },
       "panels": []
     },
@@ -3398,7 +3629,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 229
+        "y": 246
       },
       "targets": [
         {
@@ -3432,7 +3663,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 239
+        "y": 256
       },
       "targets": [
         {
