@@ -89,9 +89,9 @@ function iptables(args: string[], options: { stdio?: "ignore" } = {}): void {
 }
 
 /** Adds or removes a DROP rule for traffic this runner's containers forward. */
-function setForwardDrop(match: string[], drop: boolean): void {
+function setForwardDrop(match: string[], drop: boolean, target: string[] = ["DROP"]): void {
   const chain = PODMAN ? "FORWARD" : "DOCKER-USER";
-  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", "DROP"];
+  const rule = [chain, ...match, "-m", "comment", "--comment", "aceswarm-e2e", "-j", ...target];
   const present = (): boolean => {
     try {
       iptables(["-C", ...rule], { stdio: "ignore" });
@@ -141,6 +141,20 @@ export function setDirectLookupBlocked(blocked: boolean): void {
   if (!blocked) {
     directLookup.rule = undefined;
   }
+}
+
+/**
+ * Experiment (never merged): like `setDirectLookupBlocked`, but each connection is refused with a
+ * TCP reset instead of dropped, so the engine learns at once that the server cannot be reached.
+ */
+export function setDirectLookupRefused(refused: boolean): void {
+  const gateway = serviceNetworkIp("netgw", "egress");
+  expect(gateway, "the gateway's address on its egress network").toMatch(/^\d{1,3}(\.\d{1,3}){3}$/);
+  setForwardDrop(["-s", `${gateway}/32`, "-p", "tcp", "!", "-d", MESH_RANGE], refused, [
+    "REJECT",
+    "--reject-with",
+    "tcp-reset",
+  ]);
 }
 
 /**
