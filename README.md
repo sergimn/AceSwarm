@@ -69,7 +69,6 @@ All settings live in `.env`. `.env.example` explains each one. The most importan
 - Turn on **One engine per path** (under **Settings**) when you run several streams: they then share one engine instead of each starting its own.
 - With WireGuard profiles, [hot standby](#hot-standby) gives each stream an engine on every other path too, so streams × paths engines without **One engine per path**. On a Pi, turn that on, or set `STANDBY_MAX_PATHS=1`, or turn hot standby off. Standbys also start when streams start, up to `STANDBY_START_CONCURRENCY_MAX` (10) at once: lower it when the Pi starts many streams together, after a restart of the stack say.
 - An engine levels off at about its cache plus 150 MB, about 275 MB with the default settings. The Pi's arm64 engine behaved like the x86 one in testing, so an 8 GB Pi has room for several streams with their own engines. The dashboard shows how much each engine really uses.
-- The dashboard's **Engines connected to the Internet** shows every path as "Not connected" on a Pi, for now: the arm64 engine's own check can't look up the names of the websites it tries, so it always says it is not connected, while its streams play. See [Monitoring](docs/architecture.md#monitoring).
 - To use less memory, lower `ENGINE_MEMORY_CACHE_MB`: with 50, the arm64 engine stayed at about 175 MB in testing. [Cache on disk](#cache-on-disk) also works on a Pi, with a workaround for its engine: see there.
 
 ### Cache on disk
