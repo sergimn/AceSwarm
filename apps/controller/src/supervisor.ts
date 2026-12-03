@@ -94,8 +94,9 @@ export class StreamSupervisor {
       sourceStale: () => this.sourceWait.waiting,
       setState: this.setState,
       steps: this.steps,
-      commit: async (moved, path) => this.commitMove(moved, path, true),
+      commit: async (moved, path, switchingPath = true) => this.commitMove(moved, path, switchingPath),
       openSession: async (engine) => this.record.openSession(engine, "standby"),
+      openStream: async (engine) => this.record.openSession(engine, "stream"),
     });
   }
 
@@ -187,7 +188,7 @@ export class StreamSupervisor {
     if (this.engine === undefined || this.session === undefined) {
       this.startNowIfAsked();
       await this.failover.keepStandbys();
-      if (await this.bootstrap()) {
+      if ((await this.failover.startFromStandby()) || (await this.bootstrap())) {
         // A restart asked for while it started changes nothing: the stream just started, and a
         // restart on the next check would replace the engine it started.
         this.forceRestart = false;
@@ -244,10 +245,10 @@ export class StreamSupervisor {
     this.paths.rememberHealth(this.stream.path, health);
     if (health.healthy) {
       await this.onVideo(engine);
-    } else if (health.state === "starting" || health.state === "buffering") {
-      this.setState(this.sourceWait.state(health.state), this.sourceWait.starting(health.reason));
-    } else {
+    } else if (health.state !== "starting" && health.state !== "buffering") {
       await this.recover(health);
+    } else if (!(await this.failover.startFromStandby())) {
+      this.setState(this.sourceWait.state(health.state), this.sourceWait.starting(health.reason));
     }
   }
 
@@ -329,9 +330,7 @@ export class StreamSupervisor {
         return await this.bootstrapShared();
       }
       this.setState(this.sourceWait.state("starting"), "starting engine");
-      this.engine = await this.engines.startOwn(this.engine, async (starting) => {
-        await this.assignStartPath(starting);
-      });
+      this.engine = await this.engines.startOwn(this.engine, async (starting) => this.assignStartPath(starting));
       if (!this.engines.gateway.has(this.engine.ip)) {
         // The gateway's paths were not known yet while it started, or the assignment failed.
         await this.assignStartPath(this.engine);
@@ -381,9 +380,7 @@ export class StreamSupervisor {
       policy: this.policy,
       now: this.now(),
       logger: this.logger,
-      move: async () => {
-        await this.moveTo(engine, path, { switchingPath: false, handover: this.state === "playing" });
-      },
+      move: async () => this.moveTo(engine, path, { switchingPath: false, handover: this.state === "playing" }),
     });
   }
 
@@ -596,9 +593,7 @@ export class StreamSupervisor {
         ? { timeoutMs, pollMs, now: this.now, sleep: this.sleep, starting: this.steps.handingOver }
         : undefined,
       openSession: async (engine) => this.record.openSession(engine, "move"),
-      commit: async (moved) => {
-        await this.commitMove(moved, target, options.switchingPath);
-      },
+      commit: async (moved) => this.commitMove(moved, target, options.switchingPath),
     });
   }
 
@@ -616,9 +611,9 @@ export class StreamSupervisor {
       this.stream.path === null || this.paths.allowed(this.stream.path)
         ? this.stream.path
         : (this.paths.forStart(this.stream.path, 0) ?? null);
-    const restarted = await this.engines.restartOwn(engine, reason, async (starting) => {
-      await this.record.applyPath(starting, path);
-    });
+    const restarted = await this.engines.restartOwn(engine, reason, async (starting) =>
+      this.record.applyPath(starting, path),
+    );
     this.engine = restarted;
     if (!this.engines.gateway.has(restarted.ip)) {
       await this.record.applyPath(restarted, path);
@@ -630,10 +625,15 @@ export class StreamSupervisor {
    * Opens a session on the engine and has the transcoder read it. The stream's first start after a
    * controller restart takes over the playback the previous run left instead, when there is one
    * (see `SavedPlayback`): nothing starts then, and health counts from when its ffmpeg started.
+   * The stream's standbys race the open, and one that delivers first wins (see
+   * `StreamFailover.openRacing`): the stream then plays from it already.
    */
   private async startPlayback(engine: EngineHandle): Promise<void> {
     const running = await this.record.takeOver(engine, this.now());
-    const session = running?.session ?? (await this.record.openSession(engine, "stream"));
+    const session = running?.session ?? (await this.failover.openRacing(engine));
+    if (session === undefined) {
+      return;
+    }
     this.session = session;
     this.attemptStartedAt = running?.startedAt ?? this.now();
     this.stats = running?.stats;

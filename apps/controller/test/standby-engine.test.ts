@@ -1,7 +1,7 @@
 import { Registry } from "@prometheus-io/client";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, test } from "vitest";
-import type { AcestreamClient } from "../src/acestream.ts";
+import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
 import type { NetgwClient } from "../src/clients.ts";
 import { EnginePaths } from "../src/engine-paths.ts";
 import type { EngineHandle, EngineManager } from "../src/engines.ts";
@@ -17,6 +17,62 @@ const engine: EngineHandle = {
   baseUrl: "http://172.31.250.12:6878",
   sharedPath: null,
 };
+
+const session: EngineSession = {
+  playbackUrl: `${engine.baseUrl}/play`,
+  statUrl: `${engine.baseUrl}/stat`,
+  commandUrl: `${engine.baseUrl}/cmd`,
+};
+
+/** The stream's own engine, adopted as the standby on its path while the stream's session still opens there. */
+function adoptedWhileOpening() {
+  const opening = Promise.withResolvers<EngineSession>();
+  const stopped: string[] = [];
+  const netgw = { assign: () => Promise.resolve(), unassign: () => Promise.resolve() } as unknown as NetgwClient;
+  const standby = StandbyEngine.adopted(
+    "direct",
+    engine,
+    {
+      streamId: "s1",
+      engines: { remove: () => Promise.resolve() } as unknown as EngineManager,
+      ace: {
+        stopSession: (commandUrl: string) => {
+          stopped.push(commandUrl);
+          return Promise.resolve();
+        },
+      } as unknown as AcestreamClient,
+      metrics: new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] })),
+      logger: createLogger("test", "silent"),
+      gateway: new EnginePaths(netgw),
+      nextGeneration: () => 3,
+      now: () => 1000,
+    },
+    opening.promise,
+  );
+  return { standby, opening, stopped };
+}
+
+test("a standby adopted while the stream's session opens takes that session rather than open another", async () => {
+  const { standby, opening } = adoptedWhileOpening();
+  const opens: string[] = [];
+  const opened = standby.open((handle) => {
+    opens.push(handle.name);
+    return Promise.resolve(session);
+  });
+  opening.resolve(session);
+  await opened;
+  expect(standby.session).toBe(session);
+  expect(opens).toEqual([]);
+});
+
+test("a standby adopted while the stream's session opens, and removed before it opened, stops that session once it opens", async () => {
+  const { standby, opening, stopped } = adoptedWhileOpening();
+  await standby.dispose("hot standby is off");
+  expect(stopped).toEqual([]);
+  opening.resolve(session);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(stopped).toEqual([session.commandUrl]);
+});
 
 test("a standby being removed still owns its engine until the container is gone", async () => {
   const removal = Promise.withResolvers<undefined>();

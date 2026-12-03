@@ -23,6 +23,10 @@ export class EnginePaths {
     return this.assigned.has(ip);
   }
 
+  pathOf(ip: string): string | undefined {
+    return this.assigned.get(ip);
+  }
+
   async assign(ip: string, path: string): Promise<void> {
     await this.netgw.assign({ ip, path });
     this.assigned.set(ip, path);

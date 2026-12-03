@@ -303,6 +303,20 @@ test("a move or a failover ends the rule for a start from the file that brought 
   expect(tries.map(({ via }) => via)).toEqual(["kept-file", "kept-file", "kept-file"]);
 });
 
+test("a start from the file that opens once the stream moved meanwhile is no start of the stream's", async () => {
+  const { instance, played } = record({ file: FILE, lookup: { fails: true } });
+  const standby = await instance.openSession(engine, "standby");
+  const opening = instance.openSession(engine, "stream");
+  // A standby on another path delivered first: the stream started from it, and the session that
+  // still opens becomes the standby's on its own engine's path.
+  await instance.movedTo(standby);
+  const session = await opening;
+  expect(session.playbackUrl).toContain("/play/file/");
+  await instance.sawVideo(pipeline(session.playbackUrl, true), 0, { engine, stats: undefined });
+  expect(played).toEqual([]);
+  expect(instance.opensFromFile()).toBe(true);
+});
+
 test("a stream that played asks for its own kind of identifier only when the engine can't load its content", async () => {
   const { instance, tries, kinds } = record({ kind: "infohash", played: true, refuse: "id" });
   // One try, whatever it is for.
