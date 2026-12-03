@@ -9,6 +9,8 @@ import {
   docker,
   engineContainers,
   engineExec,
+  engineSaysConnected,
+  metricValue,
   resetStack,
   stackUp,
   waitForPlaying,
@@ -19,7 +21,9 @@ import { broadcasts, type Broadcast } from "./mesh.ts";
  * The goal of the arm64 work: the Android engine (arm64, the Raspberry Pi's engine) keeps its stream
  * cache in a folder under ENGINE_CACHE_DIR, as the x86_64 engine does in disk-cache.spec.ts, and it
  * does that for two streams at once. It only runs on the arm64 runner of the E2E workflow, and checks
- * that the arm64 engine does that. The x86_64 runs skip it. See engine/arm64-shim.py.
+ * that the arm64 engine does that. The x86_64 runs skip it. See engine/arm64-shim.py. While its
+ * streams play, it also checks that the arm64 engine says whether it is connected to the Internet,
+ * as path-start.spec.ts checks for the x86_64 engine.
  */
 test.skip(process.arch !== "arm64", "the arm64 engine only: the arm64 leg of the E2E workflow runs this");
 test.describe.configure({ mode: "serial" });
@@ -221,4 +225,16 @@ test("a second stream on the arm64 engine gets an engine and a folder of its own
   // Both streams play.
   await waitForPlaying(request, run.firstId);
   await waitForPlaying(request, second.id);
+});
+
+test("the arm64 engine says it is connected to the Internet, and the controller exports that", async ({ request }) => {
+  // Asked at once: at each call, the engine tries a few large websites through its network path.
+  const [engine] = engineContainers(run.firstId);
+  expect(engine).toBeDefined();
+  expect(engineSaysConnected(engine!)).toBe(true);
+  // The controller asks every engine once a minute.
+  const labels = `stream="${run.firstId}",engine="[^"]+",role="playing",path="direct"`;
+  const connected = async (): Promise<number | undefined> =>
+    metricValue(await (await request.get("/metrics")).text(), "aceswarm_engine_connected", labels);
+  await expect.poll(connected, { timeout: 120_000 }).toBe(1);
 });

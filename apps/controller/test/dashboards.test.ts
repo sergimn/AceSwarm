@@ -85,6 +85,21 @@ test("the overview's row on starting streams only asks for metrics the controlle
   expect([...asked].filter((metric) => !exported.has(metric))).toEqual([]);
 });
 
+test("the overview shows whether each path's engines are connected right under the paths' status", () => {
+  const exported = controllerMetrics();
+  const { panels } = dashboard("aceswarm.json");
+  const status = panels.findIndex(({ title }) => title === "Path status");
+  const connected = panels[status + 1];
+  expect(connected?.title).toBe("Engines connected to the Internet");
+  const asked = (connected?.targets ?? []).flatMap(({ expr }) => expr.match(/aceswarm_[a-z_]+/g) ?? []);
+  expect(new Set(asked)).toEqual(new Set(["aceswarm_engine_connected"]));
+  expect(exported.has("aceswarm_engine_connected")).toBe(true);
+  // One lane per path, which an engine whose path isn't known yet would add with no name.
+  expect(connected?.targets?.map(({ expr }) => expr)).toEqual([
+    'min by (path) (aceswarm_engine_connected{path!=""}) + max by (path) (aceswarm_engine_connected{path!=""})',
+  ]);
+});
+
 test("the per-stream dashboard only asks for metrics the controller exports", () => {
   const exported = controllerMetrics();
   const asked = new Set(queries("aceswarm-streams.json").flatMap((query) => query.match(/aceswarm_[a-z_]+/g) ?? []));
@@ -94,7 +109,9 @@ test("the per-stream dashboard only asks for metrics the controller exports", ()
 
 test("the dashboards draw engines by their place, never by their container", () => {
   for (const file of ["aceswarm.json", "aceswarm-streams.json"]) {
-    const ofEngines = queries(file).filter((query) => /aceswarm_engine_memory(?:_cache)?(?:_limit)?_bytes/.test(query));
+    const ofEngines = queries(file).filter((query) =>
+      /aceswarm_engine_(?:memory(?:_cache)?(?:_limit)?_bytes|connected)/.test(query),
+    );
     expect(ofEngines.length).toBeGreaterThan(0);
     // Every one aggregates the engine gauges, which leaves the container's name out of the legend.
     expect(ofEngines.filter((query) => !/^(?:max|min|sum|avg|count)(?: by \([a-z, ]+\))? ?\(/.test(query))).toEqual([]);
