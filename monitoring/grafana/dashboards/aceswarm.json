@@ -3780,7 +3780,6 @@
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "decimals": 1,
           "thresholds": {
             "mode": "absolute",
             "steps": [
@@ -3817,10 +3816,6 @@
               {
                 "id": "displayName",
                 "value": "Lines"
-              },
-              {
-                "id": "decimals",
-                "value": 0
               }
             ]
           }
