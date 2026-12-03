@@ -1088,7 +1088,7 @@
         "type": "loki",
         "uid": "${logs}"
       },
-      "description": "The warnings and errors of the stream's own engines, newest first, a traceback with its error. A stream that plays from its path's shared engine has none here: the overview shows the shared engines' lines. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
+      "description": "The warnings and errors of the stream's own engines, newest first. A stream that plays from its path's shared engine has none here: the overview shows the shared engines' lines. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it.",
       "gridPos": {
         "h": 8,
         "w": 24,
@@ -1112,7 +1112,7 @@
       },
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
+        "wrapLogMessage": false,
         "sortOrder": "Descending"
       }
     }

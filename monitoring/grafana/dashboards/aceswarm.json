@@ -3463,7 +3463,7 @@
       "description": "Lines all engines of the chosen streams logged per minute, by level. Shared engines belong to no stream and count with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 9,
         "x": 0,
         "y": 239
       },
@@ -3608,8 +3608,8 @@
       "description": "Bytes of engine log that Loki takes in per hour, at the rate of each point, by level. This is the text as logged: Loki stores it compressed, several times smaller, and keeps the debug lines for LOKI_ENGINE_DEBUG_RETENTION and the rest for LOKI_RETENTION. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 12,
+        "w": 9,
+        "x": 9,
         "y": 239
       },
       "targets": [
@@ -3751,8 +3751,8 @@
       "description": "Bytes and lines of engine log in the dashboard's range, all levels, for the chosen streams (shared engines with All only), as logged, before Loki compresses it.",
       "gridPos": {
         "h": 8,
-        "w": 4,
-        "x": 20,
+        "w": 6,
+        "x": 18,
         "y": 239
       },
       "targets": [
@@ -3844,7 +3844,7 @@
         "type": "loki",
         "uid": "${logs}"
       },
-      "description": "The engines' own warnings and errors, newest first, a traceback with its error. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
+      "description": "The engines' own warnings and errors, newest first. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it.",
       "gridPos": {
         "h": 10,
         "w": 24,
@@ -3868,7 +3868,7 @@
       },
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
+        "wrapLogMessage": false,
         "sortOrder": "Descending"
       }
     },
@@ -3902,10 +3902,10 @@
       },
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
+        "wrapLogMessage": false,
         "sortOrder": "Descending"
       },
-      "description": "Every line of the engines of the chosen streams, newest first, at the level picked in Engine log level at the top: Warnings and errors, Info and up (with the lines that have no level) or Everything, debug included. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none."
+      "description": "Every message of the engines of the chosen streams, newest first, at the level picked in Engine log level at the top: Warnings and errors, Info and up (with the lines that have no level) or Everything, debug included. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it."
     }
   ]
 }
