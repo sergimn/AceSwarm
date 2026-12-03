@@ -201,12 +201,16 @@ export class StreamRecord {
    * The stream data of a session the stream opens to play from, not for a standby, counts from the
    * session's start (see `SessionBytes`).
    */
-  async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
-    const session = await this.open(engine, by);
-    if (by !== "standby") {
-      this.bytes.opened(session);
+  openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    // Not awaited here: a standby's open settles as soon as before, with nothing to count.
+    const opening = this.open(engine, by);
+    if (by === "standby") {
+      return opening;
     }
-    return session;
+    return opening.then((session) => {
+      this.bytes.opened(session);
+      return session;
+    });
   }
 
   /** A session for `openSession`: by the stream's identifier, or from its kept transport file. */
