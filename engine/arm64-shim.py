@@ -65,6 +65,14 @@ _logged_lookups_lock = threading.Lock()
 _looking_up = threading.local()
 
 
+def say(text):
+    # A line in the engine's log (the container's stderr). Python 3.8 buffers stderr in blocks when it
+    # is not a terminal, as under Docker: a line then waits in the buffer, and is lost when the container
+    # stops, so each is flushed.
+    sys.stderr.write(text + '\n')
+    sys.stderr.flush()
+
+
 def existing_folder(path):
     # The engine may name a folder it has not made yet: ask about the closest one that exists.
     path = os.path.abspath(path)
@@ -92,7 +100,7 @@ def disk_call(method, args):
     st = os.statvfs(existing_folder(folder))
     if not _announced:
         _announced = True
-        sys.stderr.write('arm64-shim: answering disk-space calls for %s\n' % folder)
+        say('arm64-shim: answering disk-space calls for %s' % folder)
     if method == 'getAvailableBlocks':
         return st.f_bavail
     if method == 'getBlockSize':
@@ -166,9 +174,9 @@ def say_lookup(call, host, outcome):
                 return
             _logged_lookups.add(key)
         if isinstance(outcome, BaseException):
-            sys.stderr.write('arm64-shim: %s could not look up %s: %s\n' % (call, host, outcome))
+            say('arm64-shim: %s could not look up %s: %s' % (call, host, outcome))
         else:
-            sys.stderr.write('arm64-shim: %s looked up %s: %s\n' % (call, host, outcome[0]))
+            say('arm64-shim: %s looked up %s: %s' % (call, host, outcome[0]))
     except Exception:
         pass
 
@@ -285,8 +293,7 @@ def main():
         install_disk_calls()
         # Before the engine starts: the pick of its cache type happens when it starts.
         show_capped_meminfo(DISK_MODE_RAM_KB)
-        sys.stderr.write('arm64-shim: showing the engine %d MB of memory for its cache type\n'
-                         % (DISK_MODE_RAM_KB // 1024))
+        say('arm64-shim: showing the engine %d MB of memory for its cache type' % (DISK_MODE_RAM_KB // 1024))
     sys.argv = [ENGINE_MAIN] + argv
     runpy.run_path(ENGINE_MAIN, run_name='__main__')
 

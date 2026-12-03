@@ -287,6 +287,31 @@ print(json.dumps({'calls': s.calls[-1], 'inner': inner, 'asked': asked}))
     });
   });
 
+  it("flushes each line it says, since stderr is buffered in blocks under Docker", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
+import sys
+Fake = make_fake_class()
+shim.install_name_lookups(Fake)
+class Pipe:
+    # Like Python 3.8's stderr when it is not a terminal: nothing is seen before the flush.
+    def __init__(self):
+        self.pending = ''
+        self.seen = []
+    def write(self, text):
+        self.pending += text
+    def flush(self):
+        self.seen.append(self.pending)
+        self.pending = ''
+pipe = Pipe()
+sys.stderr = pipe
+Fake().connect(('www.example.com', 443))
+sys.stderr = sys.__stderr__
+print(json.dumps({'seen': pipe.seen, 'pending': pipe.pending}))
+`);
+    expect(result).toEqual({ seen: ["arm64-shim: connect looked up www.example.com: 192.0.2.7\n"], pending: "" });
+  });
+
   it("makes the call whatever happens to the log", () => {
     const result = runShim(`
 ${FAKE_SOCKETS}
