@@ -8,6 +8,7 @@ Ace Swarm collects your Acestream streams in one place. You watch them in a brow
   - where the peers sending data are from, as flags.
 - **Paste anything.** Content IDs, infohashes, `acestream://` links and magnet links all work. You don't have to say which kind it is: Ace Swarm works it out.
 - **Add a whole list.** Turn on **Add several at once** and paste a list with one stream per line. It can be untidy, like a list copied from a page or an M3U playlist: Ace Swarm takes the ID from each line and ignores the rest. Lines without an ID don't stop the others: they stay in the box for you to correct. The streams of a list start right away, each downloading its broadcast: for a long list, turn off **Start them right away** to add them disabled, and enable the ones you want under **Streams**.
+- **Names come by themselves.** A stream you add without a name takes its broadcast's own title as soon as it plays.
 - **Built for remotes.** Arrow keys and Back move around the UI, so it works on Android TV and other TV browsers.
 - **Open in an external player.** One button in the full screen player hands the stream to VLC or another player on the same device, with every audio track of the broadcast, and with its original video where the player can play it. See [External players](#external-players).
 - **One playlist for IPTV apps.** **IPTV**, above **Settings**, gives out a playlist of every enabled stream for an IPTV app such as TiviMate or Kodi. An app that has its address follows the streams as you add and remove them. See [IPTV apps](#iptv-apps).
@@ -68,7 +69,6 @@ All settings live in `.env`. `.env.example` explains each one. The most importan
 - Turn on **One engine per path** (under **Settings**) when you run several streams: they then share one engine instead of each starting its own.
 - With WireGuard profiles, [hot standby](#hot-standby) gives each stream an engine on every other path too, so streams × paths engines without **One engine per path**. On a Pi, turn that on, or set `STANDBY_MAX_PATHS=1`, or turn hot standby off. Standbys also start when streams start, up to `STANDBY_START_CONCURRENCY_MAX` (10) at once: lower it when the Pi starts many streams together, after a restart of the stack say.
 - An engine levels off at about its cache plus 150 MB, about 275 MB with the default settings. The Pi's arm64 engine behaved like the x86 one in testing, so an 8 GB Pi has room for several streams with their own engines. The dashboard shows how much each engine really uses.
-- The dashboard's **Engines connected to the Internet** shows every path as "Not connected" on a Pi, for now: the arm64 engine's own check can't look up the names of the websites it tries, so it always says it is not connected, while its streams play. See [Monitoring](docs/architecture.md#monitoring).
 - To use less memory, lower `ENGINE_MEMORY_CACHE_MB`: with 50, the arm64 engine stayed at about 175 MB in testing. [Cache on disk](#cache-on-disk) also works on a Pi, with a workaround for its engine: see there.
 
 ### Cache on disk

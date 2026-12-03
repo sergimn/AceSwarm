@@ -46,7 +46,8 @@ case "$disk_bytes" in
 esac
 # cache_flags, cache_limit and ACESWARM_ENGINE_FLAGS hold space separated engine options, so they are
 # split on purpose. None of them holds a value with a space: the entrypoint names the cache folder.
-# The shim answers the disk-space calls and then runs the engine's main.py with these options.
+# The shim looks host names up for the engine's socket calls, answers the disk-space calls in the disk
+# mode, and then runs the engine's main.py with these options.
 # shellcheck disable=SC2086
 exec python /usr/local/lib/aceswarm/arm64-shim.py \
   --bind-all \

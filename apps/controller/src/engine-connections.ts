@@ -20,8 +20,8 @@ export interface ConnectionEngine {
  * www.wikipedia.org, www.amazon.com and www.microsoft.com, in random order and for 2 s each, and the
  * engine is connected as soon as one opens. So the answer says whether the engine's path reaches
  * the web, not whether it reaches Acestream's lookup servers, and an engine that reaches none of
- * the four answers after about 8 s. The arm64 engine says it is not connected at all times for now:
- * its Android C library finds no name outside Android (see docs/architecture.md).
+ * the four answers after about 8 s. The arm64 engine needs the name lookups of engine/arm64-shim.py
+ * to look the four names up: its Android C library finds none (see docs/architecture.md).
  */
 export class EngineConnections {
   private readonly ace: Pick<AcestreamClient, "connected">;

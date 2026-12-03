@@ -284,6 +284,17 @@ test("detects infohashes without being told", async ({ page, request }) => {
   expect(magnet.aceIdKind).toBe("infohash");
   await waitForPlaying(request, magnet.id);
 
+  // Added without a name, each takes its broadcast's own title once it plays.
+  for (const [stream, broadcast] of [
+    [bare, bc[1]!],
+    [magnet, bc[2]!],
+  ] as const) {
+    expect(stream.name).toBe(`Stream ${stream.aceId.slice(0, 6)}`);
+    await expect
+      .poll(async () => (await streamById(request, stream.id))?.name, { timeout: 60_000 })
+      .toBe(broadcast.title);
+  }
+
   await openApp(page);
   await page.getByRole("button", { name: "Streams", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Streams" });

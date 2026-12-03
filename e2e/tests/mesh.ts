@@ -34,6 +34,8 @@ export async function remoteWireguardProfile(): Promise<string> {
 export interface Broadcast {
   /** The source's name on the broadcast runner (bc1, bc2, ...). */
   name: string;
+  /** The broadcast's title ("AceSwarm E2E 1", ...), which an engine that has it gives as its name. */
+  title: string;
   infohash: string;
   /** What acestream:// links carry. Players resolve it through Acestream's lookup service. */
   contentId: string;
