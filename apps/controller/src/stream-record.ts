@@ -9,6 +9,7 @@ import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
 import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
+import { StreamTitle } from "./stream-title.ts";
 import { newestFrame } from "./stream-view.ts";
 import { TransportFileKeeper } from "./transport-file.ts";
 
@@ -49,6 +50,8 @@ export class StreamRecord {
   readonly playback: SavedPlayback;
   /** Keeps the stream's transport file, from the engines it plays from. */
   readonly transportFile: TransportFileKeeper;
+  /** Names the stream after its broadcast while it has no name, from the engines it plays from. */
+  readonly title: StreamTitle;
   private readonly deps: StreamRecordDeps;
   /** The last frame time the store has, and when it was last saved there. */
   private savedFrameAt: string | null;
@@ -69,6 +72,14 @@ export class StreamRecord {
       logger: deps.logger,
       kept: (transportFile) => {
         this.config = { ...this.config, transportFile };
+      },
+    });
+    this.title = new StreamTitle(config.id, {
+      ace: deps.ace,
+      store: deps.store,
+      logger: deps.logger,
+      named: ({ name }) => {
+        this.config = { ...this.config, name };
       },
     });
   }
@@ -100,6 +111,7 @@ export class StreamRecord {
   ): Promise<void> {
     if (source !== undefined) {
       this.transportFile.saw(source.engine, source.stats?.infohash, this.keptFile());
+      this.title.saw(source.engine, source.stats?.infohash);
       const fileStart = this.fileStart;
       if (fileStart !== undefined && pipeline?.source === fileStart.playbackUrl && pipeline.lastFrameAt !== null) {
         this.fileStart = undefined;

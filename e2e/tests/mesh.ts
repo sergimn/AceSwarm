@@ -39,6 +39,11 @@ export interface Broadcast {
   contentId: string;
 }
 
+/** The title a broadcast goes by (e2e/broadcast.sh), which an engine that has it gives as its name. */
+export function broadcastTitle(broadcast: Broadcast): string {
+  return `AceSwarm E2E ${broadcast.name.replace(/^bc/, "")}`;
+}
+
 /** The dummy broadcasts on the broadcast runner (e2e/broadcast.sh), at least `count` of them. */
 export async function broadcasts(count: number): Promise<Broadcast[]> {
   const all = JSON.parse(await fetchText(`http://${MESH.source}:18999/broadcasts.json`)) as Broadcast[];

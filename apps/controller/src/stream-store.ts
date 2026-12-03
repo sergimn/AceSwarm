@@ -65,6 +65,16 @@ export type StreamConfig = z.infer<typeof streamSchema>;
  */
 export type KeptTransportFile = NonNullable<StreamConfig["transportFile"]>;
 
+/** The name a stream gets when it is added without one. */
+export function defaultStreamName(aceId: string): string {
+  return `Stream ${aceId.slice(0, 6)}`;
+}
+
+/** Whether a stream still has the name it got for having none (see `defaultStreamName`). */
+export function isUnnamed(stream: Pick<StreamConfig, "aceId" | "name">): boolean {
+  return stream.name === defaultStreamName(stream.aceId);
+}
+
 export class DuplicateStreamError extends Error {
   constructor(aceId: string) {
     super(`stream ${aceId} is already in the list`);
@@ -152,7 +162,7 @@ export class StreamStore {
           id,
           aceId: input.aceId,
           aceIdKind: input.aceIdKind ?? null,
-          name: name === undefined || name.length === 0 ? `Stream ${input.aceId.slice(0, 6)}` : name,
+          name: name === undefined || name.length === 0 ? defaultStreamName(input.aceId) : name,
           enabled: input.enabled ?? true,
           createdAt: new Date().toISOString(),
           path: null,
@@ -185,6 +195,26 @@ export class StreamStore {
       const lastFrameAt =
         patch.lastFrameAt === undefined ? current.lastFrameAt : newestFrame(current.lastFrameAt, patch.lastFrameAt);
       const updated = streamSchema.parse({ ...current, ...patch, lastFrameAt });
+      const next = [...this.streams];
+      next[index] = updated;
+      await this.persist(next);
+      return { ...updated };
+    });
+  }
+
+  /**
+   * Names a stream that still has the name it got for having none (see `defaultStreamName`), and
+   * leaves one that has another alone: a name someone gave it wins, also one given a moment ago.
+   * Gives the stream when it was named.
+   */
+  async nameIfUnnamed(id: string, name: string): Promise<StreamConfig | undefined> {
+    return this.mutex.run(async () => {
+      const index = this.streams.findIndex((stream) => stream.id === id);
+      const current = this.streams[index];
+      if (current === undefined || !isUnnamed(current) || current.name === name) {
+        return;
+      }
+      const updated = streamSchema.parse({ ...current, name });
       const next = [...this.streams];
       next[index] = updated;
       await this.persist(next);

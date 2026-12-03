@@ -15,7 +15,7 @@ import {
   streamById,
   waitForPlaying,
 } from "./helpers.ts";
-import { broadcasts, MESH, type Broadcast } from "./mesh.ts";
+import { broadcastTitle, broadcasts, MESH, type Broadcast } from "./mesh.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -229,6 +229,17 @@ test("detects infohashes without being told", async ({ page, request }) => {
   const magnet = await addStream(request, `magnet:?xt=urn:btih:${bc[2]!.infohash}&dn=test`);
   expect(magnet.aceIdKind).toBe("infohash");
   await waitForPlaying(request, magnet.id);
+
+  // Added without a name, each takes its broadcast's own title once it plays.
+  for (const [stream, broadcast] of [
+    [bare, bc[1]!],
+    [magnet, bc[2]!],
+  ] as const) {
+    expect(stream.name).toBe(`Stream ${stream.aceId.slice(0, 6)}`);
+    await expect
+      .poll(async () => (await streamById(request, stream.id))?.name, { timeout: 60_000 })
+      .toBe(broadcastTitle(broadcast));
+  }
 
   await openApp(page);
   await page.getByRole("button", { name: "Streams", exact: true }).click();
