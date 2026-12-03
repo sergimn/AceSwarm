@@ -12,6 +12,14 @@ export function rememberHealth(memory: PathMemory, pathId: string, healthy: bool
   memory.set(pathId, previous + MEMORY_ALPHA * ((healthy ? 1 : 0) - previous));
 }
 
+/**
+ * Records that a session of the stream could not load its content on a path: halves its history
+ * there, as about 35 checks without video would.
+ */
+export function rememberFailedStart(memory: PathMemory, pathId: string): void {
+  memory.set(pathId, (memory.get(pathId) ?? UNKNOWN_AFFINITY) / 2);
+}
+
 /** Combined score of a path for one stream: network probes plus the stream's own history. */
 export function pathScore(path: PathStatus, memory: PathMemory): number {
   return path.up ? 0.6 * path.score + 0.4 * (memory.get(path.id) ?? UNKNOWN_AFFINITY) : 0;

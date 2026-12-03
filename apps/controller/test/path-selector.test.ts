@@ -1,6 +1,13 @@
 import type { PathStatus } from "@aceswarm/shared/api-types";
 import { describe, expect, it } from "vitest";
-import { initialPath, pathScore, rememberHealth, switchTarget, type PathMemory } from "../src/path-selector.ts";
+import {
+  initialPath,
+  pathScore,
+  rememberFailedStart,
+  rememberHealth,
+  switchTarget,
+  type PathMemory,
+} from "../src/path-selector.ts";
 
 function path(id: string, score: number, up = true): PathStatus {
   return {
@@ -28,6 +35,18 @@ describe("pathScore and memory", () => {
     }
     expect(pathScore(path("direct", 1), memory)).toBeLessThan(0.62);
     expect(pathScore(path("direct", 1, false), memory)).toBe(0);
+  });
+
+  it("counts a start whose content did not load as about 35 checks without video", () => {
+    const failed: PathMemory = new Map();
+    rememberFailedStart(failed, "direct");
+    const stalled: PathMemory = new Map();
+    for (let index = 0; index < 35; index += 1) {
+      rememberHealth(stalled, "direct", false);
+    }
+    expect(failed.get("direct")).toBeCloseTo(stalled.get("direct") ?? 0, 2);
+    rememberFailedStart(failed, "direct");
+    expect(failed.get("direct")).toBeCloseTo(0.125);
   });
 });
 

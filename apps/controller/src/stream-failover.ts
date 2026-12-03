@@ -7,6 +7,7 @@ import { lastSignOfVideo } from "./health.ts";
 import type { ControllerMetrics } from "./metrics.ts";
 import type { RecoverySteps } from "./recovery-steps.ts";
 import type { OpenSession } from "./standby-engine.ts";
+import { StartClock } from "./start-clock.ts";
 import { StartRace } from "./start-race.ts";
 import type { TakenStandby } from "./standby.ts";
 import type { MovedStream, StreamEngines } from "./stream-engines.ts";
@@ -73,6 +74,8 @@ export class StreamFailover {
   private startedAt: number | undefined;
   /** The stream's start while its own session opens, which its standbys race (see `openRacing`). */
   private race: StartRace | undefined;
+  /** How long the stream took to start, and from where. */
+  private readonly clock: StartClock;
   /**
    * The standby that the stream's last handover went to, when that was a start (see `startFrom`):
    * video from it that arrives after the handover gave up is a start too, not a path switch (see
@@ -84,6 +87,7 @@ export class StreamFailover {
     this.engines = engines;
     this.paths = paths;
     this.host = host;
+    this.clock = new StartClock(host.metrics);
   }
 
   /** Keeps the stream's standbys on the other paths (see `StreamStandbys.maintain`). */
@@ -243,6 +247,7 @@ export class StreamFailover {
       }
     }
     this.startedAt ??= now;
+    this.clock.saw(pipeline, this.startedAt);
     const candidates = paths.standbyCandidates(current);
     if (this.lastVideoAt === undefined) {
       // From zero, so that a start after Prometheus scraped the zero shows as an increase (the
@@ -401,9 +406,15 @@ export class StreamFailover {
         if (start !== undefined) {
           this.countStart(standby);
         }
-        await this.host.commit(moved, to, start === undefined);
+        await this.committed(moved, to, start === undefined);
       },
     });
+  }
+
+  /** The stream plays from a standby's engine now (see `StreamFailoverHost.commit`). */
+  private async committed(moved: MovedStream, to: string, switchingPath: boolean): Promise<void> {
+    this.clock.movedToStandby();
+    await this.host.commit(moved, to, switchingPath);
   }
 
   /** Counts a start that `standby` made (see `startFrom`), by why it could. */
@@ -439,7 +450,7 @@ export class StreamFailover {
             if (late) {
               this.countStart(start);
             }
-            await this.host.commit(moved, to, !late);
+            await this.committed(moved, to, !late);
           },
         }))
       );

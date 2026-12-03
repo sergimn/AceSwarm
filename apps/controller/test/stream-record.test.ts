@@ -62,6 +62,9 @@ function record(
   const kinds: AceIdKind[] = [];
   // Each start that played from the file: whether its identifier failed to load first.
   const played: boolean[] = [];
+  // The path of the engine at the gateway, and the paths where the stream's content did not load.
+  const gateway = { path: "direct" as string | undefined };
+  const failedLoads: string[] = [];
   let opened = 0;
   const session = (via: string): EngineSession => {
     opened += 1;
@@ -114,6 +117,10 @@ function record(
     store,
     opens,
     logger: createLogger("test", "silent"),
+    gateway: { pathOf: (ip: string) => (ip === engine.ip ? gateway.path : undefined) },
+    failedToOpen: (path: string, loadFailed: boolean) => {
+      failedLoads.push(loadFailed ? path : `${path}: other`);
+    },
   } as unknown as StreamRecordDeps;
   // The record has not read the store's kept file yet.
   const instance = new StreamRecord({ ...stored, transportFile: null }, deps);
@@ -124,6 +131,8 @@ function record(
     played,
     lookup,
     refusal,
+    gateway,
+    failedLoads,
     keep: (file: KeptTransportFile | null) => {
       stored = { ...stored, transportFile: file };
     },
@@ -362,4 +371,34 @@ test("keeps the kind the engine accepted over a change of the user's that read t
   // It played, so it asks for the kind the engine took, and only that one.
   await instance.openSession(engine, "stream");
   expect(kinds).toEqual(["content-id", "infohash", "infohash"]);
+});
+
+test("tells the path where the stream's own session failed, as the engine had it when the open began, and whether its content did not load", async () => {
+  const { instance, failedLoads, gateway, refusal } = record({ refuse: "id" });
+  const opening = instance.openSession(engine, "stream");
+  // A standby started the stream meanwhile, and took the engine over.
+  gateway.path = undefined;
+  await expect(opening).rejects.toThrow("failed to load content");
+  expect(failedLoads).toEqual(["direct"]);
+  // A session that failed some other way; nothing for one that is not the stream's own.
+  gateway.path = "wg:a";
+  refusal.now = "id-other";
+  await expect(instance.openSession(engine, "stream")).rejects.toThrow("empty response");
+  refusal.now = "id";
+  await expect(instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
+  await expect(instance.openSession(engine, "move")).rejects.toThrow("failed to load content");
+  expect(failedLoads).toEqual(["direct", "wg:a: other"]);
+  // A shared engine's path is its own.
+  await expect(instance.openSession({ ...engine, sharedPath: "wg:b" }, "stream")).rejects.toThrow();
+  expect(failedLoads).toEqual(["direct", "wg:a: other", "wg:b"]);
+});
+
+test("tells nothing when the stream started from its kept file after its identifier did not load", async () => {
+  const { instance, failedLoads } = record({ file: FILE, refuse: "id" });
+  await instance.openSession(engine, "stream");
+  expect(failedLoads).toEqual([]);
+  // The engine refused the file too: the stream's content did not load there.
+  const refusing = record({ file: FILE, refuse: "both" });
+  await expect(refusing.instance.openSession(engine, "stream")).rejects.toThrow("failed to load content");
+  expect(refusing.failedLoads).toEqual(["direct"]);
 });
