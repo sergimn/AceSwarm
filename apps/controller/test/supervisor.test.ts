@@ -1388,6 +1388,30 @@ describe("moving a stream to another path", () => {
     expect(fake.assignedWhenReady).toHaveLength(2);
   });
 
+  test("counts the stream data of the session a move opened from its start, and of the kept engine's from its first check", async () => {
+    const stat = `${replacement.baseUrl}/stat`;
+    const totals = new Map([[stat, { downloaded: 40_000_000, uploaded: 0 }]]);
+    const handover: { value: "delivers" | "stops" } = { value: "stops" };
+    const fake = await moveOffDirect({ handover, video: { on: false }, totals });
+    // The kept engine's session downloaded on its own while the stream stayed where it was.
+    handover.value = "delivers";
+    await untilMoves(fake, 2);
+    expect(fake.instance.path).toBe("wg:a");
+    await fake.instance.tick();
+    totals.set(stat, { downloaded: 41_000_000, uploaded: 0 });
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
+  });
+
+  test("counts the stream data of the session a move opened from its start", async () => {
+    const totals = new Map([[`${replacement.baseUrl}/stat`, { downloaded: 5_000_000, uploaded: 0 }]]);
+    const fake = await moveOffDirect({ handover: "delivers", video: { on: false }, totals });
+    await untilMoves(fake, 1);
+    expect(fake.instance.path).toBe("wg:a");
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 5_000_000, up: 0 });
+  });
+
   test("removes the kept engine after its third failed move, and the next try starts a new one", async () => {
     const third: EngineHandle = { ...replacement, containerId: "c3", ip: "172.31.250.12", baseUrl: "http://third:1" };
     const fake = await moveOffDirect({
@@ -3053,6 +3077,54 @@ describe("hot standby on the other paths", () => {
         { ip: main.ip, path: "direct" },
       ]);
       expect(fake.creates()).toBe(2);
+    });
+
+    test("counts the stream data of the session its own engine kept for a standby from the first check after a failover to it", async () => {
+      const ownStat = `${main.baseUrl}/stat`;
+      const standbyStat = `${standbyEngine.baseUrl}/stat`;
+      const totals = new Map([
+        [ownStat, { downloaded: 3_000_000_000, uploaded: 1_000_000 }],
+        [standbyStat, { downloaded: 50_000_000, uploaded: 0 }],
+      ]);
+      const gate = latch();
+      const sources = new Set([play(main), play(standbyEngine)]);
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine, own(3), own(4)],
+        sources,
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
+        totals,
+      });
+      // The standby wins the start, and the session the stream opened stays on its engine, as the
+      // standby on the direct path.
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await step;
+      gate.open();
+      await settle();
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a" });
+      expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", state: "hot" }]);
+      // The standby's session counts from the stream's first check of it.
+      totals.set(standbyStat, { downloaded: 51_000_000, uploaded: 0 });
+      await fake.instance.tick();
+      expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
+
+      sources.delete(play(standbyEngine));
+      fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+      await fake.instance.tick();
+      expect(fake.instance.path).toBe("direct");
+      await fake.instance.tick();
+      await settle();
+      // What it downloaded as a standby was never played: the count goes on from its first check.
+      totals.set(ownStat, { downloaded: 3_002_000_000, uploaded: 1_000_000 });
+      await fake.instance.tick();
+      expect(await sessionBytes(fake)).toEqual({ down: 3_000_000, up: 0 });
     });
 
     test("what observes it while it moves to the standby starts no other standby there", async () => {

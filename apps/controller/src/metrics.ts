@@ -195,8 +195,9 @@ export class ControllerMetrics {
       help:
         "Stream data the engine session each stream plays from downloaded from its peers (direction down) and " +
         "uploaded to them (up), as the engine counts it (downloaded and uploaded in its stats), headers left out. " +
-        "Counted at every check: a session the stream opened counts from its start, one it took over from a " +
-        "previous run of the controller or a standby's from when the stream plays from it. Standbys are not counted",
+        "Counted at every check: a session the stream opened and then played from counts from its start, any " +
+        "other (a previous run's, a standby's, a kept one) from the first check once the stream plays from it. " +
+        "Standbys are not counted",
       labelNames: ["stream", "direction"],
       registers,
     });

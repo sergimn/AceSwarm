@@ -507,7 +507,7 @@ export class StreamSupervisor {
     // here: the old engine goes once the commit is done, and a poll would hold that up.
     this.stats = undefined;
     this.peers = undefined;
-    await this.record.movedTo(moved.session);
+    await this.record.movedTo(moved.session, moved.opened);
     this.attemptStartedAt = this.now();
     await this.record.persistPath(target);
     if (switchingPath) {
@@ -634,6 +634,8 @@ export class StreamSupervisor {
     if (session === undefined) {
       return;
     }
+    // One this start opened counts its stream data from its start (see `SessionBytes`).
+    this.record.bytes.playing(session, running === undefined);
     this.session = session;
     this.attemptStartedAt = running?.startedAt ?? this.now();
     this.stats = running?.stats;

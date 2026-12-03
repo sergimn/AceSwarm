@@ -25,17 +25,19 @@ function grown(now: number | null, before: number | null): number {
  * its stats, which the engine keeps per session from the session's start. Each poll adds what they
  * grew by since the poll before.
  *
- * A session that the stream opened to play from (its start, or a move) counts from its start: its
- * first poll adds all its totals. Any other counts from its first poll: one a previous run of the
- * controller left, which that run counted, and a standby's, which downloaded on its own path for a
- * failover that had not come yet (standbys are not counted). A poll whose stats failed counts
- * nothing; the next one counts what it missed.
+ * A session that the stream opened to play from and then played from (a start, or a move that
+ * opened it) counts from its start: its first poll adds all its totals. Any other counts from its
+ * first poll: one a previous run of the controller left, which that run counted, and a standby's,
+ * which downloaded on its own path for a failover that had not come yet (standbys are not counted).
+ * That includes the session a start opened on its own engine when a standby won the start (see
+ * `StreamFailover.openRacing`), which that engine then kept as a standby, and one a failed move left
+ * on the spare. A poll whose stats failed counts nothing; the next one counts what it missed.
  */
 export class SessionBytes {
   private readonly stream: string;
   private readonly counter: Counter<"stream" | "direction"> | undefined;
-  /** The sessions the stream opened to play from: their totals count from their start. */
-  private readonly own = new WeakSet<EngineSession>();
+  /** The session the stream started to play from that it opened for that, until its first poll. */
+  private fromStart: EngineSession | undefined;
   private last: Totals | undefined;
 
   constructor(stream: string, counter: Counter<"stream" | "direction"> | undefined) {
@@ -46,9 +48,13 @@ export class SessionBytes {
     counter?.inc({ stream, direction: "up" }, 0);
   }
 
-  /** The stream opened `session` to play from, not for a standby: its totals count from its start. */
-  opened(session: EngineSession): void {
-    this.own.add(session);
+  /**
+   * The stream plays from `session` now. `opened` when it opened the session to play from (a start,
+   * or a move that opened it): its totals then count from its start. Otherwise (a previous run's, a
+   * standby's, the spare's) they count from its first poll.
+   */
+  playing(session: EngineSession, opened: boolean): void {
+    this.fromStart = opened ? session : undefined;
   }
 
   /**
@@ -60,7 +66,11 @@ export class SessionBytes {
       return undefined;
     }
     const previous = this.last?.statUrl === session.statUrl ? this.last : undefined;
-    const fromStart = previous === undefined && this.own.has(session);
+    const fromStart = previous === undefined && this.fromStart === session;
+    if (previous === undefined) {
+      // Its first poll: the mark is used, or about a session the stream no longer plays from.
+      this.fromStart = undefined;
+    }
     const before = previous ?? (fromStart ? { downloaded: 0, uploaded: 0 } : stats);
     const down = grown(stats.downloaded, before.downloaded);
     const up = grown(stats.uploaded, before.uploaded);

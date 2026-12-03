@@ -221,15 +221,24 @@ test("exports what the engine's stats say: how far behind live it serves, its se
     metricValue(await metrics(), name, labels);
 
   // The engine serves the live broadcast close to its edge: seconds behind, far from the stale threshold.
-  await expect.poll(() => value("aceswarm_stream_live_edge_behind_seconds"), { timeout: 60_000 }).toBeDefined();
-  const behind = await value("aceswarm_stream_live_edge_behind_seconds");
-  expect(behind).toBeGreaterThanOrEqual(0);
-  expect(behind).toBeLessThan(60);
+  // The value the poll saw: a later read could come while the engine buffers for a moment, without one.
+  const behind: { seconds?: number | undefined } = {};
+  await expect
+    .poll(
+      async () => {
+        behind.seconds = await value("aceswarm_stream_live_edge_behind_seconds");
+        return behind.seconds;
+      },
+      { timeout: 60_000 },
+    )
+    .toBeDefined();
+  expect(behind.seconds).toBeGreaterThanOrEqual(0);
+  expect(behind.seconds).toBeLessThan(60);
 
   // It downloads, as its engine says, and what its session downloaded keeps growing. The broadcast
   // runner, its only peer, needs nothing from it: nothing is uploaded.
   await expect.poll(() => value("aceswarm_stream_engine_status", `${ofStream},status="dl"`)).toBe(1);
-  expect((await streamById(request, stream!.id))?.engineStatus).toBe("dl");
+  await expect.poll(async () => (await streamById(request, stream!.id))?.engineStatus).toBe("dl");
   const down = `${ofStream},direction="down"`;
   await expect.poll(() => value("aceswarm_stream_session_bytes_total", down)).toBeGreaterThan(1024 * 1024);
   const before = await value("aceswarm_stream_session_bytes_total", down);

@@ -197,24 +197,8 @@ export class StreamRecord {
    * the broadcast started over under another infohash: so after a start from it that never brought
    * video, the stream's next start goes by its identifier alone, and the file is replaced once the
    * stream plays a new infohash. Meanwhile the stream doesn't count on the file to choose its path.
-   *
-   * The stream data of a session the stream opens to play from, not for a standby, counts from the
-   * session's start (see `SessionBytes`).
    */
-  openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
-    // Not awaited here: a standby's open settles as soon as before, with nothing to count.
-    const opening = this.open(engine, by);
-    if (by === "standby") {
-      return opening;
-    }
-    return opening.then((session) => {
-      this.bytes.opened(session);
-      return session;
-    });
-  }
-
-  /** A session for `openSession`: by the stream's identifier, or from its kept transport file. */
-  private async open(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+  async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
     const moves = this.moves;
     const unplayed = by === "stream" ? this.fileStart : undefined;
@@ -298,8 +282,11 @@ export class StreamRecord {
   /**
    * The stream plays from `session` now, which a move or a failover opened: a start from the kept
    * file before it no longer plays, and says nothing more about the file (see `openSession`).
+   * `opened` when the move opened the session itself, rather than took a standby's or the spare's:
+   * its stream data then counts from its start (see `SessionBytes`).
    */
-  async movedTo(session: EngineSession): Promise<void> {
+  async movedTo(session: EngineSession, opened = false): Promise<void> {
+    this.bytes.playing(session, opened);
     this.moves += 1;
     this.fileStart = undefined;
     this.doubtedFile = undefined;

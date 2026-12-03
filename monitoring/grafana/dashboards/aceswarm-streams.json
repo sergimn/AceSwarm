@@ -908,7 +908,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The stream data the stream's session downloaded from its peers and uploaded to them in the dashboard's range, as the engine counts it: downloaded and uploaded in its stats, without headers (aceswarm_stream_session_bytes_total). Only the session the stream plays from counts, from when the stream plays from it: its hot standbys are not counted (their traffic is in Traffic with each peer in range).",
+      "description": "The stream data the stream's session downloaded from its peers and uploaded to them in the dashboard's range, as the engine counts it: downloaded and uploaded in its stats, without headers (aceswarm_stream_session_bytes_total). Only the session the stream plays from counts: its hot standbys are not counted (their traffic is in Traffic with each peer in range).",
       "gridPos": {
         "h": 7,
         "w": 8,
