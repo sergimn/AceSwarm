@@ -86,7 +86,10 @@ function engineCommandLines(engine: string): string {
 
 /** The engine's log, stdout and stderr both (the shim writes to stderr). */
 function engineLog(engine: string): string {
-  return execFileSync("sh", ["-c", 'docker logs "$1" 2>&1', "sh", engine], { encoding: "utf8" });
+  return execFileSync("sh", ["-c", 'docker logs "$1" 2>&1', "sh", engine], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
 }
 
 /** The engine's memory in bytes, as the controller reports it for the stream. */
@@ -239,12 +242,12 @@ test("the arm64 engine says it is not connected to the Internet, since its C lib
   // (path-start.spec.ts). Should that change, this fails, and the arm64 engine gets the checks of
   // the x86_64 one.
   expect(engineSaysConnected(engine!)).toBe(false);
-  const failed = engineLog(engine!)
-    .split("\n")
-    .filter((line) => line.includes("check_connection: failed"));
-  expect(failed.length).toBeGreaterThan(0);
+  // It logs why, for each website. Should it log something else, the end of its log says what.
+  const log = engineLog(engine!);
+  const failed = log.split("\n").filter((line) => line.includes("check_connection: failed"));
+  expect(failed.length, log.slice(-4000)).toBeGreaterThan(0);
   for (const line of failed) {
-    expect(line).toContain("No address associated with hostname");
+    expect(line, log.slice(-4000)).toContain("No address associated with hostname");
   }
   // The controller exports what the engine says, and asks every engine once a minute.
   const labels = `stream="${run.firstId}",engine="[^"]+",role="playing",path="direct"`;
