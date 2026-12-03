@@ -8,6 +8,8 @@ import { newestFrame } from "./stream-view.ts";
 /** The longest transport file kept, as base64. Real ones are well under 1 KB. */
 export const TRANSPORT_FILE_MAX_LENGTH = 64 * 1024;
 export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** The longest stream name, in UTF-16 code units as zod and JavaScript count them. */
+export const STREAM_NAME_MAX_LENGTH = 80;
 
 const streamSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{6,32}$/),
@@ -15,7 +17,7 @@ const streamSchema = z.object({
   aceId: z.string().regex(/^[0-9a-f]{40}$/),
   /** What `aceId` is, once known (the engine accepted it as that kind). */
   aceIdKind: z.enum(["content-id", "infohash"]).nullable().default(null),
-  name: z.string().min(1).max(80),
+  name: z.string().min(1).max(STREAM_NAME_MAX_LENGTH),
   enabled: z.boolean(),
   createdAt: z.string(),
   /** Last network path the stream used; kept so the sticky choice survives restarts. */
@@ -64,6 +66,19 @@ export type StreamConfig = z.infer<typeof streamSchema>;
  * lookup is blocked. `keptAt` is when it was last taken from an engine.
  */
 export type KeptTransportFile = NonNullable<StreamConfig["transportFile"]>;
+
+/** The name a stream gets when it is added without one. */
+export function defaultStreamName(aceId: string): string {
+  return `Stream ${aceId.slice(0, 6)}`;
+}
+
+/**
+ * Whether a stream still has the name it got for having none (see `defaultStreamName`). A stream
+ * someone named that by hand counts as one without a name too: the name is the same.
+ */
+export function isUnnamed(stream: Pick<StreamConfig, "aceId" | "name">): boolean {
+  return stream.name === defaultStreamName(stream.aceId);
+}
 
 export class DuplicateStreamError extends Error {
   constructor(aceId: string) {
@@ -152,7 +167,7 @@ export class StreamStore {
           id,
           aceId: input.aceId,
           aceIdKind: input.aceIdKind ?? null,
-          name: name === undefined || name.length === 0 ? `Stream ${input.aceId.slice(0, 6)}` : name,
+          name: name === undefined || name.length === 0 ? defaultStreamName(input.aceId) : name,
           enabled: input.enabled ?? true,
           createdAt: new Date().toISOString(),
           path: null,
@@ -185,6 +200,26 @@ export class StreamStore {
       const lastFrameAt =
         patch.lastFrameAt === undefined ? current.lastFrameAt : newestFrame(current.lastFrameAt, patch.lastFrameAt);
       const updated = streamSchema.parse({ ...current, ...patch, lastFrameAt });
+      const next = [...this.streams];
+      next[index] = updated;
+      await this.persist(next);
+      return { ...updated };
+    });
+  }
+
+  /**
+   * Names a stream that still has the name it got for having none (see `defaultStreamName`), and
+   * leaves one that has another alone: a name someone gave it wins, also one given a moment ago.
+   * Gives the stream when it was named.
+   */
+  async nameIfUnnamed(id: string, name: string): Promise<StreamConfig | undefined> {
+    return this.mutex.run(async () => {
+      const index = this.streams.findIndex((stream) => stream.id === id);
+      const current = this.streams[index];
+      if (current === undefined || !isUnnamed(current) || current.name === name) {
+        return;
+      }
+      const updated = streamSchema.parse({ ...current, name });
       const next = [...this.streams];
       next[index] = updated;
       await this.persist(next);

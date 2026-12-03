@@ -505,8 +505,7 @@ export class ControllerMetrics {
         "0 when it is not, as it last answered (asked every minute); no value before its first answer, nor after " +
         "an ask it did not answer. The engine is connected when it can open a TCP connection to port 443 of " +
         "www.google.com, www.wikipedia.org, www.amazon.com or www.microsoft.com, so this says nothing of " +
-        "Acestream's lookup servers. The arm64 engine says 0 at all times for now: it looks those names up " +
-        "through its Android C library, which finds none outside Android",
+        "Acestream's lookup servers",
       labelNames: ENGINE_LABELS,
       registers,
     });

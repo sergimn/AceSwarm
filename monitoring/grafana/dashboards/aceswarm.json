@@ -2733,7 +2733,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether the engines on each network path say they are connected to the Internet (aceswarm_engine_connected), as each answered when it was last asked, once a minute: \"Connected\" when all of them say so, \"Not connected\" when none does. An engine is connected when it can open a TCP connection to port 443 of one of four large websites (www.google.com, www.wikipedia.org, www.amazon.com, www.microsoft.com). So this shows a path that is up in \"Path status\" and still carries no web traffic, but not one whose Acestream lookup alone is blocked: \"Start health\" shows that one. The arm64 engine (a Raspberry Pi's) says it is not connected at all times for now: it looks those names up through its Android C library, which finds none outside Android. No value while no engine on the path answers, as when none runs there.",
+      "description": "Whether the engines on each network path say they are connected to the Internet (aceswarm_engine_connected), as each answered when it was last asked, once a minute: \"Connected\" when all of them say so, \"Not connected\" when none does. An engine is connected when it can open a TCP connection to port 443 of one of four large websites (www.google.com, www.wikipedia.org, www.amazon.com, www.microsoft.com). So this shows a path that is up in \"Path status\" and still carries no web traffic, but not one whose Acestream lookup alone is blocked: \"Start health\" shows that one. No value while no engine on the path answers, as when none runs there.",
       "gridPos": {
         "h": 6,
         "w": 24,

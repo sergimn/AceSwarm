@@ -78,6 +78,9 @@ function serverApiError(body: ServerApi<unknown>): string | undefined {
   return typeof body.error === "string" ? body.error : body.error?.message;
 }
 
+/** What `get_media_files` answers. */
+type MediaFiles = ServerApi<{ name?: unknown; transport_file_data?: unknown }>;
+
 const INFOHASH = /^[0-9a-f]{40}$/;
 
 /** The stat answer's infohash, when it has a well-formed one. */
@@ -170,21 +173,33 @@ export class AcestreamClient {
    * from a file it was handed refuses ("cannot get transport file").
    */
   async transportFile(baseUrl: string, infohash: string): Promise<string> {
-    const query = new URLSearchParams({
-      api_version: "3",
-      method: "get_media_files",
-      infohash,
-      dump_transport_file: "1",
-    });
-    const body = await requestJson<ServerApi<{ transport_file_data?: unknown }>>(
-      `${baseUrl}/server/api?${query.toString()}`,
-      { timeoutMs: 20_000 },
-    );
+    const body = await this.mediaFiles(baseUrl, infohash, { dump_transport_file: "1" });
     const data = body.result?.transport_file_data;
     if (typeof data !== "string" || data.length === 0) {
       throw new EngineError(`transport file: ${serverApiError(body) ?? "none in the answer"}`);
     }
     return data;
+  }
+
+  /**
+   * The title of a content the engine has, as its broadcast names it (`get_media_files`), as the
+   * engine gives it: the caller makes a name of it. An engine that has the content answers at once,
+   * also where the lookup is blocked. One that opened it from a file it was handed does not know it
+   * where the lookup is blocked ("cannot get transport file", after about 15 seconds), as with its
+   * file.
+   */
+  async contentName(baseUrl: string, infohash: string): Promise<unknown> {
+    const body = await this.mediaFiles(baseUrl, infohash, {});
+    const reason = serverApiError(body);
+    if (reason !== undefined || body.result === undefined || body.result === null) {
+      throw new EngineError(`content name: ${reason ?? "no result in the answer"}`);
+    }
+    return body.result.name;
+  }
+
+  private async mediaFiles(baseUrl: string, infohash: string, options: Record<string, string>): Promise<MediaFiles> {
+    const query = new URLSearchParams({ api_version: "3", method: "get_media_files", infohash, ...options });
+    return requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs: 20_000 });
   }
 
   /**

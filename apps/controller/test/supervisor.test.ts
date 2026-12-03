@@ -18,7 +18,13 @@ import { ControllerMetrics } from "../src/metrics.ts";
 import type { SessionOpens } from "../src/session-opens.ts";
 import type { FailureReport, SharedEngines } from "../src/shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "../src/standby.ts";
-import type { KeptTransportFile, StreamConfig, StreamStore } from "../src/stream-store.ts";
+import {
+  defaultStreamName,
+  isUnnamed,
+  type KeptTransportFile,
+  type StreamConfig,
+  type StreamStore,
+} from "../src/stream-store.ts";
 import { MoveSlots } from "../src/stream-paths.ts";
 import { StreamSupervisor, type SupervisorSettings } from "../src/supervisor.ts";
 
@@ -99,6 +105,8 @@ interface Fakes {
   infohash?: string;
   /** The stream's kept transport file, in the store. */
   transportFile?: KeptTransportFile;
+  /** The stream's name, in the store ("Test" by default). */
+  name?: string;
   /** Engines handed out by `create`, in order (the last one repeats). */
   created?: EngineHandle[];
   /** Fails the first session start, like an engine that dies right away. */
@@ -279,6 +287,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   let sessions = 0;
   const stopped: string[] = [];
   const transportFileAsks: { baseUrl: string; infohash: string }[] = [];
+  const contentNameAsks: { baseUrl: string; infohash: string }[] = [];
   const fileOpens: string[] = [];
   const ace = {
     startSession: async (baseUrl: string) => {
@@ -326,6 +335,10 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     transportFile: (baseUrl: string, infohash: string) => {
       transportFileAsks.push({ baseUrl, infohash });
       return Promise.resolve("QWNlU3RyZWFtVHJhbnNwb3J0AAI=");
+    },
+    contentName: (baseUrl: string, infohash: string) => {
+      contentNameAsks.push({ baseUrl, infohash });
+      return Promise.resolve("Channel One HD");
     },
     startSessionFromFile: (baseUrl: string) => {
       fileOpens.push(baseUrl);
@@ -498,6 +511,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     ...(fakes.savedSession !== undefined && { session: fakes.savedSession }),
     ...(fakes.lastFrameAt !== undefined && { lastFrameAt: fakes.lastFrameAt }),
     ...(fakes.transportFile !== undefined && { transportFile: fakes.transportFile }),
+    ...(fakes.name !== undefined && { name: fakes.name }),
   };
   const store = {
     get: () => saved,
@@ -507,6 +521,13 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
       }
       updates.push(patch);
       saved = { ...saved, ...patch };
+      return Promise.resolve(saved);
+    },
+    nameIfUnnamed: (_id: string, name: string) => {
+      if (!isUnnamed(saved) || saved.name === name) {
+        return Promise.resolve(undefined);
+      }
+      saved = { ...saved, name };
       return Promise.resolve(saved);
     },
   } as unknown as StreamStore;
@@ -561,7 +582,9 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     readers,
     updates,
     transportFileAsks,
+    contentNameAsks,
     fileOpens,
+    store,
     saved: () => saved,
     real,
     metrics,
@@ -638,6 +661,46 @@ test("keeps the transport file of what it plays, from the engine it plays from",
   await fake.instance.tick();
   await setImmediate();
   expect(fake.transportFileAsks).toHaveLength(1);
+});
+
+test("names a stream added without a name after its broadcast, from the engine it plays from", async () => {
+  const infohash = "c".repeat(40);
+  const fake = supervisor([direct], { video: { on: true }, infohash, name: defaultStreamName(stream.aceId) });
+  await fake.instance.tick();
+  await fake.instance.tick();
+  // The title is asked for in the background.
+  await setImmediate();
+  expect(fake.contentNameAsks).toEqual([{ baseUrl: engine.baseUrl, infohash }]);
+  expect(fake.saved().name).toBe("Channel One HD");
+  // The API, the UI, the IPTV playlist and the metrics show the name the stream has now.
+  expect(fake.instance.view().name).toBe("Channel One HD");
+  await fake.instance.tick();
+  await setImmediate();
+  expect(fake.contentNameAsks).toHaveLength(1);
+});
+
+test("takes the title an earlier run of the stream gave it, without asking for it", async () => {
+  const fake = supervisor([direct], {
+    video: { on: true },
+    infohash: "c".repeat(40),
+    name: defaultStreamName(stream.aceId),
+  });
+  // The run before the stream was disabled and enabled again named it after this run began.
+  await fake.store.update(stream.id, { name: "Channel One HD" });
+  await fake.instance.tick();
+  await fake.instance.tick();
+  await setImmediate();
+  expect(fake.instance.view().name).toBe("Channel One HD");
+  expect(fake.contentNameAsks).toEqual([]);
+});
+
+test("never asks for the title of a stream that has a name", async () => {
+  const fake = supervisor([direct], { video: { on: true }, infohash: "c".repeat(40) });
+  await fake.instance.tick();
+  await fake.instance.tick();
+  await setImmediate();
+  expect(fake.contentNameAsks).toEqual([]);
+  expect(fake.instance.view().name).toBe("Test");
 });
 
 test("assigns a path once the gateway's paths are known, when the stream started without them", async () => {
