@@ -27,7 +27,13 @@ test.beforeAll(async ({ request }) => {
   for (const stream of streams) {
     await waitForPlaying(request, stream.id);
   }
-  // A list gives its streams no names: the tests below find them by these.
+  // A list gives its streams no names, so each takes its broadcast's own title once it plays.
+  for (const [index, broadcast] of [first!, second!, third!].entries()) {
+    await expect
+      .poll(async () => (await streamById(request, streams[index]!.id))?.name, { timeout: 60_000 })
+      .toBe(broadcast.title);
+  }
+  // The tests below find them by these names, which a name given later replaces.
   for (const [index, stream] of streams.entries()) {
     const renamed = await request.patch(`/api/streams/${stream.id}`, {
       data: { name: `Channel ${String(index + 11)}` },

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as jsonFile from "../src/json-file.ts";
-import { DuplicateStreamError, StreamStore } from "../src/stream-store.ts";
+import { defaultStreamName, DuplicateStreamError, StreamStore } from "../src/stream-store.ts";
 
 const ID_A = "6d325cda6ed591647ef5e91edd043147bce8be30";
 const ID_B = "b146ee4b6e16c9df58e27bd02ffd6cea840ff212";
@@ -191,6 +191,25 @@ describe("StreamStore", () => {
     const older = new StreamStore(directory);
     await older.load();
     expect(older.get(stream.id)?.transportFile).toBeNull();
+  });
+
+  it("names a stream after its broadcast only while it has the name it got for having none", async () => {
+    const directory = await tempDirectory();
+    const store = new StreamStore(directory);
+    await store.load();
+    const unnamed = await store.add({ aceId: ID_A });
+    const named = await store.add({ aceId: ID_B, name: "Mine" });
+    expect(unnamed.name).toBe(defaultStreamName(ID_A));
+
+    expect(await store.nameIfUnnamed(unnamed.id, "Channel One HD")).toMatchObject({ name: "Channel One HD" });
+    expect(await store.nameIfUnnamed(named.id, "Channel Two HD")).toBeUndefined();
+    // Once named, it keeps that name.
+    expect(await store.nameIfUnnamed(unnamed.id, "Channel One")).toBeUndefined();
+    expect(await store.nameIfUnnamed("gone00", "Channel")).toBeUndefined();
+
+    const reloaded = new StreamStore(directory);
+    await reloaded.load();
+    expect(reloaded.list().map((stream) => stream.name)).toEqual(["Channel One HD", "Mine"]);
   });
 
   it("never sets the last video time back to an older one", async () => {

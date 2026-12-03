@@ -102,7 +102,10 @@ export class AddStreamDialog {
       this.setSeveral(true);
       this.list.focus();
     });
-    this.name = h("input", { className: "input", attrs: { name: "name", maxlength: "80", placeholder: "Optional" } });
+    this.name = h("input", {
+      className: "input",
+      attrs: { name: "name", maxlength: "80", placeholder: "The broadcast's title if empty" },
+    });
     this.list = h("textarea", {
       className: "input mono",
       attrs: {
