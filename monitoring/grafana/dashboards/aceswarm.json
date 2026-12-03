@@ -3817,6 +3817,10 @@
               {
                 "id": "displayName",
                 "value": "Lines"
+              },
+              {
+                "id": "decimals",
+                "value": 0
               }
             ]
           }

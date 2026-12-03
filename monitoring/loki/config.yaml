@@ -37,6 +37,27 @@ limits_config:
       period: ${LOKI_ENGINE_DEBUG_RETENTION:-72h}
   volume_enabled: true
 
+# The overview's engine log charts count every engine line in their range on each refresh, and on
+# arm64 that is about 19 MB an hour per engine. With the results cached, a refresh only counts the
+# newest hour again (split_queries_by_interval and split_instant_metric_queries_by_interval, 1h by
+# default). The caches live in Loki's memory, at most 100 MB and 50 MB.
+query_range:
+  cache_results: true
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 100
+        ttl: 24h
+  cache_instant_metric_results: true
+  instant_metric_query_split_align: true
+  instant_metric_results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 50
+        ttl: 24h
+
 compactor:
   working_directory: /loki/compactor
   retention_enabled: true
