@@ -82,7 +82,7 @@ test("a new session the stream opened counts whole, the next one too; a poll who
   expect(await values()).toEqual({ "s1 down": 10_000_000, "s1 up": 0 });
 });
 
-test("a total lower than before was started over, and one the engine leaves out counts nothing", async () => {
+test("a total lower than before is an older answer, and it counts nothing, as one the engine leaves out", async () => {
   const { counter: made, values } = counter();
   const bytes = new SessionBytes("s1", made);
   const own = session("a");
@@ -92,10 +92,13 @@ test("a total lower than before was started over, and one the engine leaves out 
   expect(bytes.saw(own, stats(6_000_000, null))).not.toHaveProperty("uploadGrew");
   // The download total went missing for a poll: the next one counts from the last it had.
   bytes.saw(own, stats(null, 0));
-  bytes.saw(own, stats(7_000_000, 0));
-  // Started over by the engine: all of it is new.
-  bytes.saw(own, stats(1_000_000, 0));
-  expect(await values()).toEqual({ "s1 down": 8_000_000, "s1 up": 0 });
+  bytes.saw(own, stats(7_000_000, 4096));
+  // Two polls overlapped, and the older answer came last: nothing moved back, and nothing is new.
+  expect(bytes.saw(own, stats(6_500_000, 0))).toMatchObject({ uploadGrew: false });
+  expect(await values()).toEqual({ "s1 down": 7_000_000, "s1 up": 4096 });
+  // The next answer counts from the highest totals seen.
+  bytes.saw(own, stats(7_500_000, 4096));
+  expect(await values()).toEqual({ "s1 down": 7_500_000, "s1 up": 4096 });
 });
 
 test("without a counter it still tells whether the session uploaded", () => {

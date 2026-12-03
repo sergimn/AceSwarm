@@ -9,14 +9,21 @@ interface Totals {
 }
 
 /**
- * What a session's total grew by since `before`. A total lower than before was started over by
- * the engine, so all of it is new. One the engine left out, now or before, counts nothing.
+ * What a session's total grew by since `before`. The engine's totals only grow during a session,
+ * so a lower one is an older answer that came after a newer one (two polls can overlap while a step
+ * takes long, see `StreamSupervisor.observe`): it counts nothing. Nor does one the engine left out,
+ * now or before.
  */
 function grown(now: number | null, before: number | null): number {
-  if (now === null || before === null) {
-    return 0;
+  return now === null || before === null ? 0 : Math.max(0, now - before);
+}
+
+/** The higher of two totals, either of which the engine may have left out. */
+function highest(now: number | null, before: number | null): number | null {
+  if (now === null) {
+    return before;
   }
-  return now >= before ? now - before : now;
+  return before === null ? now : Math.max(now, before);
 }
 
 /**
@@ -31,7 +38,8 @@ function grown(now: number | null, before: number | null): number {
  * which downloaded on its own path for a failover that had not come yet (standbys are not counted).
  * That includes the session a start opened on its own engine when a standby won the start (see
  * `StreamFailover.openRacing`), which that engine then kept as a standby, and one a failed move left
- * on the spare. A poll whose stats failed counts nothing; the next one counts what it missed.
+ * on the spare. A poll whose stats failed counts nothing; the next one counts what it missed. A
+ * total lower than the highest one seen counts nothing either (see `grown`).
  */
 export class SessionBytes {
   private readonly stream: string;
@@ -78,8 +86,8 @@ export class SessionBytes {
     this.counter?.inc({ stream: this.stream, direction: "up" }, up);
     this.last = {
       statUrl: session.statUrl,
-      downloaded: stats.downloaded ?? before.downloaded,
-      uploaded: stats.uploaded ?? before.uploaded,
+      downloaded: highest(stats.downloaded, before.downloaded),
+      uploaded: highest(stats.uploaded, before.uploaded),
     };
     const told = stats.uploaded !== null && before.uploaded !== null && (previous !== undefined || fromStart);
     return told ? { ...stats, uploadGrew: up > 0 } : stats;
