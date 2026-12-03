@@ -2,7 +2,7 @@ import type { PathStatus, StartHealthState } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { describe, expect, it } from "vitest";
 import type { Health } from "../src/health.ts";
-import { StreamPaths } from "../src/stream-paths.ts";
+import { FAILED_START_HOLD_MS, StreamPaths } from "../src/stream-paths.ts";
 
 function path(id: string, score: number, up = true): PathStatus {
   return {
@@ -101,11 +101,13 @@ describe("the favourite path", () => {
   });
 
   it("is where a stream starts, unless the path it used last is up", () => {
-    expect(withFavourite("wg:b", all).forStart(null, 0)).toBe("wg:b");
-    expect(withFavourite("wg:b", all).forStart("wg:a", 0)).toBe("wg:a");
-    expect(withFavourite(null, all).forStart(null, 0)).toBe("direct");
-    // A stream that doesn't start there tries another path every second failed attempt.
-    expect(withFavourite("wg:b", all).forStart(null, 2)).toBe("direct");
+    expect(withFavourite("wg:b", all).forStart(null)).toBe("wg:b");
+    expect(withFavourite("wg:b", all).forStart("wg:a")).toBe("wg:a");
+    expect(withFavourite(null, all).forStart(null)).toBe("direct");
+    // One where a session of the stream could not load its content comes after the others.
+    const failed = withFavourite("wg:b", all);
+    failed.contentLoads("wg:b", false);
+    expect(failed.forStart(null)).toBe("direct");
   });
 });
 
@@ -137,9 +139,9 @@ describe("a path that can't start streams", () => {
   it("is left out of a start, a path switch, the standbys and the favourite path", () => {
     const streamPaths = withStartHealth({ direct: "failing" }, all);
     expect(streamPaths.avoided("direct")).toBe(true);
-    expect(streamPaths.forStart(null, 0)).toBe("wg:a");
+    expect(streamPaths.forStart(null)).toBe("wg:a");
     // Also for a stream whose saved path it is.
-    expect(streamPaths.forStart("direct", 0)).toBe("wg:a");
+    expect(streamPaths.forStart("direct")).toBe("wg:a");
     expect(streamPaths.switchTarget("wg:a")).toBe("wg:b");
     expect(streamPaths.standbyCandidates("wg:a")).toEqual(["wg:b"]);
     expect(streamPaths.favourite()).toBeUndefined();
@@ -150,7 +152,7 @@ describe("a path that can't start streams", () => {
   it("is still chosen while it only may not start streams", () => {
     const streamPaths = withStartHealth({ direct: "suspect" }, all);
     expect(streamPaths.avoided("direct")).toBe(false);
-    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.forStart(null)).toBe("direct");
     expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
     expect(streamPaths.favourite()).toBe("direct");
   });
@@ -159,7 +161,7 @@ describe("a path that can't start streams", () => {
     // The canary is off, or no stream plays on another path to check it with.
     const streamPaths = withStartHealth({ direct: "failing" }, all, () => false);
     expect(streamPaths.avoided("direct")).toBe(false);
-    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.forStart(null)).toBe("direct");
     expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
     expect(streamPaths.favourite()).toBe("direct");
     expect(streamPaths.canSwitch("direct", 0, 300_000)).toBe(false);
@@ -171,7 +173,7 @@ describe("a path that can't start streams", () => {
       path("wg:b", 0.85, false),
     ]);
     expect(streamPaths.avoided("direct")).toBe(false);
-    expect(streamPaths.forStart(null, 0)).toBe("direct");
+    expect(streamPaths.forStart(null)).toBe("direct");
     expect(streamPaths.switchTarget("direct")).toBe("wg:a");
     expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a"]);
   });
@@ -181,7 +183,7 @@ describe("a path that can't start streams", () => {
       const streamPaths = withStartHealth({ direct: state }, all, () => true, true);
       expect(streamPaths.failing("direct")).toBe(false);
       expect(streamPaths.avoided("direct")).toBe(false);
-      expect(streamPaths.forStart(null, 0)).toBe("direct");
+      expect(streamPaths.forStart(null)).toBe("direct");
       expect(streamPaths.standbyCandidates("wg:a")).toEqual(["direct", "wg:b"]);
       expect(streamPaths.favourite()).toBe("direct");
       expect(streamPaths.canSwitch("direct", 0, 300_000)).toBe(false);
@@ -192,7 +194,7 @@ describe("a path that can't start streams", () => {
     const streamPaths = withStartHealth({ direct: "known-only" }, all);
     expect(streamPaths.failing("direct")).toBe(true);
     expect(streamPaths.avoided("direct")).toBe(true);
-    expect(streamPaths.forStart(null, 0)).toBe("wg:a");
+    expect(streamPaths.forStart(null)).toBe("wg:a");
     expect(streamPaths.standbyCandidates("wg:a")).toEqual(["wg:b"]);
   });
 
@@ -202,5 +204,66 @@ describe("a path that can't start streams", () => {
     expect(streamPaths.canSwitch("wg:a", 0, 300_000)).toBe(false);
     const everywhere = withStartHealth({ direct: "failing", "wg:a": "failing", "wg:b": "failing" }, all);
     expect(everywhere.canSwitch("direct", 0, 300_000)).toBe(false);
+  });
+});
+
+/** A stream on three paths, the direct one best by its probes, on a clock the test sets. */
+function onClock(all = [path("direct", 1), path("wg:a", 0.9), path("wg:b", 0.85)]) {
+  const clock = { now: 0 };
+  const streamPaths = new StreamPaths({
+    paths: () => all,
+    pathLoad: () => new Map(),
+    strategy: "sticky-best",
+    logger: createLogger("test", "silent"),
+    now: () => clock.now,
+  });
+  return { clock, streamPaths };
+}
+
+describe("a path where a session of the stream could not load its content", () => {
+  it("comes after the stream's other paths for its starts: it starts on each in turn, and on none twice in a row", () => {
+    const { clock, streamPaths } = onClock();
+    const starts: (string | undefined)[] = [];
+    let remembered: string | null = null;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const start = streamPaths.forStart(remembered);
+      starts.push(start);
+      streamPaths.contentLoads(start ?? "none", false);
+      remembered = start ?? null;
+      clock.now += 90_000;
+    }
+    // Once it failed on all of them, it starts again where that was longest ago.
+    expect(starts).toEqual(["direct", "wg:a", "wg:b", "direct", "wg:a"]);
+  });
+
+  it("is chosen again once FAILED_START_HOLD_MS passed", () => {
+    const { clock, streamPaths } = onClock();
+    streamPaths.contentLoads("direct", false);
+    clock.now = FAILED_START_HOLD_MS - 1;
+    expect(streamPaths.forStart("direct")).toBe("wg:a");
+    clock.now = FAILED_START_HOLD_MS;
+    expect(streamPaths.forStart("direct")).toBe("direct");
+  });
+
+  it("is chosen like any other again once a session of the stream opened there", () => {
+    const { streamPaths } = onClock();
+    streamPaths.contentLoads("direct", false);
+    streamPaths.contentLoads("direct", true);
+    expect(streamPaths.forStart("direct")).toBe("direct");
+  });
+
+  it("counts only the paths that are up: with every other one down, it is chosen again", () => {
+    const { streamPaths } = onClock([path("direct", 1), path("wg:a", 0.9, false)]);
+    streamPaths.contentLoads("direct", false);
+    expect(streamPaths.forStart("direct")).toBe("direct");
+  });
+
+  it("ranks lower for the stream: among its standby candidates, and as the target of a path switch", () => {
+    const { streamPaths } = onClock();
+    expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a", "wg:b"]);
+    expect(streamPaths.switchTarget("direct")).toBe("wg:a");
+    streamPaths.contentLoads("wg:a", false);
+    expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:b", "wg:a"]);
+    expect(streamPaths.switchTarget("direct")).toBe("wg:b");
   });
 });

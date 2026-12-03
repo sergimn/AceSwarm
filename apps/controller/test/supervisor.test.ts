@@ -11,7 +11,7 @@ import type {
 } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
+import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import { EngineGoneError, type EngineHandle, type EngineManager, type OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
@@ -105,6 +105,8 @@ interface Fakes {
   failFirstSession?: boolean;
   /** While on, no session opens. */
   failSessions?: { on: boolean };
+  /** Paths where engines can't load the stream's content (their lookup is blocked), by the gateway's last assignment. */
+  loadFails?: Set<string>;
   /** Gives each session URLs of its own, as a real engine does (by default an engine's sessions share them). */
   sessionIds?: boolean;
   /** Starting the transcoder fails this many more times. */
@@ -289,6 +291,10 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
       sessions += 1;
       if ((fakes.failFirstSession === true && sessions === 1) || fakes.failSessions?.on === true) {
         throw new Error("engine died");
+      }
+      const path = assigned.findLast(({ ip }) => baseUrl.includes(ip))?.path;
+      if (path !== undefined && fakes.loadFails?.has(path) === true) {
+        throw new EngineError("start session: failed to load content");
       }
       const id = fakes.sessionIds === true ? `?session=${String(sessions)}` : "";
       return {
@@ -3110,6 +3116,7 @@ describe("hot standby on the other paths", () => {
       // session either (the fake engine doesn't answer the check that follows): the path gets a new
       // one later.
       expect(fake.instance.view().standbys).toMatchObject([{ path: "direct" }]);
+      await settle();
       expect(fake.removed).toEqual([main.containerId]);
       expect(fake.creates()).toBe(2);
     });
@@ -4457,6 +4464,40 @@ describe("the timer that observes a long step", () => {
     session.open();
     vi.useRealTimers();
     await stopping;
+  });
+});
+
+/** The path of each of the stream's next `attempts` starts, each once the ladder's wait after the last is over. */
+async function starts(fake: ReturnType<typeof supervisor>, attempts: number): Promise<(string | undefined)[]> {
+  const paths: (string | undefined)[] = [];
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    await fake.instance.tick();
+    paths.push(fake.assigned.at(-1)?.path);
+    fake.clock.now += settings.recoveryMaxDelayMs;
+  }
+  return paths;
+}
+
+describe("a stream whose content does not load on its path", () => {
+  const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.9 };
+  const other: PathStatus = { ...direct, id: "wg:b", kind: "wireguard", label: "VPN 2", score: 0.8 };
+
+  test("starts on each of its other paths in turn, and on none twice in a row", async () => {
+    const loadFails = new Set(["direct", "wg:a", "wg:b"]);
+    const fake = supervisor([direct, vpn, other], { loadFails });
+    expect(await starts(fake, 4)).toEqual(["direct", "wg:a", "wg:b", "direct"]);
+    expect(fake.instance.view().message).toContain("failed to load content");
+    // It plays from the first path where its content loads.
+    loadFails.delete("wg:b");
+    expect(await starts(fake, 2)).toEqual(["wg:a", "wg:b"]);
+    expect(fake.instance.path).toBe("wg:b");
+    expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play`]);
+  });
+
+  test("starts again on its path when its session failed some other way", async () => {
+    const fake = supervisor([direct, vpn, other], { failFirstSession: true });
+    expect(await starts(fake, 2)).toEqual(["direct", "direct"]);
+    expect(fake.sessions()).toBe(2);
   });
 });
 

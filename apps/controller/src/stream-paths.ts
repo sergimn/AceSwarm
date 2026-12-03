@@ -1,8 +1,21 @@
 import type { PathStatus, PathStrategyName, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Health } from "./health.ts";
-import { initialPath, pathScore, rememberHealth, switchTarget, type PathMemory } from "./path-selector.ts";
+import {
+  initialPath,
+  pathScore,
+  rememberFailedStart,
+  rememberHealth,
+  switchTarget,
+  type PathMemory,
+} from "./path-selector.ts";
 import { lookupFails } from "./path-start-health.ts";
+
+/**
+ * How long a path where a session of the stream could not load its content comes after the
+ * stream's other paths for its starts (see `StreamPaths.forStart`).
+ */
+export const FAILED_START_HOLD_MS = 10 * 60_000;
 
 export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
@@ -21,6 +34,7 @@ export interface StreamPathsDeps {
   opensFromFile?: (() => boolean) | undefined;
   strategy: PathStrategyName;
   logger: Logger;
+  now?: (() => number) | undefined;
 }
 
 /**
@@ -38,6 +52,8 @@ export interface StreamPathsDeps {
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
   private readonly memory: PathMemory = new Map();
+  /** When a session of the stream last could not load its content on each path (see `contentLoads`). */
+  private readonly failedStarts = new Map<string, number>();
 
   constructor(deps: StreamPathsDeps) {
     this.deps = deps;
@@ -168,30 +184,60 @@ export class StreamPaths {
   }
 
   /**
-   * Path for a start attempt. A stream that cannot even start on its path (for example because
-   * the direct connection blocks it) tries the next best path every second failed attempt, like
-   * the recovery ladder does for a stream that was playing.
+   * A session of the stream opened on the path, or its engine could not load its content there:
+   * what an engine answers when its content lookup is blocked. After a failure, the stream's next
+   * starts go to its other paths first (see `forStart`), until a session opens there, and the path
+   * ranks lower for it (see `pathScore`).
    */
-  forStart(remembered: string | null, failures: number): string | undefined {
-    const preferred = initialPath({
+  contentLoads(path: string, loaded: boolean): void {
+    if (loaded) {
+      this.failedStarts.delete(path);
+      return;
+    }
+    this.failedStarts.set(path, this.now());
+    rememberFailedStart(this.memory, path);
+  }
+
+  /**
+   * Path for a start attempt. A path where a session of the stream could not load its content
+   * comes after the others for `FAILED_START_HOLD_MS`: the stream starts on each of its paths in
+   * turn, and when it failed on all of them, it starts again where that was longest ago. A stream
+   * that does not start for another reason (its engine does not start, say) stays on its path.
+   */
+  forStart(remembered: string | null): string | undefined {
+    const up = this.startable().filter((path) => path.up);
+    const untried = up.filter((path) => !this.failedLately(path.id));
+    if (untried.length === 0) {
+      return up.toSorted((a, b) => this.failedAt(a.id) - this.failedAt(b.id))[0]?.id;
+    }
+    const path = initialPath({
       strategy: this.deps.strategy,
-      paths: this.startable(),
+      paths: untried,
       memory: this.memory,
       load: this.deps.pathLoad(),
       remembered,
       favourite: this.favourite(),
     });
-    if (preferred === undefined || failures < 2 || failures % 2 !== 0) {
-      return preferred;
-    }
-    const alternative = this.switchTarget(preferred);
-    if (alternative !== undefined) {
+    if (untried.length < up.length) {
+      const failed = up.filter((candidate) => !untried.includes(candidate)).map(({ id }) => id);
       this.deps.logger.info(
-        { from: preferred, to: alternative, failures },
-        "stream does not start; trying another path",
+        { path, failed },
+        "the stream could not load its content on some paths lately; starting on another",
       );
     }
-    return alternative ?? preferred;
+    return path;
+  }
+
+  private failedLately(path: string): boolean {
+    return this.now() - this.failedAt(path) < FAILED_START_HOLD_MS;
+  }
+
+  private failedAt(path: string): number {
+    return this.failedStarts.get(path) ?? -Infinity;
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   /** Where a failing stream should move (see `switchTarget`); undefined when no other path is up. */

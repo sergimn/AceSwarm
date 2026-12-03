@@ -65,11 +65,14 @@ export class StreamSupervisor {
     this.deps = deps;
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
-    this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway: this.engines.gateway });
-    const { paths, pathAllowed, pathLoad, favouritePath, canaryChecks, settings } = deps;
+    const { gateway } = this.engines;
+    const contentLoads = (path: string, loaded: boolean): void => {
+      this.paths.contentLoads(path, loaded);
+    };
+    this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway, contentLoads });
     const { startHealth, opensFromFile } = this.record;
-    const pathDeps = { paths, pathAllowed, pathLoad, favouritePath, startHealth, canaryChecks, opensFromFile };
-    this.paths = new StreamPaths({ ...pathDeps, strategy: settings.pathStrategy, logger: this.logger });
+    const pathDeps = { ...deps, startHealth, opensFromFile, strategy: deps.settings.pathStrategy };
+    this.paths = new StreamPaths({ ...pathDeps, logger: this.logger });
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? sleep;
     this.policy = { baseDelayMs: deps.settings.recoveryBaseDelayMs, maxDelayMs: deps.settings.recoveryMaxDelayMs };
@@ -308,8 +311,7 @@ export class StreamSupervisor {
   };
 
   private playing(): PlayingStream {
-    const { engine, session, pipeline } = this;
-    return { engine, session, pipeline, path: this.stream.path };
+    return { engine: this.engine, session: this.session, pipeline: this.pipeline, path: this.stream.path };
   }
 
   /** Starts the stream's engine and session. Returns true once the stream started. */
@@ -355,7 +357,7 @@ export class StreamSupervisor {
       this.setState(this.sourceWait.state("starting"), "waiting for the network gateway");
       return false;
     }
-    const path = this.paths.forStart(this.stream.path, this.recovery.failures);
+    const path = this.paths.forStart(this.stream.path);
     if (path === undefined) {
       this.setState(this.sourceWait.state("stalled"), this.paths.waitingMessage());
       return false;
@@ -609,7 +611,7 @@ export class StreamSupervisor {
     const path =
       this.stream.path === null || this.paths.allowed(this.stream.path)
         ? this.stream.path
-        : (this.paths.forStart(this.stream.path, 0) ?? null);
+        : (this.paths.forStart(this.stream.path) ?? null);
     const restarted = await this.engines.restartOwn(engine, reason, async (starting) =>
       this.record.applyPath(starting, path),
     );
@@ -647,7 +649,7 @@ export class StreamSupervisor {
     if (!this.paths.known) {
       return;
     }
-    await this.record.applyPath(engine, this.paths.forStart(this.stream.path, this.recovery.failures) ?? null);
+    await this.record.applyPath(engine, this.paths.forStart(this.stream.path) ?? null);
   }
 
   private async stopSessionQuietly(): Promise<void> {

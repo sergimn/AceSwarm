@@ -27,6 +27,8 @@ export interface StreamRecordDeps {
   gateway: EnginePaths;
   /** Records every try to open a session, per network path. */
   opens?: SessionOpens | undefined;
+  /** Told whether the stream's own session loaded its content on a path (see `openSession`). */
+  contentLoads?: ((path: string, loaded: boolean) => void) | undefined;
 }
 
 /** A start of the stream from its kept transport file, on `engine`. */
@@ -190,8 +192,29 @@ export class StreamRecord {
    * the broadcast started over under another infohash: so after a start from it that never brought
    * video, the stream's next start goes by its identifier alone, and the file is replaced once the
    * stream plays a new infohash. Meanwhile the stream doesn't count on the file to choose its path.
+   *
+   * The stream's own session tells `contentLoads` whether its content loaded on the path its engine
+   * had as the open began (a standby that started the stream meanwhile took the engine over): it did
+   * when the session opened, and did not when the engine answered that it could not load it.
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const path = engine.sharedPath ?? this.deps.gateway.pathOf(engine.ip);
+    const told = by === "stream" ? path : undefined;
+    try {
+      const session = await this.open(engine, by);
+      if (told !== undefined) {
+        this.deps.contentLoads?.(told, true);
+      }
+      return session;
+    } catch (error) {
+      if (told !== undefined && failedOpenResult(error) === "load-failed") {
+        this.deps.contentLoads?.(told, false);
+      }
+      throw error;
+    }
+  }
+
+  private async open(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
     const moves = this.moves;
     const unplayed = by === "stream" ? this.fileStart : undefined;
