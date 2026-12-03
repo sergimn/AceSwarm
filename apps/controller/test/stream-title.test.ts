@@ -56,6 +56,8 @@ describe("nameFromTitle", () => {
   test("leaves out characters that show nothing or turn the text around, and keeps emoji whole", () => {
     expect(nameFromTitle("Channel\u{200B}One \u{202E}HD\u{202C}\u{FEFF}")).toBe("ChannelOne HD");
     expect(nameFromTitle("\u{200B}\u{2060}\u{200E}")).toBeUndefined();
+    expect(nameFromTitle("\u{3164}\u{3164}")).toBeUndefined();
+    expect(nameFromTitle("\u{200D} \u{200C}")).toBeUndefined();
     // A family emoji is several joined by U+200D.
     expect(nameFromTitle("Kids \u{1F468}\u{200D}\u{1F467}")).toBe("Kids \u{1F468}\u{200D}\u{1F467}");
   });
@@ -117,6 +119,22 @@ test("asks no more once the broadcast's title is the name the stream has", async
   await instance.settled();
   expect(asked).toHaveLength(1);
   expect(named).toEqual([]);
+});
+
+test("takes the title again once someone set the stream's name back to its first one", async () => {
+  const { instance, asked, named, stored, clock } = title();
+  instance.saw(engineA, ONE);
+  await instance.settled();
+  stored.stream = { ...stored.stream!, name: defaultStreamName(ACE_ID) };
+  // The engine asked already is asked again after a while.
+  instance.saw(engineA, ONE);
+  await instance.settled();
+  expect(asked).toHaveLength(1);
+  clock.now += TITLE_RETRY_MS;
+  instance.saw(engineA, ONE);
+  await instance.settled();
+  expect(asked).toHaveLength(2);
+  expect(named).toEqual(["Channel One HD", "Channel One HD"]);
 });
 
 test("a name given while the engine was asked wins over the broadcast's title", async () => {

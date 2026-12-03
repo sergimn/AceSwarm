@@ -9,13 +9,15 @@ const REMEMBERED_ASKS = 32;
 export const TITLE_RETRY_MS = 10 * 60_000;
 /**
  * Characters that show nothing or turn the direction of the text around: soft hyphens, zero-width
- * spaces and marks, word joiners and invisible operators, byte order marks and the direction
- * controls. A title of only those would make an empty-looking name, and one that turns the text
- * around would turn the name around in the grid and in Grafana. The joiners that make one emoji or
- * one written word of several characters (U+200C, U+200D) stay.
+ * spaces and marks, word joiners and invisible operators, byte order marks, the direction controls
+ * and the Hangul fillers. A title of only those would make an empty-looking name, and one that
+ * turns the text around would turn the name around in the grid and in Grafana. The joiners that
+ * make one emoji or one written word of several characters (see `JOINERS`) stay.
  */
 const INVISIBLE =
-  /[\u{AD}\u{61C}\u{180E}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}]/gu;
+  /[\u{AD}\u{61C}\u{115F}\u{1160}\u{180E}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{3164}\u{FEFF}\u{FFA0}]/gu;
+/** The zero-width non-joiner and joiner, which show nothing on their own. */
+const JOINERS = /[\u{200C}\u{200D}]/gu;
 
 /**
  * A broadcast's title as a stream name: invisible characters are left out (see `INVISIBLE`),
@@ -40,7 +42,7 @@ export function nameFromTitle(title: unknown): string | undefined {
     name += character;
   }
   name = name.trimEnd();
-  return name.length > 0 ? name : undefined;
+  return name.replaceAll(JOINERS, "").trim().length > 0 ? name : undefined;
 }
 
 export interface StreamTitleDeps {
@@ -58,8 +60,7 @@ export interface StreamTitleDeps {
  * the name it got for having none (see `isUnnamed`) is named: a name someone gave it is
  * never replaced, and once named it keeps that name, whatever the broadcast is called later. The
  * stream never waits for it; an engine that gave no title is asked again only after
- * `TITLE_RETRY_MS`. Once the store took the title, or had a name already, or the title is the name
- * the stream has, no engine is asked any more.
+ * `TITLE_RETRY_MS`. None is asked any more once the title turned out to be the first name itself.
  */
 export class StreamTitle {
   private readonly streamId: string;
@@ -68,7 +69,7 @@ export class StreamTitle {
   /** When each engine was last asked, by "<engine container> <infohash>", oldest first. */
   private readonly asked = new Map<string, number>();
   private pending: Promise<void> = Promise.resolve();
-  /** The stream needs no title any more: it was named, or its title is the name it has. */
+  /** The broadcast's title is the stream's first name: asking again would give it again. */
   private done = false;
 
   constructor(streamId: string, deps: StreamTitleDeps) {
@@ -115,8 +116,9 @@ export class StreamTitle {
         return;
       }
       const named = await this.deps.store.nameIfUnnamed(this.streamId, name);
-      // The stream has a name now, the store's or this one, or it is gone.
-      this.done = true;
+      // The title is the stream's first name itself: the stream stays one without a name.
+      const stream = this.deps.store.get(this.streamId);
+      this.done = stream !== undefined && isUnnamed(stream) && stream.name === name;
       if (named !== undefined) {
         this.deps.named(named);
         logger.info({ infohash, name }, "named the stream after its broadcast");
