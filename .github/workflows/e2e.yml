@@ -276,16 +276,9 @@ jobs:
           e2e/mesh.sh wait-file source broadcasts.json
           e2e/stack.sh check
       - name: Run the tests
-        # About half an hour. Playwright stops at 45 minutes (globalTimeout) and still writes its report.
-        if: matrix.arch != 'arm64'
+        # MEASUREMENT BRANCH, never merged: every stack job runs only the engine log volume spec.
         timeout-minutes: 50
-        run: npm run e2e
-      - name: Run the arm64 disk cache test
-        # The goal of this leg: the arm64 engine keeps its stream cache on disk, which
-        # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
-        if: matrix.arch == 'arm64'
-        timeout-minutes: 20
-        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts
+        run: npm run e2e -- e2e/tests/engine-log-volume.spec.ts
       - name: Tell the other runners the tests are done
         # Also after failed tests, but not in a cancelled run: the other jobs are being cancelled
         # too, so nobody would fetch the file and this step would wait out wait-fetched's limit.
@@ -305,7 +298,7 @@ jobs:
           sudo wg show wg-mesh || true
           e2e/stack.sh logs > e2e-stack.log 2>&1 || true
           tail -n 200 e2e-stack.log
-      - if: failure()
+      - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
@@ -314,6 +307,7 @@ jobs:
             playwright-report/
             test-results/
             e2e-stack.log
+            engine-log-volume/
           retention-days: 14
       - name: Stop AceSwarm
         if: always()
