@@ -240,6 +240,71 @@ print(json.dumps({'outcome': outcome, 'seconds': time.monotonic() - started}))
     expect(got.seconds).toBeLessThan(2);
   });
 
+  it("does not wait longer than a set time for a socket that does not wait", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
+Fake = make_fake_class()
+shim.install_name_lookups(Fake)
+shim.NONBLOCKING_LOOKUP_SECONDS = 0.3
+started = time.monotonic()
+try:
+    Fake(timeout=0.0).connect(('slow.example', 443))
+    outcome = 'connected'
+except socket.gaierror as err:
+    outcome = err.args[0] == socket.EAI_AGAIN
+print(json.dumps({'outcome': outcome, 'seconds': time.monotonic() - started}))
+`);
+    const got = result as { outcome: unknown; seconds: number };
+    expect(got.outcome).toBe(true);
+    expect(got.seconds).toBeGreaterThan(0.25);
+    expect(got.seconds).toBeLessThan(2);
+  });
+
+  it("does not look a name up again for a socket call that the lookup itself makes", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
+Fake = make_fake_class()
+shim.install_name_lookups(Fake)
+inner = []
+def nested_getaddrinfo(host, port, family=0, *rest):
+    # A resolver whose name server is given by name: its own call would be looked up forever.
+    asked.append((host, port, int(family)))
+    if host == 'www.example.com':
+        try:
+            Fake().sendto(b'query', ('ns.example', 53))
+        except socket.gaierror as err:
+            inner.append(list(err.args))
+    return [(family, socket.SOCK_STREAM, 6, '', ('192.0.2.7', port))]
+socket.getaddrinfo = nested_getaddrinfo
+s = Fake()
+s.connect(('www.example.com', 443))
+print(json.dumps({'calls': s.calls[-1], 'inner': inner, 'asked': asked}))
+`);
+    expect(result).toEqual({
+      calls: ["connect", ["192.0.2.7", 443]],
+      inner: [[7, "No address associated with hostname"]],
+      asked: [["www.example.com", 443, 2]],
+    });
+  });
+
+  it("makes the call whatever happens to the log", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
+import sys
+Fake = make_fake_class()
+shim.install_name_lookups(Fake)
+class Broken:
+    def write(self, text):
+        raise OSError('the log is gone')
+sys.stderr = Broken()
+s = Fake()
+s.connect(('www.example.com', 443))
+sys.stderr = sys.__stderr__
+print(json.dumps(s.calls[-1]))
+`);
+    expect(result).toEqual(["connect", ["192.0.2.7", 443]]);
+  });
+
   it("waits for the lookup of a socket with no timeout", () => {
     const result = runShim(`
 ${FAKE_SOCKETS}

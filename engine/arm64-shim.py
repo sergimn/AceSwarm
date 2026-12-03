@@ -52,10 +52,17 @@ CAPPED_FIELDS = ('MemTotal:', 'MemFree:', 'MemAvailable:')
 # that runs for weeks keeps its log quiet. Each name is said once, with its answer.
 LOGGED_LOOKUPS_MAX = 50
 
+# How long a lookup for a socket that does not wait (a timeout of 0) may take: the engine's own
+# threads must not stall on a name server that does not answer.
+NONBLOCKING_LOOKUP_SECONDS = 2.0
+
 _announced = False
 _real_open = builtins.open
 _logged_lookups = set()
 _logged_lookups_lock = threading.Lock()
+# Set in a thread while it looks a name up: a socket call that lookup makes itself (to a name server
+# given by name, say) is not looked up again, which would never end.
+_looking_up = threading.local()
 
 
 def existing_folder(path):
@@ -111,26 +118,34 @@ def lookup_failure(code, text):
     return socket.gaierror(getattr(socket, code), text)
 
 
+def look_up_now(family, host, port):
+    _looking_up.active = True
+    try:
+        return socket.getaddrinfo(host, port, family)
+    finally:
+        _looking_up.active = False
+
+
 def look_up(family, host, port, timeout):
     # The address of a host name, found with socket.getaddrinfo. That is looked up when this runs,
     # not when this file does: the wrapper puts its own resolver in its place only after this file has
     # run. The resolver gives up after 5 s without an answer, so a socket with a timeout of its own
     # does not wait longer than that: the engine's check on whether it is connected to the Internet
     # gives each of four websites 2 s, and a blocked path would make it 20 s without this.
-    if not timeout:
-        found = socket.getaddrinfo(host, port, family)
+    if timeout is None:
+        found = look_up_now(family, host, port)
     else:
         box = []
 
         def work():
             try:
-                box.append(socket.getaddrinfo(host, port, family))
+                box.append(look_up_now(family, host, port))
             except BaseException as err:  # given to the caller, in its own thread
                 box.append(err)
 
         thread = threading.Thread(target=work, name='arm64-shim-lookup', daemon=True)
         thread.start()
-        thread.join(timeout)
+        thread.join(timeout or NONBLOCKING_LOOKUP_SECONDS)
         if not box:
             raise lookup_failure('EAI_AGAIN', 'Temporary failure in name resolution')
         found = box[0]
@@ -142,21 +157,27 @@ def look_up(family, host, port, timeout):
 
 
 def say_lookup(call, host, outcome):
-    # One line in the engine's log for each host name and call, and for the answer it got.
-    key = (call, host, isinstance(outcome, BaseException))
-    with _logged_lookups_lock:
-        if key in _logged_lookups or len(_logged_lookups) >= LOGGED_LOOKUPS_MAX:
-            return
-        _logged_lookups.add(key)
-    if isinstance(outcome, BaseException):
-        sys.stderr.write('arm64-shim: %s could not look up %s: %s\n' % (call, host, outcome))
-    else:
-        sys.stderr.write('arm64-shim: %s looked up %s: %s\n' % (call, host, outcome[0]))
+    # One line in the engine's log for each host name and call, and for the answer it got. A log
+    # that cannot be written to never changes what a socket call does.
+    try:
+        key = (call, host, isinstance(outcome, BaseException))
+        with _logged_lookups_lock:
+            if key in _logged_lookups or len(_logged_lookups) >= LOGGED_LOOKUPS_MAX:
+                return
+            _logged_lookups.add(key)
+        if isinstance(outcome, BaseException):
+            sys.stderr.write('arm64-shim: %s could not look up %s: %s\n' % (call, host, outcome))
+        else:
+            sys.stderr.write('arm64-shim: %s looked up %s: %s\n' % (call, host, outcome[0]))
+    except Exception:
+        pass
 
 
 def address_of_name(sock, address, call):
     # The address a socket call can use in place of the one it was given, when that has a host name
     # to look up; None when it has not (another address family, a numeric address, an empty host).
+    if getattr(_looking_up, 'active', False):
+        return None
     if sock.family not in (socket.AF_INET, socket.AF_INET6):
         return None
     if not isinstance(address, tuple) or len(address) < 2:
