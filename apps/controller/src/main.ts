@@ -54,6 +54,7 @@ const engines = new EngineManager(
     memoryCacheMb: config.ENGINE_MEMORY_CACHE_MB,
     cacheDir: config.ENGINE_CACHE_DIR,
     diskCacheMb: config.ENGINE_DISK_CACHE_MB,
+    logLevel: config.ENGINE_LOG_LEVEL,
     extraFlags: config.ENGINE_EXTRA_FLAGS,
     dns: config.ENGINE_DNS,
     readyTimeoutMs: config.ENGINE_READY_TIMEOUT_SECONDS * 1000,

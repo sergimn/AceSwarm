@@ -29,6 +29,12 @@ schema_config:
 
 limits_config:
   retention_period: ${LOKI_RETENTION:-720h}
+  # The engines' debug lines are most of what Loki keeps (ENGINE_LOG_LEVEL), and they matter for a
+  # while after something went wrong: they go sooner than the rest.
+  retention_stream:
+    - selector: '{role="engine", level="debug"}'
+      priority: 1
+      period: ${LOKI_ENGINE_DEBUG_RETENTION:-72h}
   volume_enabled: true
 
 compactor:

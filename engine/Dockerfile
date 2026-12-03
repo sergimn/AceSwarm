@@ -27,13 +27,17 @@ FROM engine-${TARGETARCH}
 USER 0:0
 COPY --from=busybox /bin/busybox /usr/local/lib/aceswarm/busybox
 COPY --chmod=0755 engine/entrypoint.sh /usr/local/lib/aceswarm/entrypoint.sh
+# Adds each line's level to the engine's log; the start scripts put its folder on PYTHONPATH.
+COPY --chmod=u=rwX,go=rX engine/sitecustomize.py /usr/local/lib/aceswarm/python/sitecustomize.py
 # ACESWARM_DISK_CACHE_BYTES above 0 moves the x86 engine's stream cache from memory to a folder of
 # its own under /cache, where the controller mounts ENGINE_CACHE_DIR (see entrypoint.sh). The arm64
-# engine uses it through arm64-shim.py (see start-arm64.sh).
+# engine uses it through arm64-shim.py (see start-arm64.sh). ACESWARM_ENGINE_LOG_LEVEL is how much
+# the engine logs: debug, info or error (see the start scripts).
 ENV ACESWARM_ENGINE_USER=1000:1000 \
     ACESWARM_LIVE_CACHE_BYTES=104857600 \
     ACESWARM_MEMORY_CACHE_BYTES=134217728 \
     ACESWARM_DISK_CACHE_BYTES=0 \
+    ACESWARM_ENGINE_LOG_LEVEL=debug \
     ACESWARM_ENGINE_FLAGS=""
 EXPOSE 6878
 ENTRYPOINT ["/usr/local/lib/aceswarm/entrypoint.sh"]

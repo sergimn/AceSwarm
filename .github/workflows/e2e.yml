@@ -7,7 +7,8 @@
 #   stack-podman  the same on rootless Podman, set up like a host that runs `docker compose up` on
 #                 Podman (e2e/podman.sh)
 #   stack-arm64   the same on Docker on an arm64 runner, with the arm64 engine (the Raspberry Pi's),
-#                 running only the arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts)
+#                 running only the arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts) and the
+#                 engine log test (e2e/tests/engine-logs.spec.ts)
 #
 # All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter to the mesh and the
 # Podman leg (see "The Podman stack runner" in e2e/README.md).
@@ -280,12 +281,13 @@ jobs:
         if: matrix.arch != 'arm64'
         timeout-minutes: 50
         run: npm run e2e
-      - name: Run the arm64 disk cache test
+      - name: Run the arm64 tests
         # The goal of this leg: the arm64 engine keeps its stream cache on disk, which
-        # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
+        # e2e/tests/arm64-disk-cache.spec.ts checks, and its log lines say their level
+        # (e2e/tests/engine-logs.spec.ts). The other stack jobs run the whole suite instead.
         if: matrix.arch == 'arm64'
-        timeout-minutes: 20
-        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts
+        timeout-minutes: 25
+        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts e2e/tests/engine-logs.spec.ts
       - name: Tell the other runners the tests are done
         # Also after failed tests, but not in a cancelled run: the other jobs are being cancelled
         # too, so nobody would fetch the file and this step would wait out wait-fetched's limit.
