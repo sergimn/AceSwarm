@@ -1,7 +1,7 @@
 import type { Counter } from "@prometheus-io/client";
 import type { EngineSession, EngineStats } from "./acestream.ts";
 
-/** A session's totals at the last poll that had them. */
+/** The highest totals seen of a session, from the polls that had them (see `grown`). */
 interface Totals {
   statUrl: string;
   downloaded: number | null;
