@@ -90,6 +90,15 @@ test("the overview's row on starting streams only asks for metrics the controlle
   expect([...asked].filter((metric) => !exported.has(metric))).toEqual([]);
 });
 
+test("the overview's starts won by a standby count the controller's starts by path and why the standby could", () => {
+  const panel = dashboard("aceswarm.json").panels.find(({ title }) => title === "Starts won by a standby per hour");
+  const asked = panel?.targets?.map(({ expr }) => expr) ?? [];
+  expect(asked).toEqual([
+    'sum by (path, choice) (increase(aceswarm_stream_starts_from_standby_total{stream=~"$stream"}[1h])) > 0',
+  ]);
+  expect(controllerMetrics()).toContain("aceswarm_stream_starts_from_standby_total");
+});
+
 test("the overview shows whether each path's engines are connected right under the paths' status", () => {
   const exported = controllerMetrics();
   const { panels } = dashboard("aceswarm.json");
