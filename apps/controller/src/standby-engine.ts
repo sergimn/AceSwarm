@@ -70,6 +70,11 @@ export class StandbyEngine {
   downSince: number | undefined;
   /** It went while busy: whatever its background work leaves is removed once that ends. */
   dropped = false;
+  /**
+   * The session the stream still opened on the engine when a standby on another path delivered
+   * first, which becomes this standby's (see `adopted`).
+   */
+  private opening: Promise<EngineSession> | undefined;
   /** An engine of its own: its generation, reserved as soon as it starts. */
   private generation: number | undefined;
   /** The address the gateway routes through the path (an engine of its own). */
@@ -82,13 +87,27 @@ export class StandbyEngine {
     this.deps = deps;
   }
 
-  /** An engine of the stream's own that already runs, with its path at the gateway. */
-  static adopted(path: string, engine: EngineHandle, deps: StandbyEngineDeps): StandbyEngine {
-    const standby = new StandbyEngine(path, false, deps);
+  /**
+   * An engine of the stream's own that already runs, with its path at the gateway; or with
+   * `opening`, also the path's shared engine, on which the stream has the standby role already.
+   * `opening` is the session the stream still opens on it, which its next open waits for rather
+   * than open another one: two sessions of one stream on one engine would only load it twice.
+   */
+  static adopted(
+    path: string,
+    engine: EngineHandle,
+    deps: StandbyEngineDeps,
+    opening?: Promise<EngineSession>,
+  ): StandbyEngine {
+    const shared = engine.sharedPath !== null;
+    const standby = new StandbyEngine(path, shared, deps);
     standby.engine = engine;
-    standby.generation = engine.generation;
-    standby.ip = engine.ip;
-    deps.gateway.adopt(engine.ip, path);
+    standby.opening = opening;
+    if (!shared) {
+      standby.generation = engine.generation;
+      standby.ip = engine.ip;
+      deps.gateway.adopt(engine.ip, path);
+    }
     return standby;
   }
 
@@ -162,8 +181,10 @@ export class StandbyEngine {
     if (engine === undefined) {
       return;
     }
+    const opening = this.opening;
+    this.opening = undefined;
     try {
-      this.session = await openSession(engine);
+      this.session = await (opening ?? openSession(engine));
     } catch (error) {
       if (!this.shared && !(await this.answers(engine))) {
         await this.forgetOwnEngine(engine.containerId, "it does not answer");
@@ -216,6 +237,10 @@ export class StandbyEngine {
 
   /** Removes it: its session, and its engine or its place on the shared engine. */
   async dispose(why: string): Promise<void> {
+    const opening = this.opening;
+    this.opening = undefined;
+    // Nobody waits for it: the session stops once it opens.
+    void opening?.then(async (session) => this.deps.ace.stopSession(session.commandUrl)).catch(() => undefined);
     await this.stopSession();
     const engine = this.engine;
     this.engine = undefined;

@@ -57,6 +57,12 @@ export class StreamRecord {
   private fileStart: FileStart | undefined;
   /** The infohash of a kept file a start from which brought no video, until the stream plays again. */
   private doubtedFile: string | undefined;
+  /**
+   * How often the stream moved to another session (see `movedTo`): a start that opens from the
+   * file after the stream moved meanwhile is no start of the stream's (a standby delivered first,
+   * and the session it opens is that path's standby's).
+   */
+  private moves = 0;
 
   constructor(config: StreamConfig, deps: StreamRecordDeps) {
     this.config = config;
@@ -187,6 +193,7 @@ export class StreamRecord {
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
+    const moves = this.moves;
     const unplayed = by === "stream" ? this.fileStart : undefined;
     if (unplayed !== undefined) {
       this.fileStart = undefined;
@@ -196,13 +203,13 @@ export class StreamRecord {
       return this.openById(engine, by);
     }
     if (this.deps.opens?.lookupMayFail(engine) === true) {
-      return (await this.openFromFile(engine, by, file, false)) ?? (await this.openById(engine, by));
+      return (await this.openFromFile(engine, { by, moves }, file, false)) ?? (await this.openById(engine, by));
     }
     try {
       return await this.openById(engine, by);
     } catch (error) {
       const loadFailed = failedOpenResult(error) === "load-failed";
-      const session = loadFailed ? await this.openFromFile(engine, by, file, true) : undefined;
+      const session = loadFailed ? await this.openFromFile(engine, { by, moves }, file, true) : undefined;
       if (session === undefined) {
         throw error;
       }
@@ -213,10 +220,11 @@ export class StreamRecord {
   /**
    * A session from the kept transport file; undefined when the engine refused it.
    * `afterFailedLookup` when the engine could not load the content by the stream's identifier.
+   * `moves`: how often the stream had moved when the open began (see `moves`).
    */
   private async openFromFile(
     engine: EngineHandle,
-    by: OpenBy,
+    { by, moves }: { by: OpenBy; moves: number },
     file: KeptTransportFile,
     afterFailedLookup: boolean,
   ): Promise<EngineSession | undefined> {
@@ -225,7 +233,7 @@ export class StreamRecord {
       this.deps.ace.startSessionFromFile(engine.baseUrl, file.data, randomUUID());
     try {
       const session = await (this.deps.opens?.run({ stream, aceId, engine, by, via: "kept-file" }, open) ?? open());
-      if (by === "stream") {
+      if (by === "stream" && moves === this.moves) {
         this.fileStart = { playbackUrl: session.playbackUrl, engine, infohash: file.infohash, afterFailedLookup };
       }
       return session;
@@ -269,6 +277,7 @@ export class StreamRecord {
    * file before it no longer plays, and says nothing more about the file (see `openSession`).
    */
   async movedTo(session: EngineSession): Promise<void> {
+    this.moves += 1;
     this.fileStart = undefined;
     this.doubtedFile = undefined;
     await this.playback.save(session);

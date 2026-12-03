@@ -15,11 +15,11 @@ function latch() {
 }
 
 /** A loop of the given steps, with a clock the test sets. */
-function looping(step: () => Promise<void>, delayMs = 100) {
+function looping(step: () => Promise<void>, delayMs = 100, observe = (): Promise<void> => Promise.resolve()) {
   const clock = { now: 0 };
   const logger = createLogger("test", "silent");
   const failed = vi.spyOn(logger, "error");
-  const instance = new StepLoop({ delayMs, now: () => clock.now, logger, step, observe: () => Promise.resolve() });
+  const instance = new StepLoop({ delayMs, now: () => clock.now, logger, step, observe });
   return { clock, failed, instance };
 }
 
@@ -100,6 +100,37 @@ describe("a loop of supervision steps", () => {
     running.open();
     await sleep(50);
     expect(runs).toBe(1);
+  });
+
+  test("stopping waits for an observation of a long step, which may have started standbys", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    const step = latch();
+    const observation = latch();
+    let observations = 0;
+    const { clock, instance } = looping(
+      async () => step.promise,
+      100,
+      async () => {
+        observations += 1;
+        return observation.promise;
+      },
+    );
+    instance.start();
+    await vi.advanceTimersByTimeAsync(0);
+    clock.now = 100;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(observations).toBe(1);
+
+    step.open();
+    let stopped = false;
+    const stopping = instance.stop(Infinity).then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stopped).toBe(false);
+    observation.open();
+    await stopping;
+    expect(observations).toBe(1);
   });
 
   test("started behind a previous run, it waits for it, and starts even if it failed", async () => {
