@@ -12,10 +12,31 @@ import {
 import { lookupFails } from "./path-start-health.ts";
 
 /**
- * How long a path where a session of the stream could not load its content comes after the
- * stream's other paths for its starts (see `StreamPaths.forStart`).
+ * How long a stream whose starts failed on every path since it last played stays on the path it
+ * tried last, before it tries them again from the one that failed longest ago (see
+ * `StreamPaths.forStart`).
  */
 export const FAILED_START_HOLD_MS = 10 * 60_000;
+
+/**
+ * How soon after a session of the stream could not load its content on a path the stream must play
+ * on another path for that to count against the path: as for start health. A failure longer before
+ * may have been the broadcast's, off on every path then.
+ */
+export const FAILED_START_BLAME_MS = 2 * 60_000;
+
+/** Failed opens of the stream's own session on a path, for another reason, that send its next start elsewhere. */
+export const OTHER_FAILURES_TO_MOVE = 2;
+
+/** The stream's failed opens on a path since it last played (see `StreamPaths.failedToOpen`). */
+interface FailedStarts {
+  /** When the last one that sends the stream's next start elsewhere failed; null while none did. */
+  at: number | null;
+  /** When the last one could not load the content. */
+  loadFailedAt: number | null;
+  /** How many failed for another reason. */
+  others: number;
+}
 
 export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
@@ -52,11 +73,8 @@ export interface StreamPathsDeps {
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
   private readonly memory: PathMemory = new Map();
-  /**
-   * When a session of the stream last could not load its content on each path (see `failedToLoad`),
-   * and whether that counts against the path's history yet: only once the stream played elsewhere.
-   */
-  private readonly failedStarts = new Map<string, { at: number; counted: boolean }>();
+  /** The stream's failed opens on each path since it last played (see `failedToOpen`). */
+  private readonly failedStarts = new Map<string, FailedStarts>();
 
   constructor(deps: StreamPathsDeps) {
     this.deps = deps;
@@ -141,19 +159,19 @@ export class StreamPaths {
   }
 
   /**
-   * The stream plays on the path: its starts go there like anywhere else again, and the paths
-   * where its content did not load count against its history there, now that it loads elsewhere.
-   * Not before: the content of a broadcast that is off does not load on any path, which is not the
-   * paths' doing.
+   * The stream plays on the path: its next start goes anywhere again, and the paths where its
+   * content did not load within `FAILED_START_BLAME_MS` count against its history there, now that
+   * it loads elsewhere. Not before, and not a failure from longer ago: the content of a broadcast
+   * that is off does not load on any path, which is not the paths' doing.
    */
   private playsOn(path: string): void {
-    this.failedStarts.delete(path);
-    for (const [other, failure] of this.failedStarts) {
-      if (!failure.counted) {
-        failure.counted = true;
+    const now = this.now();
+    for (const [other, { loadFailedAt }] of this.failedStarts) {
+      if (other !== path && loadFailedAt !== null && now - loadFailedAt <= FAILED_START_BLAME_MS) {
         rememberFailedStart(this.memory, other);
       }
     }
+    this.failedStarts.clear();
   }
 
   /** The gateway has the path (a WireGuard path goes once its profile is removed). */
@@ -206,28 +224,40 @@ export class StreamPaths {
   }
 
   /**
-   * A session of the stream could not load its content on the path: what an engine answers when
-   * its content lookup is blocked there. The stream's next starts go to its other paths first (see
-   * `forStart`) until it plays there, and once it plays elsewhere, the path ranks lower for it (see
-   * `pathScore`).
+   * A session the stream opened for itself on the path failed. When the engine could not load its
+   * content (what it answers when its content lookup is blocked there), the stream's next start
+   * goes to its other paths first (see `forStart`), and once it plays elsewhere soon after, the
+   * path ranks lower for it (see `playsOn`). A failure for another reason does that for its start
+   * once `OTHER_FAILURES_TO_MOVE` failed there, as when the engine does not answer.
    */
-  failedToLoad(path: string): void {
-    this.failedStarts.set(path, { at: this.now(), counted: false });
+  failedToOpen(path: string, loadFailed: boolean): void {
+    const now = this.now();
+    const failed = this.failedStarts.get(path) ?? { at: null, loadFailedAt: null, others: 0 };
+    if (loadFailed) {
+      failed.loadFailedAt = now;
+    } else {
+      failed.others += 1;
+    }
+    if (loadFailed || failed.others >= OTHER_FAILURES_TO_MOVE) {
+      failed.at = now;
+    }
+    this.failedStarts.set(path, failed);
   }
 
   /**
-   * Path for a start attempt. A path where a session of the stream could not load its content
-   * comes after the others for `FAILED_START_HOLD_MS`, or until the stream plays there: the stream
-   * starts on each of its paths in turn. When its content loaded on none of them, it stays where it
-   * is: the broadcast may be off, and moving would only replace its standbys. A stream that does
-   * not start for another reason (its engine does not start, say) stays on its path too.
+   * Path for a start attempt. A path where the stream's start failed since it last played (see
+   * `failedToOpen`) comes after the others: the stream starts on each of its paths in turn. Once it
+   * failed on all of them, it stays on the one it tried last while they all failed within
+   * `FAILED_START_HOLD_MS` (the broadcast may be off, and moving would only replace its standbys),
+   * and then starts on each in turn again, from the one that failed longest ago.
    */
   forStart(remembered: string | null): string | undefined {
     const up = this.startable().filter((path) => path.up);
-    const untried = up.filter((path) => !this.failedLately(path.id));
+    const untried = up.filter((path) => this.failedAt(path.id) === -Infinity);
     if (untried.length === 0) {
-      const oldest = up.toSorted((a, b) => this.failedAt(a.id) - this.failedAt(b.id))[0];
-      return (up.find((path) => path.id === remembered) ?? oldest)?.id;
+      const lately = up.every((path) => this.now() - this.failedAt(path.id) < FAILED_START_HOLD_MS);
+      const stays = lately ? up.find((path) => path.id === remembered) : undefined;
+      return (stays ?? up.toSorted((a, b) => this.failedAt(a.id) - this.failedAt(b.id))[0])?.id;
     }
     const path = initialPath({
       strategy: this.deps.strategy,
@@ -239,18 +269,12 @@ export class StreamPaths {
     });
     if (untried.length < up.length) {
       const failed = up.filter((candidate) => !untried.includes(candidate)).map(({ id }) => id);
-      this.deps.logger.info(
-        { path, failed },
-        "the stream could not load its content on some paths lately; starting on another",
-      );
+      this.deps.logger.debug({ path, failed }, "the stream's start failed on some paths; starting on another");
     }
     return path;
   }
 
-  private failedLately(path: string): boolean {
-    return this.now() - this.failedAt(path) < FAILED_START_HOLD_MS;
-  }
-
+  /** When the stream's start on the path last failed, since it last played; -Infinity while it didn't. */
   private failedAt(path: string): number {
     return this.failedStarts.get(path)?.at ?? -Infinity;
   }

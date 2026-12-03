@@ -67,3 +67,12 @@ test("times nothing for a playback that a previous run left, whose ffmpeg began 
   instance.saw(pipeline(30_000, 40_000), 10_000);
   expect(await timed()).toEqual({});
 });
+
+test("counts a wait for the broadcast: a stream added while it was off starts with its first video", async () => {
+  const { instance, timed } = clock();
+  instance.saw(pipeline(12_000, null), 10_000);
+  // Its pipeline started again on the way, as the stream waited for its source.
+  instance.saw(pipeline(300_000, null), 10_000);
+  instance.saw(pipeline(900_000, 1_210_000), 10_000);
+  expect(await timed()).toEqual({ own: [1, 1200] });
+});

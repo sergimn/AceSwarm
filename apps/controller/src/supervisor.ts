@@ -66,10 +66,10 @@ export class StreamSupervisor {
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
     const { gateway } = this.engines;
-    const failedToLoad = (path: string): void => {
-      this.paths.failedToLoad(path);
+    const failedToOpen = (path: string, loadFailed: boolean): void => {
+      this.paths.failedToOpen(path, loadFailed);
     };
-    this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway, failedToLoad });
+    this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway, failedToOpen });
     const { startHealth, opensFromFile } = this.record;
     const pathDeps = { ...deps, startHealth, opensFromFile, strategy: deps.settings.pathStrategy };
     this.paths = new StreamPaths({ ...pathDeps, logger: this.logger });

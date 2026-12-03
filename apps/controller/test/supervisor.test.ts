@@ -3059,6 +3059,32 @@ describe("hot standby on the other paths", () => {
       expect(fake.creates()).toBe(2);
     });
 
+    test("holds it against the path when its own session there could not load its content after the standby started it", async () => {
+      const gate = latch();
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine, own(3), own(4)],
+        sources: new Set([play(main), play(standbyEngine)]),
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
+        loadFails: new Set(["direct"]),
+      });
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await step;
+      expect(fake.instance.path).toBe("wg:a");
+      // Its own session on the direct path, which the standby there now has, could not load the content.
+      gate.open();
+      await settle();
+      await fake.instance.tick();
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a" });
+      const { memory } = (fake.instance as unknown as { paths: { memory: Map<string, number> } }).paths;
+      expect(memory.get("direct")).toBeCloseTo(0.25);
+    });
+
     test("what observes it while it moves to the standby starts no other standby there", async () => {
       const gate = latch();
       const pause = latch();
@@ -4563,10 +4589,29 @@ describe("a stream whose content does not load on its path", () => {
     expect(fake.instance.path).toBe("direct");
   });
 
-  test("starts again on its path when its session failed some other way", async () => {
-    const fake = supervisor([direct, vpn, other], { failFirstSession: true });
-    expect(await starts(fake, 2)).toEqual(["direct", "direct"]);
-    expect(fake.sessions()).toBe(2);
+  test("tries a path where its content loads, when its tries are further apart than the hold", async () => {
+    const loadFails = new Set(["direct", "wg:a", "wg:b"]);
+    const fake = supervisor([direct, vpn, other], { loadFails });
+    const paths: (string | undefined)[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      if (attempt === 4) {
+        loadFails.delete("wg:b");
+      }
+      await fake.instance.tick();
+      paths.push(fake.assigned.at(-1)?.path);
+      fake.clock.now += 6 * 60_000;
+    }
+    expect(paths).toEqual(["direct", "wg:a", "wg:b", "direct", "wg:a", "wg:b"]);
+    expect(fake.instance.path).toBe("wg:b");
+    expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play`]);
+  });
+
+  test("starts again on its path when its session failed some other way, and on another once it failed there twice", async () => {
+    const once = supervisor([direct, vpn, other], { failFirstSession: true });
+    expect(await starts(once, 2)).toEqual(["direct", "direct"]);
+    expect(once.sessions()).toBe(2);
+    const fake = supervisor([direct, vpn, other], { failSessions: { on: true } });
+    expect(await starts(fake, 5)).toEqual(["direct", "direct", "wg:a", "wg:a", "wg:b"]);
   });
 });
 

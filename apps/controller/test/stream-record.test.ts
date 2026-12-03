@@ -118,8 +118,8 @@ function record(
     opens,
     logger: createLogger("test", "silent"),
     gateway: { pathOf: (ip: string) => (ip === engine.ip ? gateway.path : undefined) },
-    failedToLoad: (path: string) => {
-      failedLoads.push(path);
+    failedToOpen: (path: string, loadFailed: boolean) => {
+      failedLoads.push(loadFailed ? path : `${path}: other`);
     },
   } as unknown as StreamRecordDeps;
   // The record has not read the store's kept file yet.
@@ -373,24 +373,24 @@ test("keeps the kind the engine accepted over a change of the user's that read t
   expect(kinds).toEqual(["content-id", "infohash", "infohash"]);
 });
 
-test("tells the path where the stream's own session could not load its content, as the engine had it when the open began", async () => {
+test("tells the path where the stream's own session failed, as the engine had it when the open began, and whether its content did not load", async () => {
   const { instance, failedLoads, gateway, refusal } = record({ refuse: "id" });
   const opening = instance.openSession(engine, "stream");
   // A standby started the stream meanwhile, and took the engine over.
   gateway.path = undefined;
   await expect(opening).rejects.toThrow("failed to load content");
   expect(failedLoads).toEqual(["direct"]);
-  // Not for a session that failed some other way, nor for one that is not the stream's own.
+  // A session that failed some other way; nothing for one that is not the stream's own.
   gateway.path = "wg:a";
   refusal.now = "id-other";
   await expect(instance.openSession(engine, "stream")).rejects.toThrow("empty response");
   refusal.now = "id";
   await expect(instance.openSession(engine, "standby")).rejects.toThrow("failed to load content");
   await expect(instance.openSession(engine, "move")).rejects.toThrow("failed to load content");
-  expect(failedLoads).toEqual(["direct"]);
+  expect(failedLoads).toEqual(["direct", "wg:a: other"]);
   // A shared engine's path is its own.
   await expect(instance.openSession({ ...engine, sharedPath: "wg:b" }, "stream")).rejects.toThrow();
-  expect(failedLoads).toEqual(["direct", "wg:b"]);
+  expect(failedLoads).toEqual(["direct", "wg:a: other", "wg:b"]);
 });
 
 test("tells nothing when the stream started from its kept file after its identifier did not load", async () => {
