@@ -121,7 +121,7 @@ def fake_getaddrinfo(host, port, family=0, *rest):
     if host == 'broken.example':
         raise RuntimeError('the resolver broke')
     if host == 'slow.example':
-        time.sleep(3)
+        time.sleep(1.5)
     ip = '2001:db8::1' if family == socket.AF_INET6 else '192.0.2.7'
     return [(family, socket.SOCK_STREAM, 6, '', (ip, port) if family != socket.AF_INET6 else (ip, port, 0, 0))]
 
@@ -221,43 +221,34 @@ print(json.dumps(errors))
     expect(result).toEqual({ "gone.example": [true, false], "broken.example": [false, true] });
   });
 
-  it("does not wait for a lookup longer than the socket's timeout", () => {
+  it("does not wait for a lookup longer than the socket's timeout, nor less than the least a lookup may take", () => {
     const result = runShim(`
 ${FAKE_SOCKETS}
 Fake = make_fake_class()
 shim.install_name_lookups(Fake)
-started = time.monotonic()
-try:
-    Fake(timeout=0.3).connect(('slow.example', 443))
-    outcome = 'connected'
-except socket.gaierror as err:
-    outcome = err.args[0] == socket.EAI_AGAIN
-print(json.dumps({'outcome': outcome, 'seconds': time.monotonic() - started}))
+shim.LOOKUP_SECONDS_MIN = 0.3
+outcomes = {}
+for label, timeout in (('shorter', 0.1), ('longer', 0.7), ('none', 0.0)):
+    started = time.monotonic()
+    try:
+        Fake(timeout=timeout).connect(('slow.example', 443))
+        outcome = 'connected'
+    except socket.gaierror as err:
+        outcome = err.args[0] == socket.EAI_AGAIN
+    outcomes[label] = [outcome, time.monotonic() - started]
+print(json.dumps(outcomes))
 `);
-    const got = result as { outcome: unknown; seconds: number };
-    expect(got.outcome).toBe(true);
-    expect(got.seconds).toBeGreaterThan(0.25);
-    expect(got.seconds).toBeLessThan(2);
-  });
-
-  it("does not wait longer than a set time for a socket that does not wait", () => {
-    const result = runShim(`
-${FAKE_SOCKETS}
-Fake = make_fake_class()
-shim.install_name_lookups(Fake)
-shim.NONBLOCKING_LOOKUP_SECONDS = 0.3
-started = time.monotonic()
-try:
-    Fake(timeout=0.0).connect(('slow.example', 443))
-    outcome = 'connected'
-except socket.gaierror as err:
-    outcome = err.args[0] == socket.EAI_AGAIN
-print(json.dumps({'outcome': outcome, 'seconds': time.monotonic() - started}))
-`);
-    const got = result as { outcome: unknown; seconds: number };
-    expect(got.outcome).toBe(true);
-    expect(got.seconds).toBeGreaterThan(0.25);
-    expect(got.seconds).toBeLessThan(2);
+    const got = result as Record<string, [unknown, number]>;
+    // A timeout below the least: the least (0.3 s), and the same for a socket that does not wait.
+    for (const label of ["shorter", "none"]) {
+      expect(got[label]?.[0]).toBe(true);
+      expect(got[label]?.[1]).toBeGreaterThan(0.25);
+      expect(got[label]?.[1]).toBeLessThan(1.2);
+    }
+    // A timeout above it: the timeout (0.7 s).
+    expect(got["longer"]?.[0]).toBe(true);
+    expect(got["longer"]?.[1]).toBeGreaterThan(0.65);
+    expect(got["longer"]?.[1]).toBeLessThan(1.4);
   });
 
   it("does not look a name up again for a socket call that the lookup itself makes", () => {
@@ -276,14 +267,27 @@ def nested_getaddrinfo(host, port, family=0, *rest):
             inner.append(list(err.args))
     return [(family, socket.SOCK_STREAM, 6, '', ('192.0.2.7', port))]
 socket.getaddrinfo = nested_getaddrinfo
-s = Fake()
-s.connect(('www.example.com', 443))
-print(json.dumps({'calls': s.calls[-1], 'inner': inner, 'asked': asked}))
+# With no timeout the lookup runs in the caller's thread, with one in a thread of its own.
+last = []
+for timeout in (None, 2.0):
+    s = Fake(timeout=timeout)
+    s.connect(('www.example.com', 443))
+    last.append(s.calls[-1])
+print(json.dumps({'calls': last, 'inner': inner, 'asked': asked}))
 `);
     expect(result).toEqual({
-      calls: ["connect", ["192.0.2.7", 443]],
-      inner: [[7, "No address associated with hostname"]],
-      asked: [["www.example.com", 443, 2]],
+      calls: [
+        ["connect", ["192.0.2.7", 443]],
+        ["connect", ["192.0.2.7", 443]],
+      ],
+      inner: [
+        [7, "No address associated with hostname"],
+        [7, "No address associated with hostname"],
+      ],
+      asked: [
+        ["www.example.com", 443, 2],
+        ["www.example.com", 443, 2],
+      ],
     });
   });
 
@@ -366,10 +370,58 @@ print(json.dumps(log.getvalue().splitlines()))
     ]);
   });
 
-  it("changes nothing for a name the C library finds itself", () => {
+  it("changes nothing for a name the C library finds itself, nor for another error", () => {
     const result = runShim(`
 ${FAKE_SOCKETS}
-import threading
+Fake = make_fake_class()
+# The C library finds this name, and refuses a connection to another.
+def connect(self, address):
+    self.calls.append(('connect', address))
+    if address[0] == 'refused.example':
+        raise ConnectionRefusedError(111, 'Connection refused')
+Fake.connect = connect
+shim.install_name_lookups(Fake)
+s = Fake()
+s.connect(('found.example', 443))
+try:
+    s.connect(('refused.example', 443))
+    refused = False
+except ConnectionRefusedError:
+    refused = True
+print(json.dumps({'calls': s.calls, 'refused': refused, 'asked': asked}))
+`);
+    expect(result).toEqual({
+      calls: [
+        ["connect", ["found.example", 443]],
+        ["connect", ["refused.example", 443]],
+      ],
+      refused: true,
+      asked: [],
+    });
+  });
+
+  it("does not look up an IP address that a call failed with", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
+Failing = make_fake_class(fail_all=True)
+shim.install_name_lookups(Failing)
+errors = []
+for address in (('2001:db8::1', 6969), ('fe80::1%eth0', 6969), ('192.0.2.9', 6969)):
+    try:
+        Failing().connect(address)
+    except socket.gaierror as err:
+        errors.append(list(err.args))
+print(json.dumps({'errors': errors, 'asked': asked}))
+`);
+    expect(result).toEqual({
+      errors: Array.from({ length: 3 }, () => [7, "No address associated with hostname"]),
+      asked: [],
+    });
+  });
+
+  it("works with real sockets: a numeric address goes as before", () => {
+    const result = runShim(`
+${FAKE_SOCKETS}
 shim.install_name_lookups()
 server = socket.socket()
 server.bind(('127.0.0.1', 0))

@@ -52,9 +52,13 @@ CAPPED_FIELDS = ('MemTotal:', 'MemFree:', 'MemAvailable:')
 # that runs for weeks keeps its log quiet. Each name is said once, with its answer.
 LOGGED_LOOKUPS_MAX = 50
 
-# How long a lookup for a socket that does not wait (a timeout of 0) may take: the engine's own
-# threads must not stall on a name server that does not answer.
-NONBLOCKING_LOOKUP_SECONDS = 2.0
+# The least a lookup may take, whatever the socket's timeout. The wrapper's resolver asks its second
+# name server only after the first one has not answered in 2 s, so a lookup cut off at 2 s would never
+# get that far. It is also what a socket that does not wait (a timeout of 0) gets, so that the
+# engine's own threads do not stall on a name server that does not answer. The engine's check on
+# whether it is connected to the Internet asks four websites one after the other, and the controller
+# waits 20 s for its answer: four lookups of this length stay well under that.
+LOOKUP_SECONDS_MIN = 3.0
 
 _announced = False
 _real_open = builtins.open
@@ -138,8 +142,9 @@ def look_up(family, host, port, timeout):
     # The address of a host name, found with socket.getaddrinfo. That is looked up when this runs,
     # not when this file does: the wrapper puts its own resolver in its place only after this file has
     # run. The resolver gives up after 5 s without an answer, so a socket with a timeout of its own
-    # does not wait longer than that: the engine's check on whether it is connected to the Internet
-    # gives each of four websites 2 s, and a blocked path would make it 20 s without this.
+    # does not wait longer than that timeout, but for LOOKUP_SECONDS_MIN: the engine's check on whether
+    # it is connected to the Internet gives each of four websites 2 s, and name servers that do not
+    # answer would make it 20 s without this.
     if timeout is None:
         found = look_up_now(family, host, port)
     else:
@@ -153,7 +158,7 @@ def look_up(family, host, port, timeout):
 
         thread = threading.Thread(target=work, name='arm64-shim-lookup', daemon=True)
         thread.start()
-        thread.join(timeout or NONBLOCKING_LOOKUP_SECONDS)
+        thread.join(max(timeout, LOOKUP_SECONDS_MIN))
         if not box:
             raise lookup_failure('EAI_AGAIN', 'Temporary failure in name resolution')
         found = box[0]
@@ -162,6 +167,19 @@ def look_up(family, host, port, timeout):
     if not found:
         raise lookup_failure('EAI_NONAME', 'Name or service not known')
     return found[0][4]
+
+
+def is_address(host):
+    # Whether a host is an IP address (of either family) and not a name. A call that fails with an
+    # address has nothing a lookup can help with: the resolver would ask a name server about it.
+    host = host.split('%')[0]
+    for family in (socket.AF_INET, socket.AF_INET6):
+        try:
+            socket.inet_pton(family, host)
+            return True
+        except (OSError, ValueError):
+            pass
+    return False
 
 
 def say_lookup(call, host, outcome):
@@ -191,7 +209,7 @@ def address_of_name(sock, address, call):
     if not isinstance(address, tuple) or len(address) < 2:
         return None
     host = address[0]
-    if not isinstance(host, str) or not host:
+    if not isinstance(host, str) or not host or is_address(host):
         return None
     try:
         found = look_up(sock.family, host, address[1], sock.gettimeout())
@@ -288,8 +306,8 @@ def main():
     # In both cache modes: the engine's name lookups do not depend on where it keeps its stream.
     install_name_lookups()
     if option_value(argv, '--live-cache-type') == 'disk':
-        # Only the disk mode changes anything here: in the memory mode the engine runs as it did
-        # without this file, with the bridge answering its calls as before.
+        # Only the disk mode changes the disk-space calls and the memory figure: in the memory mode
+        # the engine's cache runs as it did without this file, with the bridge answering its calls.
         install_disk_calls()
         # Before the engine starts: the pick of its cache type happens when it starts.
         show_capped_meminfo(DISK_MODE_RAM_KB)
