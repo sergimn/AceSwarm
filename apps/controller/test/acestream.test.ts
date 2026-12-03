@@ -154,3 +154,33 @@ describe("AcestreamClient.startSessionFromFile", () => {
     );
   });
 });
+
+describe("AcestreamClient.version", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the version and platform the engine says it runs, as engines answered in the E2E", async () => {
+    answer({
+      result: { platform: "android", version: "3.2.17", code: 3_021_700, websocket_port: 44_991 },
+      error: null,
+    });
+    await expect(new AcestreamClient().version("http://engine")).resolves.toEqual({
+      version: "3.2.17",
+      platform: "android",
+    });
+  });
+
+  it.each([undefined, "", 3])("leaves the platform unknown when the engine gives none: %j", async (platform) => {
+    answer({ result: { platform, version: "3.2.11" }, error: null });
+    await expect(new AcestreamClient().version("http://engine")).resolves.toEqual({
+      version: "3.2.11",
+      platform: null,
+    });
+  });
+
+  it("fails with the engine's words when it gives no version", async () => {
+    answer({ result: null, error: "not ready" });
+    await expect(new AcestreamClient().version("http://engine")).rejects.toThrow("version check failed: not ready");
+  });
+});

@@ -19,6 +19,7 @@ function stream(id: string, over: Partial<StreamView> = {}): StreamView {
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
     uploadKBps: null,
+    engineStatus: null,
     path: "direct",
     recoveries: 0,
     viewers: 0,

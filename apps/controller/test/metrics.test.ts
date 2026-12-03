@@ -1,6 +1,7 @@
 import { Registry } from "@prometheus-io/client";
 import type { PeerTraffic, StreamView, ViewerView } from "@aceswarm/shared/api-types";
 import { expect, test } from "vitest";
+import type { EngineVersion } from "../src/acestream.ts";
 import type { EngineCount, EngineMemory } from "../src/engine-resources.ts";
 import { EnginePlaces } from "../src/engine-places.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
@@ -60,6 +61,7 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
     peers: { connected: 5, active: 2, uploading: 1, countries: [] },
     downloadKBps: 500,
     uploadKBps: 20,
+    engineStatus: null,
     path: "direct",
     recoveries: 0,
     viewers: 0,
@@ -367,6 +369,7 @@ function streamOnSharedEngine(id: string): StreamView {
     },
     downloadKBps: 500,
     uploadKBps: 0,
+    engineStatus: null,
     path: "direct",
     recoveries: 0,
     viewers: 0,
@@ -408,6 +411,7 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
     uploadKBps: null,
+    engineStatus: null,
     path: "direct",
     recoveries: 1,
     viewers: 0,
@@ -464,6 +468,7 @@ test("a disabled stream has no up value, so it is neither an outage nor in the a
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
     uploadKBps: null,
+    engineStatus: null,
     path: "direct",
     recoveries: 0,
     viewers: 0,
@@ -524,6 +529,7 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
     uploadKBps: null,
+    engineStatus: null,
     path: "direct",
     recoveries: 3,
     viewers: 0,
@@ -634,4 +640,66 @@ test("exports when each stream's transport file was kept, and nothing for a stre
   );
   expect(scrape).toContain('aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s2"}');
   expect(scrape).not.toContain('aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s3"}');
+});
+
+test("exports how far behind live the engine serves and its session's status, while the session shows them", async () => {
+  const registry = new Registry();
+  const now = new Date().toISOString();
+  let current: StreamView = {
+    ...streamOnSharedEngine("s1"),
+    liveEdge: { state: "live", edgeAt: now, advancedAt: now, quietSince: now, behindSeconds: 7.5 },
+    engineStatus: "dl",
+  };
+  new ControllerMetrics(registry, () => ({ streams: [current], paths: [] }));
+  let scrape = await registry.metrics();
+  expect(scrape).toContain('aceswarm_stream_live_edge_behind_seconds{stream="s1"} 7.5');
+  expect(scrape).toContain('aceswarm_stream_engine_status{stream="s1",status="dl"} 1');
+
+  // Only the status the session has now has a series, whatever the engine calls it.
+  current = { ...current, engineStatus: "PreBuf" };
+  scrape = await registry.metrics();
+  expect(scrape).toContain('aceswarm_stream_engine_status{stream="s1",status="prebuf"} 1');
+  expect(scrape).not.toContain('status="dl"');
+  current = { ...current, engineStatus: "failed to load content: timeout" };
+  expect(await registry.metrics()).toContain('aceswarm_stream_engine_status{stream="s1",status="other"} 1');
+
+  // No live position, no session: no value.
+  current = { ...current, liveEdge: { ...current.liveEdge!, behindSeconds: null }, engineStatus: null };
+  scrape = await registry.metrics();
+  expect(scrape).not.toContain("aceswarm_stream_live_edge_behind_seconds{");
+  expect(scrape).not.toContain("aceswarm_stream_engine_status{");
+});
+
+test("exports each engine's version and platform under its place, once it said them", async () => {
+  const registry = new Registry();
+  const stream = { ...streamOnSharedEngine("s1"), engine: { name: "e1", shared: false } };
+  const places = new EnginePlaces(() => []);
+  const versions = new Map<string, EngineVersion>([["e1", { version: "3.2.11", platform: "linux" }]]);
+  new ControllerMetrics(
+    registry,
+    () => ({ streams: [stream], paths: [] }),
+    () => [sample("e1"), sample("e2", "172.31.250.131")],
+    {
+      enginePlaces: (engines, streams) => places.resolve(engines, streams),
+      engineVersion: (engine) => versions.get(engine),
+    },
+  );
+  let scrape = await registry.metrics();
+  expect(scrape).toContain(
+    'aceswarm_engine_info{stream="s1",engine="e1",role="playing",path="direct",version="3.2.11",platform="linux"} 1',
+  );
+  // An engine that has not said yet has no series.
+  expect(scrape).not.toContain('aceswarm_engine_info{stream="s1",engine="e2"');
+
+  versions.set("e2", { version: "3.2.17", platform: null });
+  scrape = await registry.metrics();
+  expect(scrape).toMatch(/^aceswarm_engine_info\{stream="s1",engine="e2",[^}]*version="3\.2\.17",platform=""\} 1$/m);
+});
+
+test("counts the stream data of each stream's session by its direction", async () => {
+  const registry = new Registry();
+  const metrics = new ControllerMetrics(registry, () => ({ streams: [], paths: [] }));
+  metrics.sessionBytes.inc({ stream: "s1", direction: "down" }, 0);
+  metrics.sessionBytes.inc({ stream: "s1", direction: "down" }, 4096);
+  expect(await registry.metrics()).toContain('aceswarm_stream_session_bytes_total{stream="s1",direction="down"} 4096');
 });

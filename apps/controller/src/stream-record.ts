@@ -5,8 +5,10 @@ import { EngineError, type AcestreamClient, type EngineSession, type EngineStats
 import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
+import type { ControllerMetrics } from "./metrics.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
+import { SessionBytes } from "./session-bytes.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
 import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
 import { newestFrame } from "./stream-view.ts";
@@ -27,6 +29,8 @@ export interface StreamRecordDeps {
   gateway: EnginePaths;
   /** Records every try to open a session, per network path. */
   opens?: SessionOpens | undefined;
+  /** Where the stream data of the stream's sessions is counted (see `SessionBytes`); nowhere without it. */
+  metrics?: Pick<ControllerMetrics, "sessionBytes"> | undefined;
 }
 
 /** A start of the stream from its kept transport file, on `engine`. */
@@ -49,6 +53,8 @@ export class StreamRecord {
   readonly playback: SavedPlayback;
   /** Keeps the stream's transport file, from the engines it plays from. */
   readonly transportFile: TransportFileKeeper;
+  /** Counts the stream data of the sessions the stream plays from. */
+  readonly bytes: SessionBytes;
   private readonly deps: StreamRecordDeps;
   /** The last frame time the store has, and when it was last saved there. */
   private savedFrameAt: string | null;
@@ -63,6 +69,7 @@ export class StreamRecord {
     this.deps = deps;
     this.savedFrameAt = config.lastFrameAt;
     this.playback = new SavedPlayback(config.id, deps, deps.logger);
+    this.bytes = new SessionBytes(config.id, deps.metrics?.sessionBytes);
     this.transportFile = new TransportFileKeeper(config.id, {
       ace: deps.ace,
       store: deps.store,
@@ -184,8 +191,20 @@ export class StreamRecord {
    * the broadcast started over under another infohash: so after a start from it that never brought
    * video, the stream's next start goes by its identifier alone, and the file is replaced once the
    * stream plays a new infohash. Meanwhile the stream doesn't count on the file to choose its path.
+   *
+   * The stream data of a session the stream opens to play from, not for a standby, counts from the
+   * session's start (see `SessionBytes`).
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const session = await this.open(engine, by);
+    if (by !== "standby") {
+      this.bytes.opened(session);
+    }
+    return session;
+  }
+
+  /** A session for `openSession`: by the stream's identifier, or from its kept transport file. */
+  private async open(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
     const unplayed = by === "stream" ? this.fileStart : undefined;
     if (unplayed !== undefined) {

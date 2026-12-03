@@ -727,6 +727,244 @@
       "interval": "5m"
     },
     {
+      "type": "timeseries",
+      "title": "Engine serves this far behind live",
+      "id": 13,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How far behind the live edge of its broadcast the stream's engine serves it: the newest data the engine knows of minus where it serves from (livepos.last minus livepos.pos in its session's stats, aceswarm_stream_live_edge_behind_seconds). It is usually a few seconds and steady. An engine that drifts towards STALE_SOURCE_SECONDS (60 by default, the dashed line) is about to make its session stale while the broadcast goes on, and the stream then replaces it. No value while the session shows no live position.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 0,
+        "y": 15
+      },
+      "targets": [
+        {
+          "expr": "aceswarm_stream_live_edge_behind_seconds{stream=\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Behind live",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "type": "state-timeline",
+      "title": "Engine session status",
+      "id": 14,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "What the stream's engine says the session the stream plays from is doing, one line for each status it said, as it says it (status in its stats, aceswarm_stream_engine_status): dl (downloading), prebuf (buffering), and any other short word as it comes (other for an answer that is none). A line is coloured while the session has that status; none is while the stream has no session, or no stats from it.",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 8,
+        "y": 15
+      },
+      "targets": [
+        {
+          "expr": "max by (status) (aceswarm_stream_engine_status{stream=\"$stream\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{status}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Now",
+                  "color": "purple"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "dl"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Downloading (dl)"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "Downloading",
+                        "color": "green"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "prebuf"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Buffering (prebuf)"
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "1": {
+                        "text": "Buffering",
+                        "color": "yellow"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8,
+        "legend": {
+          "showLegend": false
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Stream data in range",
+      "id": 15,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The stream data the stream's session downloaded from its peers and uploaded to them in the dashboard's range, as the engine counts it: downloaded and uploaded in its stats, without headers (aceswarm_stream_session_bytes_total). Only the session the stream plays from counts, from when the stream plays from it: its hot standbys are not counted (their traffic is in Traffic with each peer in range).",
+      "gridPos": {
+        "h": 7,
+        "w": 8,
+        "x": 16,
+        "y": 15
+      },
+      "targets": [
+        {
+          "expr": "increase(aceswarm_stream_session_bytes_total{stream=\"$stream\",direction=\"down\"}[$__range])",
+          "range": false,
+          "instant": true,
+          "legendFormat": "Downloaded",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "increase(aceswarm_stream_session_bytes_total{stream=\"$stream\",direction=\"up\"}[$__range])",
+          "range": false,
+          "instant": true,
+          "legendFormat": "Uploaded",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical"
+      }
+    },
+    {
       "type": "bargauge",
       "title": "Traffic with each peer in range",
       "id": 11,
@@ -739,7 +977,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 15
+        "y": 22
       },
       "targets": [
         {
@@ -813,7 +1051,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 15
+        "y": 22
       },
       "targets": [
         {
@@ -893,7 +1131,7 @@
         "h": 7,
         "w": 24,
         "x": 0,
-        "y": 25
+        "y": 32
       },
       "targets": [
         {

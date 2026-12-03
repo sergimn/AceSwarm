@@ -95,6 +95,7 @@ const metrics: ControllerMetrics = new ControllerMetrics(
     runningSince: (stream) => orchestrator.runningSince(stream),
     enginePlaces: (engines, streams) => enginePlaces.resolve(engines, streams),
     peerTraffic: (engineIp) => peerTraffic.of(engineIp),
+    engineVersion: (engine) => engines.versionOf(engine),
   },
 );
 const sharedEngines = new SharedEngines({

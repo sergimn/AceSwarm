@@ -41,6 +41,20 @@ export interface EngineStats {
   uploaded: number | null;
   /** The infohash of what the session plays (lower case), when the engine says it. */
   infohash?: string;
+  /**
+   * Whether the session uploaded stream data since the poll before: its `uploaded` grew. Not in
+   * the engine's answer: the controller works it out from two answers about the same session (see
+   * `SessionBytes`), and leaves it out until it has them.
+   */
+  uploadGrew?: boolean;
+}
+
+/** What an engine says about itself (`get_version`). */
+export interface EngineVersion {
+  /** Such as "3.2.11". */
+  version: string;
+  /** What the engine was built for, as it names it; null when it doesn't say. */
+  platform: string | null;
 }
 
 interface Envelope<T> {
@@ -90,16 +104,18 @@ function unwrap<T>(envelope: Envelope<T>, what: string): T {
  * its own engine, so the controller is the only client and reads each stream exactly once.
  */
 export class AcestreamClient {
-  async version(baseUrl: string): Promise<string> {
-    const body = await requestJson<{ result?: { version?: string } | null; error?: string | null }>(
-      `${baseUrl}/webui/api/service?method=get_version&format=json`,
-      { timeoutMs: 3000 },
-    );
+  /** What the engine says about itself; also how to tell that it answers. */
+  async version(baseUrl: string): Promise<EngineVersion> {
+    const body = await requestJson<{
+      result?: { version?: string; platform?: unknown } | null;
+      error?: string | null;
+    }>(`${baseUrl}/webui/api/service?method=get_version&format=json`, { timeoutMs: 3000 });
     const version = body.result?.version;
     if (version === undefined) {
       throw new EngineError(`version check failed: ${body.error ?? "no version in response"}`);
     }
-    return version;
+    const platform = body.result?.platform;
+    return { version, platform: typeof platform === "string" && platform !== "" ? platform : null };
   }
 
   /** Starts a playback session. Loading content can take a while, hence the long timeout. */

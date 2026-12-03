@@ -1,6 +1,6 @@
 import type { Logger } from "@aceswarm/shared/logger";
 import { describeError } from "@aceswarm/shared/http";
-import type { AcestreamClient } from "./acestream.ts";
+import type { AcestreamClient, EngineVersion } from "./acestream.ts";
 import type { ContainerDetails, DockerClient } from "./docker.ts";
 import { engineRun, type EngineEndReason, type EngineRuns } from "./engine-runs.ts";
 
@@ -114,6 +114,8 @@ export class EngineManager {
   private readonly logger: Logger;
   /** Told about every run of an engine that a restart or a removal ends. */
   private readonly runs: EngineRuns | undefined;
+  /** What each engine said about itself when it last became ready, by container name. */
+  private readonly versions = new Map<string, EngineVersion>();
 
   constructor(
     docker: DockerClient,
@@ -282,6 +284,12 @@ export class EngineManager {
     await this.endRun(handle.containerId, reason, why, async () => {
       await this.docker.removeContainer(handle.containerId);
     });
+    this.versions.delete(handle.name);
+  }
+
+  /** What the engine said about itself when it last became ready, by its container's name; undefined before. */
+  versionOf(engine: string): EngineVersion | undefined {
+    return this.versions.get(engine);
   }
 
   /** Removes every engine of the stream's own, its standbys' included. */
@@ -374,7 +382,7 @@ export class EngineManager {
           await onAddress?.(handle);
         }
         try {
-          await this.ace.version(handle.baseUrl);
+          this.versions.set(handle.name, await this.ace.version(handle.baseUrl));
           return handle;
         } catch (error) {
           lastProblem = describeError(error);

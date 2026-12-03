@@ -183,6 +183,8 @@ interface Fakes {
   hold?: Hold;
   /** The number of peers an engine session's stats report, by its stat URL (1 by default). */
   peersOf?: (statUrl: string) => number;
+  /** The stream data an engine session's stats report it moved, by its stat URL (none by default). */
+  totals?: Map<string, { downloaded: number; uploaded: number }>;
 }
 
 /** What the fakes hold up until a test lets them go, to keep a supervision step waiting. */
@@ -308,8 +310,8 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         peers,
         speedDown: 0,
         speedUp: 0,
-        downloaded: 0,
-        uploaded: 0,
+        downloaded: fakes.totals?.get(statUrl)?.downloaded ?? 0,
+        uploaded: fakes.totals?.get(statUrl)?.uploaded ?? 0,
         ...(fakes.infohash !== undefined && { infohash: fakes.infohash }),
       };
     },
@@ -540,6 +542,14 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   };
 }
 
+/** The stream data counted for the stream's sessions, by direction (see `SessionBytes`). */
+async function sessionBytes(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
+  const { values } = await fake.metrics.sessionBytes.get();
+  return Object.fromEntries(
+    values.map(({ labels, value }) => [(labels as { direction?: string }).direction ?? "", value]),
+  );
+}
+
 /** The stream's recoveries that brought video back, by the step that counted (see `RecoverySteps`). */
 async function succeeded(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
   const { values } = await fake.metrics.recoveriesSucceeded.get();
@@ -585,6 +595,21 @@ test("keeps the transport file of what it plays, from the engine it plays from",
   await fake.instance.tick();
   await setImmediate();
   expect(fake.transportFileAsks).toHaveLength(1);
+});
+
+test("counts the stream data of the session it opened from the session's start", async () => {
+  const totals = new Map<string, { downloaded: number; uploaded: number }>();
+  const fake = supervisor([direct], { video: { on: true }, totals });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 0, up: 0 });
+  // The first check after the start sees what the session got since it opened.
+  totals.set(`${engine.baseUrl}/stat`, { downloaded: 12_000_000, uploaded: 0 });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 12_000_000, up: 0 });
+  totals.set(`${engine.baseUrl}/stat`, { downloaded: 13_000_000, uploaded: 65_536 });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 13_000_000, up: 65_536 });
+  expect(fake.instance.view().engineStatus).toBe("dl");
 });
 
 test("assigns a path once the gateway's paths are known, when the stream started without them", async () => {
@@ -1104,6 +1129,17 @@ describe("taking over the playback after a controller restart", () => {
     await fake.instance.tick();
     expect(fake.instance.view()).toMatchObject({ state: "playing", recoveries: 0 });
     expect(fake.sessions()).toBe(0);
+  });
+
+  test("counts its session's stream data from the first check, not what the previous run counted", async () => {
+    const totals = new Map([[session.statUrl, { downloaded: 900_000_000, uploaded: 0 }]]);
+    const fake = supervisor([direct], { ...restarted, video: { on: true }, totals });
+    await fake.instance.tick();
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 0, up: 0 });
+    totals.set(session.statUrl, { downloaded: 901_000_000, uploaded: 0 });
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
   });
 
   test("on a shared engine too", async () => {

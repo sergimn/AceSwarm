@@ -209,6 +209,51 @@ test("exports what the engine exchanged with the broadcast runner, by its addres
   }
 });
 
+test("exports what the engine's stats say: how far behind live it serves, its session's status and data, its version", async ({
+  page,
+  request,
+}) => {
+  const stream = (await snapshot(request)).streams.find((candidate) => candidate.aceId === bc[0]!.contentId);
+  expect(stream).toBeDefined();
+  const ofStream = `stream="${stream!.id}"`;
+  const metrics = async (): Promise<string> => await (await request.get("/metrics")).text();
+  const value = async (name: string, labels = ofStream): Promise<number | undefined> =>
+    metricValue(await metrics(), name, labels);
+
+  // The engine serves the live broadcast close to its edge: seconds behind, far from the stale threshold.
+  await expect.poll(() => value("aceswarm_stream_live_edge_behind_seconds"), { timeout: 60_000 }).toBeDefined();
+  const behind = await value("aceswarm_stream_live_edge_behind_seconds");
+  expect(behind).toBeGreaterThanOrEqual(0);
+  expect(behind).toBeLessThan(60);
+
+  // It downloads, as its engine says, and what its session downloaded keeps growing. The broadcast
+  // runner, its only peer, needs nothing from it: nothing is uploaded.
+  await expect.poll(() => value("aceswarm_stream_engine_status", `${ofStream},status="dl"`)).toBe(1);
+  expect((await streamById(request, stream!.id))?.engineStatus).toBe("dl");
+  const down = `${ofStream},direction="down"`;
+  await expect.poll(() => value("aceswarm_stream_session_bytes_total", down)).toBeGreaterThan(1024 * 1024);
+  const before = await value("aceswarm_stream_session_bytes_total", down);
+  await expect
+    .poll(() => value("aceswarm_stream_session_bytes_total", down), { timeout: 60_000 })
+    .toBeGreaterThan(before!);
+  expect(await value("aceswarm_stream_session_bytes_total", `${ofStream},direction="up"`)).toBe(0);
+
+  // The engine it plays from said its version when it became ready.
+  const info = new RegExp(
+    String.raw`^aceswarm_engine_info\{${ofStream},engine="[^"]+",role="playing",path="[^"]+",version="\d+\.\d+\.\d+",platform="[^"]*"[^}]*\} 1$`,
+    "m",
+  );
+  await expect.poll(async () => info.test(await metrics()), { timeout: 60_000 }).toBe(true);
+
+  // The player says how far behind live, in its stats window.
+  await openApp(page);
+  await page.locator(".tile", { hasText: stream!.name }).click();
+  const player = page.getByRole("dialog", { name: "Player" });
+  await expect(player.locator('.player-stat[data-stat="behind"] dd')).toHaveText(/^(?:\d+s|\d+m \d+s)$/);
+  await player.getByRole("button", { name: "Back" }).click();
+  await expect(player).toBeHidden();
+});
+
 /** The gateway's tracked connections of the stream's engines, as `conntrack -L` prints them. */
 function engineFlows(streamId: string): string {
   const ips = engineContainers(streamId).map((name) =>
