@@ -231,7 +231,14 @@ test("the arm64 engine says it is connected to the Internet, and the controller 
   // Asked at once: at each call, the engine tries a few large websites through its network path.
   const [engine] = engineContainers(run.firstId);
   expect(engine).toBeDefined();
-  expect(engineSaysConnected(engine!)).toBe(true);
+  // It needs the name lookups of its C library, which the image's wrapper answers on a socket that
+  // the entrypoint lets the engine's user make. The lines it logged about them, should it fail:
+  const logged = (): string =>
+    engineLog(engine!)
+      .split("\n")
+      .filter((line) => /check_connection|dnsproxyd|\/dev\/socket/.test(line))
+      .join("\n");
+  expect(engineSaysConnected(engine!), logged()).toBe(true);
   // The controller asks every engine once a minute.
   const labels = `stream="${run.firstId}",engine="[^"]+",role="playing",path="direct"`;
   const connected = async (): Promise<number | undefined> =>

@@ -14,7 +14,12 @@ interface Panel {
   /** A query's own least step also stands in for the scrape interval in `$__rate_interval`. */
   targets?: { expr: string; interval?: string; datasource?: { type: string } }[];
   transformations?: { id: string; options: { includeByName?: Record<string, boolean> } }[];
-  fieldConfig?: { defaults: { custom?: { barAlignment?: number; barWidthFactor?: number } } };
+  fieldConfig?: {
+    defaults: {
+      custom?: { barAlignment?: number; barWidthFactor?: number };
+      mappings?: { type: string; options: Record<string, { text: string; color: string }> }[];
+    };
+  };
   panels?: Panel[];
 }
 
@@ -97,6 +102,17 @@ test("the overview shows whether each path's engines are connected right under t
   // One lane per path, which an engine whose path isn't known yet would add with no name.
   expect(connected?.targets?.map(({ expr }) => expr)).toEqual([
     'min by (path) (aceswarm_engine_connected{path!=""}) + max by (path) (aceswarm_engine_connected{path!=""})',
+  ]);
+  // The sum of the least and the most an engine there says: 2 when all say yes, 0 when none does.
+  expect(connected?.fieldConfig?.defaults.mappings).toEqual([
+    {
+      type: "value",
+      options: {
+        "0": { text: "Not connected", color: "red" },
+        "1": { text: "Some engines not connected", color: "orange" },
+        "2": { text: "Connected", color: "green" },
+      },
+    },
   ]);
 });
 

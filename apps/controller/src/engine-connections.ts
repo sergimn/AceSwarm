@@ -38,7 +38,10 @@ export class EngineConnections {
   /**
    * Asks each of these engines, all at once, and forgets the ones left out: they have to be all
    * the engines there are. One that has no address isn't asked, and one that is still being asked
-   * from the last time isn't asked again.
+   * from the last time isn't asked again. Engines are told apart by their container's name, which
+   * a new engine of a stream changes. A canary engine's name is its path's, so a new canary that
+   * starts within a minute of the last one shows that one's answer until it is asked: an answer of
+   * the same path.
    */
   async sample(engines: readonly ConnectionEngine[]): Promise<void> {
     const names = new Set(engines.map(({ engine }) => engine));
