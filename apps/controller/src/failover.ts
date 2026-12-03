@@ -145,8 +145,9 @@ async function leave(
     return;
   }
   // A session it still opens there stays as its standby session, which it no longer plays from.
-  if (opening !== undefined && failover.fromPath !== null && host.shared?.demote(from, host.streamId) === true) {
-    await host.standbys.adopt(failover.fromPath, from, opening);
+  const sharedPath = from.sharedPath ?? failover.fromPath;
+  if (opening !== undefined && sharedPath !== null && host.shared?.demote(from, host.streamId) === true) {
+    await host.standbys.adopt(sharedPath, from, opening);
     return;
   }
   void stopWhenOpen(host, opening);

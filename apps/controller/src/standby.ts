@@ -8,7 +8,7 @@ import { lookupFails } from "./path-start-health.ts";
 import { nextRecovery } from "./recovery.ts";
 import type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
 import { StandbyEngine, type StandbyEngineDeps } from "./standby-engine.ts";
-import { readerNote, standbyView, waitingViews } from "./standby-view.ts";
+import { readerNote, standbyViews } from "./standby-view.ts";
 
 export { DEFAULT_STANDBY_SETTINGS } from "./standby-deps.ts";
 export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
@@ -153,15 +153,17 @@ export class StreamStandbys {
 
   /**
    * Whether a standby is ready for a failover to a path that `eligible` accepts: hot, and with data
-   * from `freshAfter` on, so that it still gets data now that the stream doesn't (see `hot`).
+   * from `freshAfter` on, so that it still gets data now that the stream doesn't (see `hot`). With
+   * `forStart`, ready to start the stream instead, which a standby on a lower path is only once it
+   * is stable.
    */
-  hasHot(eligible: (path: string) => boolean, freshAfter: number): boolean {
-    return this.hot(eligible, freshAfter) !== undefined;
+  hasHot(eligible: (path: string) => boolean, freshAfter: number, forStart = false): boolean {
+    return this.hot(eligible, freshAfter, forStart) !== undefined;
   }
 
-  /** The best standby `hasHot` accepts, taken out for a failover. */
-  takeHot(eligible: (path: string) => boolean, freshAfter: number): TakenStandby | undefined {
-    return this.take(this.hot(eligible, freshAfter));
+  /** The best standby `hasHot` accepts, taken out for a failover (or a start, with `forStart`). */
+  takeHot(eligible: (path: string) => boolean, freshAfter: number, forStart = false): TakenStandby | undefined {
+    return this.take(this.hot(eligible, freshAfter, forStart));
   }
 
   /**
@@ -170,9 +172,8 @@ export class StreamStandbys {
    * waits like after a failed failover, and has to be stable again from then on.
    */
   takeStable(path: string): TakenStandby | undefined {
-    const { settings } = this.deps;
-    const stable = (standby: StandbyEngine): boolean => standby.path === path && standby.isStable(settings);
-    return this.readersSynced ? this.take(this.ready().find((standby) => stable(standby))) : undefined;
+    const standby = this.hot((candidate) => candidate === path, 0, false);
+    return standby?.isStable(this.deps.settings) === true ? this.take(standby) : undefined;
   }
 
   /** The standby on `path` once its session is open, hot or not, taken out for a move there. */
@@ -249,20 +250,10 @@ export class StreamStandbys {
     return this.gateway.list();
   }
 
-  /**
-   * The standbys, and the paths that lost theirs and wait for a new one (or were given up), which
-   * stay as failed ones without an engine, so that the stream's figure doesn't read as if there
-   * were nothing to wait for.
-   */
+  /** The standbys, and the paths that wait for one while standbys are wanted (see `standbyViews`). */
   view(): StandbyView[] {
-    const { hotWithinMs } = this.deps.settings;
-    const own = this.standbys.values().map((standby) => standbyView(standby, hotWithinMs));
-    // Within `STANDBY_MAX_PATHS`: a path beyond it isn't waiting for anything.
-    const room = this.limit() - this.standbys.size;
-    const waiting = this.wanted
-      ? waitingViews(this.pathRetries, this.ranking, (path) => this.standbys.has(path), room)
-      : [];
-    return [...own, ...waiting].toSorted((a, b) => a.path.localeCompare(b.path, "en"));
+    const waiting = this.wanted ? { retries: this.pathRetries, ranking: this.ranking, limit: this.limit() } : undefined;
+    return standbyViews(this.standbys, this.deps.settings.hotWithinMs, waiting);
   }
 
   /**
@@ -677,11 +668,20 @@ export class StreamStandbys {
    * The best standby for a failover. Its data must come from this check, and from `freshAfter` on:
    * when the transcoder can't be reached, or the broadcast pauses on every path, the standbys' last
    * data is as old as the stream's last video, and moving would not help.
+   *
+   * For a start (see `StreamFailover.startFrom`), the standby on the best path that `eligible`
+   * accepts counts at once, but one on a lower path only once it is stable (see
+   * `StandbyEngine.isStable`), as for a move to the favourite path: the stream stays on the path it
+   * starts on, and the path that delivers first may be a weak one. The best path is the best that
+   * has a standby, ready or not: one that is still starting may yet deliver.
    */
-  private hot(eligible: (path: string) => boolean, freshAfter: number): StandbyEngine | undefined {
-    const fresh = (standby: StandbyEngine): boolean =>
-      (standby.lastDataAt ?? 0) >= freshAfter && eligible(standby.path);
-    return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fresh(standby)) : undefined;
+  private hot(eligible: (path: string) => boolean, freshAfter: number, forStart: boolean): StandbyEngine | undefined {
+    const best = Math.min(...this.standbys.keys().map((path) => (eligible(path) ? this.rank(path) : Infinity)));
+    const fits = (standby: StandbyEngine): boolean =>
+      (standby.lastDataAt ?? 0) >= freshAfter &&
+      eligible(standby.path) &&
+      (!forStart || this.rank(standby.path) === best || standby.isStable(this.deps.settings));
+    return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fits(standby)) : undefined;
   }
 
   /** Standbys a failover can take, best path first. */

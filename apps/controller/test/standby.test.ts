@@ -106,7 +106,7 @@ function standbysOf(settings: Partial<StandbySettings>) {
     }
   };
   const paths = (): string[] => standbys.view().map(({ path }) => path);
-  return { standbys, context, check, paths, removed, created: () => created };
+  return { standbys, context, check, paths, removed, created: () => created, clock };
 }
 
 test("a kept engine on the favourite path leaves the other path its only standby", async () => {
@@ -355,4 +355,44 @@ test("no standby counts as hot once the transcoder stopped every reader, until a
   expect(fake.standbys.hasHot(() => true, 0)).toBe(false);
   await fake.check(on);
   expect(fake.standbys.hasHot((path) => path === "wg:b", 0)).toBe(true);
+});
+
+/** Every path. */
+const any = (): boolean => true;
+
+test("for a start, a hot standby on a lower path counts only once it is stable, while the better path's still opens", async () => {
+  const fake = standbysOf({});
+  // The standby on the better path opens its session later; the one on the lower path at once.
+  const later = opensLater();
+  await fake.standbys.maintain(fake.context(["wg:a", "wg:b"], { openSession: later.openSession }));
+  await flush();
+  const both = fake.context(["wg:a", "wg:b"]);
+  /** Checks every two seconds for `seconds` (the standby on wg:a still opens, so nothing settles). */
+  const checkFor = async (seconds: number): Promise<void> => {
+    for (let second = 0; second < seconds; second += 2) {
+      fake.clock.now += 2000;
+      await fake.standbys.maintain(both);
+      await flush();
+    }
+  };
+  await checkFor(4);
+  expect(fake.standbys.view().map(({ path, state }) => `${path} ${state}`)).toEqual(["wg:a starting", "wg:b hot"]);
+  // A failover takes it at once; a start waits for the better path, the stream stays where it starts.
+  expect(fake.standbys.hasHot(any, 0)).toBe(true);
+  expect(fake.standbys.hasHot(any, 0, true)).toBe(false);
+  // Without the better path, it is the best one.
+  expect(fake.standbys.hasHot((path) => path === "wg:b", 0, true)).toBe(true);
+
+  // Hot at every check for `favouriteAfterMs` since the last one, which found it hot first: stable.
+  await checkFor(DEFAULT_STANDBY_SETTINGS.favouriteAfterMs / 1000 - 2);
+  expect(fake.standbys.hasHot(any, 0, true)).toBe(false);
+  await checkFor(2);
+  expect(fake.standbys.hasHot(any, 0, true)).toBe(true);
+
+  // The better path's standby wins once it is hot, also over a stable one.
+  later.open();
+  await checkFor(4);
+  expect(fake.standbys.view().map(({ path, state }) => `${path} ${state}`)).toEqual(["wg:a hot", "wg:b hot"]);
+  expect(fake.standbys.takeHot(any, 0, true)?.path).toBe("wg:a");
+  await fake.standbys.settle();
 });
