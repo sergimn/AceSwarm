@@ -22,8 +22,8 @@ import { broadcasts, type Broadcast } from "./mesh.ts";
  * cache in a folder under ENGINE_CACHE_DIR, as the x86_64 engine does in disk-cache.spec.ts, and it
  * does that for two streams at once. It only runs on the arm64 runner of the E2E workflow, and checks
  * that the arm64 engine does that. The x86_64 runs skip it. See engine/arm64-shim.py. While its
- * streams play, it also checks that the arm64 engine says whether it is connected to the Internet,
- * as path-start.spec.ts checks for the x86_64 engine.
+ * streams play, it also checks what the arm64 engine says on whether it is connected to the
+ * Internet, which path-start.spec.ts checks for the x86_64 engine.
  */
 test.skip(process.arch !== "arm64", "the arm64 engine only: the arm64 leg of the E2E workflow runs this");
 test.describe.configure({ mode: "serial" });
@@ -227,21 +227,28 @@ test("a second stream on the arm64 engine gets an engine and a folder of its own
   await waitForPlaying(request, second.id);
 });
 
-test("the arm64 engine says it is connected to the Internet, and the controller exports that", async ({ request }) => {
-  // Asked at once: at each call, the engine tries a few large websites through its network path.
+test("the arm64 engine says it is not connected to the Internet, since its C library finds no name, and the controller exports that", async ({
+  request,
+}) => {
   const [engine] = engineContainers(run.firstId);
   expect(engine).toBeDefined();
-  // It needs the name lookups of its C library, which the image's wrapper answers on a socket that
-  // the entrypoint lets the engine's user make. The lines it logged about them, should it fail:
-  const logged = (): string =>
-    engineLog(engine!)
-      .split("\n")
-      .filter((line) => /check_connection|dnsproxyd|\/dev\/socket/.test(line))
-      .join("\n");
-  expect(engineSaysConnected(engine!), logged()).toBe(true);
-  // The controller asks every engine once a minute.
+  // The engine's check connects straight to the names of a few large websites, so it looks them up
+  // through its C library. That is an Android one, which asks Android's network service for names
+  // through a library the image doesn't have (libnetd_client.so), and finds none. So the arm64
+  // engine says it is not connected wherever it runs, while the x86_64 one says it is
+  // (path-start.spec.ts). Should that change, this fails, and the arm64 engine gets the checks of
+  // the x86_64 one.
+  expect(engineSaysConnected(engine!)).toBe(false);
+  const failed = engineLog(engine!)
+    .split("\n")
+    .filter((line) => line.includes("check_connection: failed"));
+  expect(failed.length).toBeGreaterThan(0);
+  for (const line of failed) {
+    expect(line).toContain("No address associated with hostname");
+  }
+  // The controller exports what the engine says, and asks every engine once a minute.
   const labels = `stream="${run.firstId}",engine="[^"]+",role="playing",path="direct"`;
   const connected = async (): Promise<number | undefined> =>
     metricValue(await (await request.get("/metrics")).text(), "aceswarm_engine_connected", labels);
-  await expect.poll(connected, { timeout: 120_000 }).toBe(1);
+  await expect.poll(connected, { timeout: 120_000 }).toBe(0);
 });

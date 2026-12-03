@@ -128,17 +128,6 @@ case "${ACESWARM_DISK_CACHE_BYTES:-0}" in
     ;;
 esac
 
-# The arm64 engine is an Android build: its C library looks names up through a socket at
-# /dev/socket/dnsproxyd, which the image's wrapper serves from Python (dnsproxyd.py, started by its
-# main.py) with the name servers above. Only root can make that folder, and the engine runs as its
-# own user, so without it every lookup that goes through the C library fails at once, such as the
-# engine's check of whether it is connected to the Internet. A restart starts with a fresh socket.
-if [ -f /acestream/dnsproxyd.py ]; then
-  "$bb" mkdir -p /dev/socket
-  "$bb" rm -f /dev/socket/dnsproxyd
-  "$bb" chown "$user" /dev/socket
-fi
-
 # chpst switches to an unprivileged user, which clears every capability; setpriv --nnp makes sure
 # none can be regained through setuid binaries or file capabilities.
 exec "$bb" setpriv --nnp "$bb" chpst -u "$user" \
