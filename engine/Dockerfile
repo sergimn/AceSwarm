@@ -27,8 +27,10 @@ FROM engine-${TARGETARCH}
 USER 0:0
 COPY --from=busybox /bin/busybox /usr/local/lib/aceswarm/busybox
 COPY --chmod=0755 engine/entrypoint.sh /usr/local/lib/aceswarm/entrypoint.sh
-# Adds each line's level to the engine's log; the start scripts put its folder on PYTHONPATH.
-COPY --chmod=u=rwX,go=rX engine/sitecustomize.py /usr/local/lib/aceswarm/python/sitecustomize.py
+# Adds each line's level to the engine's log; the start scripts put its folder on PYTHONPATH. The
+# mode also goes to the folder this creates, which needs its execute bit, and Podman's builder takes
+# only numeric modes, so the file is 0755 too.
+COPY --chmod=0755 engine/sitecustomize.py /usr/local/lib/aceswarm/python/sitecustomize.py
 # ACESWARM_DISK_CACHE_BYTES above 0 moves the x86 engine's stream cache from memory to a folder of
 # its own under /cache, where the controller mounts ENGINE_CACHE_DIR (see entrypoint.sh). The arm64
 # engine uses it through arm64-shim.py (see start-arm64.sh). ACESWARM_ENGINE_LOG_LEVEL is how much
