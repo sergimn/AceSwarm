@@ -251,6 +251,17 @@ print(json.dumps(outcomes))
     expect(got["longer"]?.[1]).toBeLessThan(1.4);
   });
 
+  it("gives a lookup more time than the resolver waits for its first name server, and less than it takes in all", () => {
+    // The shim's own figure: the resolver (dnspython 2.0.0) waits 2 s for each name server and gives up
+    // after 5 s, and the engine's check gives each of four websites 2 s. A lookup cut off at 2 s would
+    // never reach the second name server.
+    const result = runShim(`
+print(json.dumps(shim.LOOKUP_SECONDS_MIN))
+`);
+    expect(result).toBeGreaterThan(2);
+    expect(result).toBeLessThan(5);
+  });
+
   it("does not look a name up again for a socket call that the lookup itself makes", () => {
     const result = runShim(`
 ${FAKE_SOCKETS}
