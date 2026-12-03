@@ -14,7 +14,7 @@
  */
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -35,6 +35,8 @@ const WITHOUT_KEY_FRAMES = 120;
 const KEY_FRAMES_BACK = 100;
 /** How many times faster than its own pace the sample is fed: a live engine sends it at 1. */
 const PACE = 4;
+/** How long the full output may write nothing before a pipeline starts ffmpeg again, in the tests that wait for it. */
+const STALL_SECONDS = 8;
 /** A broadcast with key frames far apart: this many stream seconds between two, and this many of them. */
 const KEY_FRAMES_APART = 28;
 const FAR_APART_GOPS = 4;
@@ -219,17 +221,29 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
       liveSince = Date.now() - (joinedAt / PACE) * 1000;
     }
 
+    /** How long after `file` was last written `at` came, `at` being in seconds since the broadcast began. */
+    const secondsAfterWrite = (file: string, at = 0): number => (liveSince + at * 1000 - statSync(file).mtimeMs) / 1000;
+
     beforeAll(async () => {
-      // An engine of a live broadcast: every connection gets the stream from where it is now.
+      // An engine of a live broadcast: every connection gets the stream from where it is now, and
+      // goes on with it by the clock. A tick that comes late (a runner that starves the test, or
+      // stops it for seconds) sends what it missed, as an engine does that was waiting for the
+      // network: the broadcast's times then don't move with how late the ticks run.
       server = createServer((request, response) => {
         response.writeHead(200, { "content-type": "video/mp2t" });
         const { data, rate } = live;
-        const elapsed = (Date.now() - liveSince) / 1000;
-        let at = Math.floor((elapsed * rate) / PACKET) * PACKET;
+        const since = liveSince;
+        const position = (): number => {
+          const elapsed = (Date.now() - since) / 1000;
+          return Math.min(data.length, Math.floor((elapsed * rate) / PACKET) * PACKET);
+        };
+        let at = position();
         const timer = setInterval(() => {
-          const next = Math.min(data.length, at + Math.round(rate / 50));
-          response.write(data.subarray(at, next));
-          at = next;
+          const next = position();
+          if (next > at) {
+            response.write(data.subarray(at, next));
+            at = next;
+          }
           if (at < data.length) {
             return;
           }
@@ -258,7 +272,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
         const started: { reason: string; at: number }[] = [];
         const id = `stall-${previewMode}`;
         plays(sample, WITH_KEY_FRAMES + WITHOUT_KEY_FRAMES);
-        const pipeline = new Pipeline(id, settings(previewMode, 8000), createLogger("test", "silent"), {
+        const pipeline = new Pipeline(id, settings(previewMode, STALL_SECONDS * 1000), createLogger("test", "silent"), {
           generationStarted: (_id, reason) => {
             started.push({ reason, at: (Date.now() - liveSince) / 1000 });
           },
@@ -268,20 +282,24 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
         });
         try {
           await pipeline.start(url, false);
-          const keyFramesStop = WITH_KEY_FRAMES / PACE;
           for (let waited = 0; waited < 30 && started.length < 2; waited += 0.5) {
             await sleep(500);
           }
           expect(started.map((start) => start.reason)).toEqual(["start", "full-output-stalled"]);
-          // Not before the stall time had passed since the key frames stopped, nor much after.
-          expect(started[1]?.at).toBeGreaterThan(keyFramesStop + 8 - 2);
-          expect(started[1]?.at).toBeLessThan(keyFramesStop + 8 + 6);
-          expect(pipeline.decoding()).toBe(previewMode === "video" ? "all-frames" : "all-frames-fallback");
           const first = join(directory, "hls", id, "g1");
+          // Not before the stall time had passed since the full output's last segment, nor more than
+          // twice that: the checks that find a stall come every second or so. It counts from that
+          // segment (the playlist's modification time), not from where the broadcast's key frames
+          // end by its own clock: a runner that starts ffmpeg late, or feeds it late, moves the
+          // segment and the restart together.
+          const stalledFor = secondsAfterWrite(join(first, "full", "index.m3u8"), started[1]?.at);
+          expect(stalledFor).toBeGreaterThan(STALL_SECONDS - 1);
+          expect(stalledFor).toBeLessThan(2 * STALL_SECONDS);
+          expect(pipeline.decoding()).toBe(previewMode === "video" ? "all-frames" : "all-frames-fallback");
           expect(playlistEnd(join(first, "full", "index.m3u8"))).toBeLessThanOrEqual(WITH_KEY_FRAMES + 2);
           if (previewMode === "video") {
             const preview = playlistEnd(join(first, "preview", "index.m3u8"));
-            expect(preview).toBeGreaterThan(WITH_KEY_FRAMES + 8 * PACE - 8);
+            expect(preview).toBeGreaterThan(WITH_KEY_FRAMES + STALL_SECONDS * PACE - 8);
           }
           expect(pipeline.status().mode).toBe("copy");
 
