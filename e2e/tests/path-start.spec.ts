@@ -265,6 +265,10 @@ test("a new stream cannot load its content on the direct path while its lookup i
     timeline(shown),
   ).toEqual([]);
   expect(playing.recoveries).toBe(0);
+  // Its standby on the VPN, its only other path, was on the best path that had one: it could start
+  // the stream as soon as it was hot, without waiting to be stable.
+  const started = `stream="${stream.id}",path="${VPN_PATH}",choice="best"`;
+  expect(await counted(request, "aceswarm_stream_standby_starts_total", started)).toBe(1);
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
   // Its own engine on the direct path is its standby there now, with the session it still opens.
   expect((await standbys(request, stream.id)).map((standby) => standby.split(" ", 1)[0])).toContain("direct");
