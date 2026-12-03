@@ -38,6 +38,12 @@ export interface MetricSources {
   peerTraffic?: (engineIp: string) => readonly PeerTraffic[] | undefined;
   /** What the engine with this container name said about itself; undefined while unknown. No info series without it. */
   engineVersion?: (engine: string) => EngineVersion | undefined;
+  /**
+   * Whether the engine of this container said it is connected to the Internet when it was last
+   * asked (see `EngineConnections.of`); undefined when it gave no answer. Without it, engines have no
+   * such series.
+   */
+  engineConnected?: (engine: string) => boolean | undefined;
 }
 
 /** Every kind of engine, even when there are none of one, so their sum is there as soon as it is known. */
@@ -67,7 +73,10 @@ function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: Str
  */
 const ENGINE_LABELS = ["stream", "engine", "role", "path"] as const;
 
-type EngineGauges = Record<"memory" | "memoryLimit" | "cache" | "cacheLimit", Gauge<(typeof ENGINE_LABELS)[number]>> & {
+type EngineGauges = Record<
+  "memory" | "memoryLimit" | "cache" | "cacheLimit" | "connected",
+  Gauge<(typeof ENGINE_LABELS)[number]>
+> & {
   info: Gauge<(typeof ENGINE_LABELS)[number] | "version" | "platform">;
 };
 
@@ -131,6 +140,10 @@ function setEngineGauges(
     if (version !== undefined) {
       gauges.info.set({ ...labels, version: version.version, platform: version.platform ?? "" }, 1);
     }
+    const connected = sources.engineConnected?.(engine.engine);
+    if (connected !== undefined) {
+      gauges.connected.set(labels, connected ? 1 : 0);
+    }
     // An engine without an address on the engines network is none the gateway knows peers of.
     if (engine.ip !== "" && sources.peerTraffic !== undefined) {
       traffic.push({ ip: engine.ip, labels, peers: sources.peerTraffic(engine.ip) });
@@ -147,6 +160,8 @@ export class ControllerMetrics {
   readonly recoveries: Counter<"stream" | "action">;
   readonly recoveriesSucceeded: Counter<"stream" | "action">;
   readonly pathSwitches: Counter<"stream" | "from" | "to">;
+  /** Starts that a hot standby made (see `StreamFailover.startFrom`), by the path and why it could. */
+  readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
   readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
@@ -182,6 +197,15 @@ export class ControllerMetrics {
       name: "aceswarm_stream_path_switches_total",
       help: "Network path switches per stream",
       labelNames: ["stream", "from", "to"],
+      registers,
+    });
+    this.startsFromStandby = new Counter({
+      name: "aceswarm_stream_starts_from_standby_total",
+      help:
+        "Stream starts that a hot standby made instead of the stream's own session, per path it started on and " +
+        "choice: best (the best-ranked path that had a standby) or stable (a lower path, once it had delivered " +
+        "steadily for FAVOURITE_PATH_STABLE_SECONDS)",
+      labelNames: ["stream", "path", "choice"],
       registers,
     });
     this.engineStarts = new Counter({
@@ -244,7 +268,7 @@ export class ControllerMetrics {
         const current = snapshot();
         const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
-        const ofEngines = [memory, memoryLimit, cache, cacheLimit, engineInfo];
+        const ofEngines = [memory, memoryLimit, cache, cacheLimit, connected, engineInfo];
         const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
@@ -298,7 +322,7 @@ export class ControllerMetrics {
           sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
-          { memory, memoryLimit, cache, cacheLimit, info: engineInfo },
+          { memory, memoryLimit, cache, cacheLimit, connected, info: engineInfo },
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
           current.streams,
@@ -445,6 +469,18 @@ export class ControllerMetrics {
         "What each engine said about itself when it last became ready (value is always 1): its version and the " +
         "platform it was built for (empty when it doesn't say). role and path: what the engine is for",
       labelNames: [...ENGINE_LABELS, "version", "platform"],
+      registers,
+    });
+    const connected = new Gauge({
+      name: "aceswarm_engine_connected",
+      help:
+        "Whether each engine says it is connected to the Internet (get_network_connection_status): 1 when it is, " +
+        "0 when it is not, as it last answered (asked every minute); no value before its first answer, nor after " +
+        "an ask it did not answer. The engine is connected when it can open a TCP connection to port 443 of " +
+        "www.google.com, www.wikipedia.org, www.amazon.com or www.microsoft.com, so this says nothing of " +
+        "Acestream's lookup servers. The arm64 engine says 0 at all times for now: it looks those names up " +
+        "through its Android C library, which finds none outside Android",
+      labelNames: ENGINE_LABELS,
       registers,
     });
     // A counter that is filled anew at every scrape, like the gauges, so a peer that left takes its

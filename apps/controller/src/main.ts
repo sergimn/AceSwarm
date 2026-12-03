@@ -4,6 +4,7 @@ import { AcestreamClient } from "./acestream.ts";
 import { NetgwClient, TranscoderClient } from "./clients.ts";
 import { loadConfig } from "./config.ts";
 import { DockerClient } from "./docker.ts";
+import { CONNECTION_CHECK_MS, EngineConnections } from "./engine-connections.ts";
 import { EngineResourceMonitor } from "./engine-resources.ts";
 import { EnginePlaces } from "./engine-places.ts";
 import { EngineRuns } from "./engine-runs.ts";
@@ -78,6 +79,9 @@ const engineResources: EngineResourceMonitor = new EngineResourceMonitor(
 // What each engine exchanged with each of its peers, which only the metrics show.
 const peerTraffic = new PeerTrafficMonitor(netgw);
 
+// Whether each engine says it is connected to the Internet, which only the metrics show.
+const engineConnections = new EngineConnections(ace, config.ENGINE_HTTP_PORT);
+
 // What each engine container is for, which the engine gauges carry as labels and the log says of
 // an engine that is restarted or removed.
 const enginePlaces = new EnginePlaces(() => orchestrator.keptEngines());
@@ -96,6 +100,7 @@ const metrics: ControllerMetrics = new ControllerMetrics(
     enginePlaces: (engines, streams) => enginePlaces.resolve(engines, streams),
     peerTraffic: (engineIp) => peerTraffic.of(engineIp),
     engineVersion: (engine) => engines.versionOf(engine),
+    engineConnected: (engine) => engineConnections.of(engine),
   },
 );
 const sharedEngines = new SharedEngines({
@@ -197,9 +202,15 @@ const peerTrafficTimer = setInterval(() => {
     logger.debug({ err: error }, "could not get the engines' peer traffic from the gateway");
   });
 }, PEER_TRAFFIC_POLL_MS);
+// Asks the engines that the last engine sample found. An engine is asked once at a time, so slow
+// answers never pile up.
+const engineConnectionTimer = setInterval(() => {
+  void engineConnections.sample(engineResources.latest());
+}, CONNECTION_CHECK_MS);
 await runService(service, config.PORT, logger, async () => {
   clearInterval(engineResourceTimer);
   clearInterval(peerTrafficTimer);
+  clearInterval(engineConnectionTimer);
   await orchestrator.stop();
 });
 await started;

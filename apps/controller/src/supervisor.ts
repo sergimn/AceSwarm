@@ -308,8 +308,8 @@ export class StreamSupervisor {
   };
 
   private playing(): PlayingStream {
-    const { engine, session, pipeline } = this;
-    return { engine, session, pipeline, path: this.stream.path };
+    const { engine, session, pipeline, state, message } = this;
+    return { engine, session, pipeline, path: this.stream.path, state, message };
   }
 
   /** Starts the stream's engine and session. Returns true once the stream started. */

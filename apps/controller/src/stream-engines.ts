@@ -116,7 +116,7 @@ export interface EngineMove {
 export class StreamEngines {
   /** The gateway paths of the stream's own engines, by engine address. */
   readonly gateway: EnginePaths;
-  private readonly streamId: string;
+  readonly streamId: string;
   private readonly deps: StreamEnginesDeps;
   private readonly logger: Logger;
   private readonly now: () => number;

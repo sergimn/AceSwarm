@@ -5,6 +5,7 @@ import {
   compose,
   docker,
   engineContainers,
+  engineSaysConnected,
   gatewayAssignments,
   openNetwork,
   resetStack,
@@ -76,6 +77,12 @@ test("moves the stream to the VPN when the direct path loses the broadcast", asy
   const vpnBefore = await lastAnnounce(run.infohash, MESH.wg);
 
   setDirectPathBlocked(true);
+  // The engine still says it is connected to the Internet: it asks large websites (Google,
+  // Wikipedia, Amazon, Microsoft), which the direct path still reaches. Asked at once, before
+  // recovery restarts it: the engine tries the websites at each call.
+  const [engine] = engineContainers(run.streamId);
+  expect(engine).toBeDefined();
+  expect(engineSaysConnected(engine!)).toBe(true);
   // Recovery restarts the session, then the engine, then moves the stream to another path.
   await expect
     .poll(async () => (await streamById(request, run.streamId))?.path, { timeout: 300_000, intervals: [2000] })
