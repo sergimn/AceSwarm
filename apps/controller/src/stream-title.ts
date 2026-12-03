@@ -1,30 +1,40 @@
 import type { Logger } from "@aceswarm/shared/logger";
 import type { AcestreamClient } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
-import { isUnnamed, type StreamConfig, type StreamStore } from "./stream-store.ts";
+import { isUnnamed, STREAM_NAME_MAX_LENGTH, type StreamConfig, type StreamStore } from "./stream-store.ts";
 
-/** The longest stream name the API takes, which a broadcast's title is cut to. */
-const NAME_MAX_LENGTH = 80;
 /** Engines already asked for a content's title are remembered; the oldest is forgotten past this. */
 const REMEMBERED_ASKS = 32;
 /** An engine that gave no title is asked again after this, while the stream still has no name. */
 export const TITLE_RETRY_MS = 10 * 60_000;
+/**
+ * Characters that show nothing or turn the direction of the text around: soft hyphens, zero-width
+ * spaces and marks, word joiners and invisible operators, byte order marks and the direction
+ * controls. A title of only those would make an empty-looking name, and one that turns the text
+ * around would turn the name around in the grid and in Grafana. The joiners that make one emoji or
+ * one written word of several characters (U+200C, U+200D) stay.
+ */
+const INVISIBLE =
+  /[\u{AD}\u{61C}\u{180E}\u{200B}\u{200E}\u{200F}\u{202A}-\u{202E}\u{2060}-\u{2064}\u{2066}-\u{2069}\u{FEFF}]/gu;
 
 /**
- * A broadcast's title as a stream name: control characters and line breaks become spaces, runs of
- * spaces one, and it is cut to the longest name the API takes, between two characters. Undefined
- * when nothing is left.
+ * A broadcast's title as a stream name: invisible characters are left out (see `INVISIBLE`),
+ * control characters and line breaks become spaces, runs of spaces one, and it is cut to the
+ * longest name the API takes, between two characters. Undefined when nothing is left.
  */
 export function nameFromTitle(title: unknown): string | undefined {
   if (typeof title !== "string") {
     return undefined;
   }
-  const cleaned = title.replaceAll(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  const cleaned = title
+    .replaceAll(INVISIBLE, "")
+    .replaceAll(/[\p{Cc}\s]+/gu, " ")
+    .trim();
   // The limit counts UTF-16 code units, as the API's does, and the cut falls between two code
   // points, so a character outside the Basic Multilingual Plane is never cut in two.
   let name = "";
   for (const character of cleaned) {
-    if (name.length + character.length > NAME_MAX_LENGTH) {
+    if (name.length + character.length > STREAM_NAME_MAX_LENGTH) {
       break;
     }
     name += character;
@@ -48,7 +58,8 @@ export interface StreamTitleDeps {
  * the name it got for having none (see `isUnnamed`) is named: a name someone gave it is
  * never replaced, and once named it keeps that name, whatever the broadcast is called later. The
  * stream never waits for it; an engine that gave no title is asked again only after
- * `TITLE_RETRY_MS`.
+ * `TITLE_RETRY_MS`. Once the store took the title, or had a name already, or the title is the name
+ * the stream has, no engine is asked any more.
  */
 export class StreamTitle {
   private readonly streamId: string;
@@ -57,6 +68,8 @@ export class StreamTitle {
   /** When each engine was last asked, by "<engine container> <infohash>", oldest first. */
   private readonly asked = new Map<string, number>();
   private pending: Promise<void> = Promise.resolve();
+  /** The stream needs no title any more: it was named, or its title is the name it has. */
+  private done = false;
 
   constructor(streamId: string, deps: StreamTitleDeps) {
     this.streamId = streamId;
@@ -67,7 +80,7 @@ export class StreamTitle {
   /** The stream plays from `engine`, which says the session plays `infohash`. */
   saw(engine: Pick<EngineHandle, "containerId" | "baseUrl">, infohash: string | undefined): void {
     const stream = this.deps.store.get(this.streamId);
-    if (infohash === undefined || stream === undefined || !isUnnamed(stream)) {
+    if (this.done || infohash === undefined || stream === undefined || !isUnnamed(stream)) {
       return;
     }
     const ask = `${engine.containerId} ${infohash}`;
@@ -102,6 +115,8 @@ export class StreamTitle {
         return;
       }
       const named = await this.deps.store.nameIfUnnamed(this.streamId, name);
+      // The stream has a name now, the store's or this one, or it is gone.
+      this.done = true;
       if (named !== undefined) {
         this.deps.named(named);
         logger.info({ infohash, name }, "named the stream after its broadcast");

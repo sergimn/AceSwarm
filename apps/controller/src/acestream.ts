@@ -179,7 +179,8 @@ export class AcestreamClient {
    * The title of a content the engine has, as its broadcast names it (`get_media_files`), as the
    * engine gives it: the caller makes a name of it. An engine that has the content answers at once,
    * also where the lookup is blocked. One that opened it from a file it was handed does not know it
-   * ("cannot get transport file", after about 15 seconds), as with its file.
+   * where the lookup is blocked ("cannot get transport file", after about 15 seconds), as with its
+   * file.
    */
   async contentName(baseUrl: string, infohash: string): Promise<unknown> {
     const body = await this.mediaFiles(baseUrl, infohash, {});

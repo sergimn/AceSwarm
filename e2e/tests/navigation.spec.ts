@@ -11,7 +11,7 @@ import {
   streamById,
   waitForPlaying,
 } from "./helpers.ts";
-import { broadcastTitle, broadcasts } from "./mesh.ts";
+import { broadcasts } from "./mesh.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -31,7 +31,7 @@ test.beforeAll(async ({ request }) => {
   for (const [index, broadcast] of [first!, second!, third!].entries()) {
     await expect
       .poll(async () => (await streamById(request, streams[index]!.id))?.name, { timeout: 60_000 })
-      .toBe(broadcastTitle(broadcast));
+      .toBe(broadcast.title);
   }
   // The tests below find them by these names, which a name given later replaces.
   for (const [index, stream] of streams.entries()) {

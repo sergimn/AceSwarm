@@ -28,7 +28,7 @@ function title(answers = new Map<string, unknown>(), name = defaultStreamName(AC
       get: () => stored.stream,
       nameIfUnnamed: (_id, newName) => {
         const stream = stored.stream;
-        if (stream === undefined || !isUnnamed(stream)) {
+        if (stream === undefined || !isUnnamed(stream) || stream.name === newName) {
           return Promise.resolve(undefined);
         }
         stored.stream = { ...stream, name: newName };
@@ -51,6 +51,13 @@ describe("nameFromTitle", () => {
 
   test("makes one space of line breaks, control characters and runs of spaces", () => {
     expect(nameFromTitle("Channel\r\nOne\0\u{2028}HD\t\t2")).toBe("Channel One HD 2");
+  });
+
+  test("leaves out characters that show nothing or turn the text around, and keeps emoji whole", () => {
+    expect(nameFromTitle("Channel\u{200B}One \u{202E}HD\u{202C}\u{FEFF}")).toBe("ChannelOne HD");
+    expect(nameFromTitle("\u{200B}\u{2060}\u{200E}")).toBeUndefined();
+    // A family emoji is several joined by U+200D.
+    expect(nameFromTitle("Kids \u{1F468}\u{200D}\u{1F467}")).toBe("Kids \u{1F468}\u{200D}\u{1F467}");
   });
 
   test("cuts a long title to 80 UTF-16 code units, never inside a character", () => {
@@ -100,6 +107,16 @@ test("asks nothing while the stats tell no infohash, or once the stream is gone"
   instance.saw(engineA, ONE);
   await instance.settled();
   expect(asked).toEqual([]);
+});
+
+test("asks no more once the broadcast's title is the name the stream has", async () => {
+  const { instance, asked, named } = title(new Map([[`${engineA.baseUrl} ${ONE}`, defaultStreamName(ACE_ID)]]));
+  instance.saw(engineA, ONE);
+  await instance.settled();
+  instance.saw(engineB, ONE);
+  await instance.settled();
+  expect(asked).toHaveLength(1);
+  expect(named).toEqual([]);
 });
 
 test("a name given while the engine was asked wins over the broadcast's title", async () => {

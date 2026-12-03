@@ -15,7 +15,7 @@ import {
   streamById,
   waitForPlaying,
 } from "./helpers.ts";
-import { broadcastTitle, broadcasts, MESH, type Broadcast } from "./mesh.ts";
+import { broadcasts, MESH, type Broadcast } from "./mesh.ts";
 
 test.describe.configure({ mode: "serial" });
 
@@ -238,7 +238,7 @@ test("detects infohashes without being told", async ({ page, request }) => {
     expect(stream.name).toBe(`Stream ${stream.aceId.slice(0, 6)}`);
     await expect
       .poll(async () => (await streamById(request, stream.id))?.name, { timeout: 60_000 })
-      .toBe(broadcastTitle(broadcast));
+      .toBe(broadcast.title);
   }
 
   await openApp(page);

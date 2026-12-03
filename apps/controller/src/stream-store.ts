@@ -8,6 +8,8 @@ import { newestFrame } from "./stream-view.ts";
 /** The longest transport file kept, as base64. Real ones are well under 1 KB. */
 export const TRANSPORT_FILE_MAX_LENGTH = 64 * 1024;
 export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** The longest stream name, in UTF-16 code units as zod and JavaScript count them. */
+export const STREAM_NAME_MAX_LENGTH = 80;
 
 const streamSchema = z.object({
   id: z.string().regex(/^[a-z0-9]{6,32}$/),
@@ -15,7 +17,7 @@ const streamSchema = z.object({
   aceId: z.string().regex(/^[0-9a-f]{40}$/),
   /** What `aceId` is, once known (the engine accepted it as that kind). */
   aceIdKind: z.enum(["content-id", "infohash"]).nullable().default(null),
-  name: z.string().min(1).max(80),
+  name: z.string().min(1).max(STREAM_NAME_MAX_LENGTH),
   enabled: z.boolean(),
   createdAt: z.string(),
   /** Last network path the stream used; kept so the sticky choice survives restarts. */
@@ -70,7 +72,10 @@ export function defaultStreamName(aceId: string): string {
   return `Stream ${aceId.slice(0, 6)}`;
 }
 
-/** Whether a stream still has the name it got for having none (see `defaultStreamName`). */
+/**
+ * Whether a stream still has the name it got for having none (see `defaultStreamName`). A stream
+ * someone named that by hand counts as one without a name too: the name is the same.
+ */
 export function isUnnamed(stream: Pick<StreamConfig, "aceId" | "name">): boolean {
   return stream.name === defaultStreamName(stream.aceId);
 }

@@ -8,7 +8,7 @@ import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
-import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
+import { isUnnamed, type KeptTransportFile, type StreamConfig, type StreamStore } from "./stream-store.ts";
 import { StreamTitle } from "./stream-title.ts";
 import { newestFrame } from "./stream-view.ts";
 import { TransportFileKeeper } from "./transport-file.ts";
@@ -111,6 +111,7 @@ export class StreamRecord {
   ): Promise<void> {
     if (source !== undefined) {
       this.transportFile.saw(source.engine, source.stats?.infohash, this.keptFile());
+      this.takeStoredTitle();
       this.title.saw(source.engine, source.stats?.infohash);
       const fileStart = this.fileStart;
       if (fileStart !== undefined && pipeline?.source === fileStart.playbackUrl && pipeline.lastFrameAt !== null) {
@@ -170,6 +171,18 @@ export class StreamRecord {
       this.config = { ...this.config, transportFile: kept };
     }
     return kept;
+  }
+
+  /**
+   * Takes the name the store has while this record still has the stream's first name: an ask of an
+   * earlier run of the stream (disabled and enabled again meanwhile) may have named it after this
+   * run began, and this run's own asks stop once the store has a name (see `StreamTitle`).
+   */
+  private takeStoredTitle(): void {
+    const stored = this.deps.store.get(this.config.id);
+    if (stored !== undefined && isUnnamed(this.config) && !isUnnamed(stored)) {
+      this.config = { ...this.config, name: stored.name };
+    }
   }
 
   /**
