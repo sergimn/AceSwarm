@@ -49,7 +49,7 @@ async function controllerIsUp(request: APIRequestContext): Promise<void> {
 function engineLines(engine: string): string[] {
   return execFileSync("docker", ["logs", engine], {
     encoding: "utf8",
-    maxBuffer: 256 * 1024 * 1024,
+    maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "ignore"],
   })
     .split("\n")
