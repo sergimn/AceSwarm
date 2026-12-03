@@ -34,6 +34,12 @@ export interface MetricSources {
    * it, there are no peer series.
    */
   peerTraffic?: (engineIp: string) => readonly PeerTraffic[] | undefined;
+  /**
+   * Whether the engine of this container said it is connected to the Internet when it was last
+   * asked (see `EngineConnections.of`); undefined when it gave no answer. Without it, engines have no
+   * such series.
+   */
+  engineConnected?: (engine: string) => boolean | undefined;
 }
 
 /** Every kind of engine, even when there are none of one, so their sum is there as soon as it is known. */
@@ -118,7 +124,10 @@ function setLiveEdgeGauges(
  */
 const ENGINE_LABELS = ["stream", "engine", "role", "path"] as const;
 
-type EngineGauges = Record<"memory" | "memoryLimit" | "cache" | "cacheLimit", Gauge<(typeof ENGINE_LABELS)[number]>>;
+type EngineGauges = Record<
+  "memory" | "memoryLimit" | "cache" | "cacheLimit" | "connected",
+  Gauge<(typeof ENGINE_LABELS)[number]>
+>;
 
 /**
  * The labels of an engine's traffic with one peer: the engine's, so the peers of a stream's engines
@@ -175,6 +184,10 @@ function setEngineGauges(
     gauges.cache.set(labels, engine.cacheBytes);
     if (engine.cacheLimitBytes !== null) {
       gauges.cacheLimit.set(labels, engine.cacheLimitBytes);
+    }
+    const connected = sources.engineConnected?.(engine.engine);
+    if (connected !== undefined) {
+      gauges.connected.set(labels, connected ? 1 : 0);
     }
     // An engine without an address on the engines network is none the gateway knows peers of.
     if (engine.ip !== "" && sources.peerTraffic !== undefined) {
@@ -287,7 +300,8 @@ export class ControllerMetrics {
         const current = snapshot();
         const liveEdge = [liveEdgeAge, liveEdgeStill, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, path];
-        const others = [memory, memoryLimit, viewers, cache, cacheLimit, watching, sharedStreams, sharedStandbys, kept];
+        const ofEngines = [memory, memoryLimit, cache, cacheLimit, connected];
+        const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
         }
@@ -344,7 +358,7 @@ export class ControllerMetrics {
           sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
-          { memory, memoryLimit, cache, cacheLimit },
+          { memory, memoryLimit, cache, cacheLimit, connected },
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
           current.streams,
@@ -464,6 +478,18 @@ export class ControllerMetrics {
     const cacheLimit = new Gauge({
       name: "aceswarm_engine_memory_cache_limit_bytes",
       help: "Memory cache cap of each engine (ENGINE_MEMORY_CACHE_MB when it started); missing when it has none, or keeps its cache on disk",
+      labelNames: ENGINE_LABELS,
+      registers,
+    });
+    const connected = new Gauge({
+      name: "aceswarm_engine_connected",
+      help:
+        "Whether each engine says it is connected to the Internet (get_network_connection_status): 1 when it is, " +
+        "0 when it is not, as it last answered (asked every minute); no value before its first answer, nor after " +
+        "an ask it did not answer. The engine is connected when it can open a TCP connection to port 443 of " +
+        "www.google.com, www.wikipedia.org, www.amazon.com or www.microsoft.com, so this says nothing of " +
+        "Acestream's lookup servers. The arm64 engine says 0 at all times for now: it looks those names up " +
+        "through its Android C library, which finds none outside Android",
       labelNames: ENGINE_LABELS,
       registers,
     });

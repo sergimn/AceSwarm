@@ -2726,6 +2726,66 @@
       }
     },
     {
+      "type": "state-timeline",
+      "title": "Engines connected to the Internet",
+      "id": 69,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whether the engines on each network path say they are connected to the Internet (aceswarm_engine_connected), as each answered when it was last asked, once a minute: \"Connected\" when all of them say so, \"Not connected\" when none does. An engine is connected when it can open a TCP connection to port 443 of one of four large websites (www.google.com, www.wikipedia.org, www.amazon.com, www.microsoft.com). So this shows a path that is up in \"Path status\" and still carries no web traffic, but not one whose Acestream lookup alone is blocked: \"Start health\" shows that one. The arm64 engine (a Raspberry Pi's) says it is not connected at all times for now: it looks those names up through its Android C library, which finds none outside Android. No value while no engine on the path answers, as when none runs there.",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 189
+      },
+      "targets": [
+        {
+          "expr": "min by (path) (aceswarm_engine_connected{path!=\"\"}) + max by (path) (aceswarm_engine_connected{path!=\"\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Not connected",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "Some engines not connected",
+                  "color": "orange"
+                },
+                "2": {
+                  "text": "Connected",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Round trip time",
       "id": 19,
@@ -2737,7 +2797,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 189
+        "y": 195
       },
       "targets": [
         {
@@ -2772,7 +2832,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 189
+        "y": 195
       },
       "targets": [
         {
@@ -2807,7 +2867,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 189
+        "y": 195
       },
       "targets": [
         {
@@ -2844,7 +2904,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 197
+        "y": 203
       },
       "targets": [
         {
@@ -2885,7 +2945,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 197
+        "y": 203
       },
       "targets": [
         {
@@ -2925,7 +2985,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 197
+        "y": 203
       },
       "targets": [
         {
@@ -2996,7 +3056,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 211
       },
       "panels": []
     },
@@ -3013,7 +3073,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 212
       },
       "targets": [
         {
@@ -3077,7 +3137,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 212
+        "y": 218
       },
       "targets": [
         {
@@ -3182,7 +3242,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 212
+        "y": 218
       },
       "targets": [
         {
@@ -3247,7 +3307,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 212
+        "y": 218
       },
       "targets": [
         {
@@ -3304,7 +3364,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 220
+        "y": 226
       },
       "targets": [
         {
@@ -3352,7 +3412,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 220
+        "y": 226
       },
       "targets": [
         {
@@ -3392,7 +3452,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 220
+        "y": 226
       },
       "targets": [
         {
@@ -3457,7 +3517,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 228
+        "y": 234
       },
       "panels": []
     },
@@ -3473,7 +3533,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 229
+        "y": 235
       },
       "targets": [
         {
@@ -3507,7 +3567,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 239
+        "y": 245
       },
       "targets": [
         {

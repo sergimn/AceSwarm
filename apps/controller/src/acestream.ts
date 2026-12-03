@@ -64,10 +64,18 @@ interface RawStats {
   infohash?: unknown;
 }
 
-/** What `get_media_files` answers: `result` when it worked, `error` alone when it did not. */
-interface MediaFiles {
-  result?: { transport_file_data?: unknown } | null;
+/**
+ * What the engine's `/server/api` answers: `result` when it worked, `error` alone when it did not.
+ * The calls used here are `get_media_files` and `get_network_connection_status`.
+ */
+interface ServerApi<T> {
+  result?: T | null;
   error?: string | { message?: string } | null;
+}
+
+/** The engine's words of a `/server/api` answer that has none of what was asked for. */
+function serverApiError(body: ServerApi<unknown>): string | undefined {
+  return typeof body.error === "string" ? body.error : body.error?.message;
 }
 
 const INFOHASH = /^[0-9a-f]{40}$/;
@@ -168,13 +176,33 @@ export class AcestreamClient {
       infohash,
       dump_transport_file: "1",
     });
-    const body = await requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs: 20_000 });
+    const body = await requestJson<ServerApi<{ transport_file_data?: unknown }>>(
+      `${baseUrl}/server/api?${query.toString()}`,
+      { timeoutMs: 20_000 },
+    );
     const data = body.result?.transport_file_data;
     if (typeof data !== "string" || data.length === 0) {
-      const reason = typeof body.error === "string" ? body.error : body.error?.message;
-      throw new EngineError(`transport file: ${reason ?? "none in the answer"}`);
+      throw new EngineError(`transport file: ${serverApiError(body) ?? "none in the answer"}`);
     }
     return data;
+  }
+
+  /**
+   * Whether the engine says it is connected to the Internet (`get_network_connection_status`, a
+   * public call). The engine finds out at each call, from a connection it tries to a few large
+   * websites, 2 s each (see `EngineConnections`): one that reaches none answers after about 8 s,
+   * more when their names are slow to resolve.
+   */
+  async connected(baseUrl: string): Promise<boolean> {
+    const query = new URLSearchParams({ api_version: "3", method: "get_network_connection_status" });
+    const body = await requestJson<ServerApi<{ connected?: unknown }>>(`${baseUrl}/server/api?${query.toString()}`, {
+      timeoutMs: 20_000,
+    });
+    const connected = body.result?.connected;
+    if (typeof connected !== "boolean") {
+      throw new EngineError(`connection status: ${serverApiError(body) ?? "none in the answer"}`);
+    }
+    return connected;
   }
 
   async stopSession(commandUrl: string): Promise<void> {

@@ -144,6 +144,37 @@ test("an engine that replaces another keeps its place's labels, and the one that
   expect(scrape).not.toContain("aceswarm-engine-s1-1");
 });
 
+test("exports whether each engine says it is connected under its place, and nothing for one that gave no answer", async () => {
+  const registry = new Registry();
+  const stream = {
+    ...streamOnSharedEngine("s1"),
+    engine: { name: "e1", shared: false },
+    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2", shared: false }, reason: null }],
+  };
+  const said = new Map<string, boolean>([
+    ["e1", true],
+    ["e2", false],
+  ]);
+  const places = new EnginePlaces(() => []);
+  new ControllerMetrics(
+    registry,
+    () => ({ streams: [stream], paths: [] }),
+    () => [sample("e1"), sample("e2", "172.31.250.131"), sample("e3", "172.31.250.132")],
+    {
+      enginePlaces: (engines, streams) => places.resolve(engines, streams),
+      engineConnected: (engine) => said.get(engine),
+    },
+  );
+  const scrape = await registry.metrics();
+  expect(scrape).toContain('aceswarm_engine_connected{stream="s1",engine="e1",role="playing",path="direct"} 1');
+  expect(scrape).toContain('aceswarm_engine_connected{stream="s1",engine="e2",role="standby",path="wg:a"} 0');
+  expect(scrape).not.toContain('aceswarm_engine_connected{stream="s1",engine="e3"');
+
+  // An engine that stops answering loses its value at the next scrape, rather than keeping an old one.
+  said.delete("e2");
+  expect(await registry.metrics()).not.toContain('aceswarm_engine_connected{stream="s1",engine="e2"');
+});
+
 /** The series of the engines' traffic with their peers in a scrape. */
 const peerSeries = (scrape: string): string[] =>
   scrape.split("\n").filter((line) => line.startsWith("aceswarm_engine_peer_"));
