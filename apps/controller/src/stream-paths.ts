@@ -52,8 +52,11 @@ export interface StreamPathsDeps {
 export class StreamPaths {
   private readonly deps: StreamPathsDeps;
   private readonly memory: PathMemory = new Map();
-  /** When a session of the stream last could not load its content on each path (see `contentLoads`). */
-  private readonly failedStarts = new Map<string, number>();
+  /**
+   * When a session of the stream last could not load its content on each path (see `failedToLoad`),
+   * and whether that counts against the path's history yet: only once the stream played elsewhere.
+   */
+  private readonly failedStarts = new Map<string, { at: number; counted: boolean }>();
 
   constructor(deps: StreamPathsDeps) {
     this.deps = deps;
@@ -132,6 +135,25 @@ export class StreamPaths {
     if (path !== null && says) {
       this.remember(path, health.healthy);
     }
+    if (path !== null && health.healthy) {
+      this.playsOn(path);
+    }
+  }
+
+  /**
+   * The stream plays on the path: its starts go there like anywhere else again, and the paths
+   * where its content did not load count against its history there, now that it loads elsewhere.
+   * Not before: the content of a broadcast that is off does not load on any path, which is not the
+   * paths' doing.
+   */
+  private playsOn(path: string): void {
+    this.failedStarts.delete(path);
+    for (const [other, failure] of this.failedStarts) {
+      if (!failure.counted) {
+        failure.counted = true;
+        rememberFailedStart(this.memory, other);
+      }
+    }
   }
 
   /** The gateway has the path (a WireGuard path goes once its profile is removed). */
@@ -184,31 +206,28 @@ export class StreamPaths {
   }
 
   /**
-   * A session of the stream opened on the path, or its engine could not load its content there:
-   * what an engine answers when its content lookup is blocked. After a failure, the stream's next
-   * starts go to its other paths first (see `forStart`), until a session opens there, and the path
-   * ranks lower for it (see `pathScore`).
+   * A session of the stream could not load its content on the path: what an engine answers when
+   * its content lookup is blocked there. The stream's next starts go to its other paths first (see
+   * `forStart`) until it plays there, and once it plays elsewhere, the path ranks lower for it (see
+   * `pathScore`).
    */
-  contentLoads(path: string, loaded: boolean): void {
-    if (loaded) {
-      this.failedStarts.delete(path);
-      return;
-    }
-    this.failedStarts.set(path, this.now());
-    rememberFailedStart(this.memory, path);
+  failedToLoad(path: string): void {
+    this.failedStarts.set(path, { at: this.now(), counted: false });
   }
 
   /**
    * Path for a start attempt. A path where a session of the stream could not load its content
-   * comes after the others for `FAILED_START_HOLD_MS`: the stream starts on each of its paths in
-   * turn, and when it failed on all of them, it starts again where that was longest ago. A stream
-   * that does not start for another reason (its engine does not start, say) stays on its path.
+   * comes after the others for `FAILED_START_HOLD_MS`, or until the stream plays there: the stream
+   * starts on each of its paths in turn. When its content loaded on none of them, it stays where it
+   * is: the broadcast may be off, and moving would only replace its standbys. A stream that does
+   * not start for another reason (its engine does not start, say) stays on its path too.
    */
   forStart(remembered: string | null): string | undefined {
     const up = this.startable().filter((path) => path.up);
     const untried = up.filter((path) => !this.failedLately(path.id));
     if (untried.length === 0) {
-      return up.toSorted((a, b) => this.failedAt(a.id) - this.failedAt(b.id))[0]?.id;
+      const oldest = up.toSorted((a, b) => this.failedAt(a.id) - this.failedAt(b.id))[0];
+      return (up.find((path) => path.id === remembered) ?? oldest)?.id;
     }
     const path = initialPath({
       strategy: this.deps.strategy,
@@ -233,7 +252,7 @@ export class StreamPaths {
   }
 
   private failedAt(path: string): number {
-    return this.failedStarts.get(path) ?? -Infinity;
+    return this.failedStarts.get(path)?.at ?? -Infinity;
   }
 
   private now(): number {

@@ -4519,13 +4519,48 @@ describe("a stream whose content does not load on its path", () => {
   test("starts on each of its other paths in turn, and on none twice in a row", async () => {
     const loadFails = new Set(["direct", "wg:a", "wg:b"]);
     const fake = supervisor([direct, vpn, other], { loadFails });
-    expect(await starts(fake, 4)).toEqual(["direct", "wg:a", "wg:b", "direct"]);
+    // Its content loads on none of them, as when its broadcast is off: it stays where it is.
+    expect(await starts(fake, 4)).toEqual(["direct", "wg:a", "wg:b", "wg:b"]);
     expect(fake.instance.view().message).toContain("failed to load content");
-    // It plays from the first path where its content loads.
     loadFails.delete("wg:b");
-    expect(await starts(fake, 2)).toEqual(["wg:a", "wg:b"]);
+    expect(await starts(fake, 1)).toEqual(["wg:b"]);
     expect(fake.instance.path).toBe("wg:b");
     expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play`]);
+  });
+
+  test("starts again on a path where its content did not load once it played there since", async () => {
+    const loadFails = new Set(["direct"]);
+    const video = { on: true };
+    const failSessions = { on: false };
+    const handover = { value: "delivers" as "delivers" | "stops" };
+    const created = [engine, own(2), own(3)];
+    const fake = supervisor([direct, vpn], { loadFails, video, failSessions, created, handover });
+    // Its content does not load on the direct path, for a moment: it starts on the VPN.
+    expect(await starts(fake, 2)).toEqual(["direct", "wg:a"]);
+    loadFails.delete("direct");
+    await fake.instance.tick();
+    expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a" });
+    // It stalls there, and the ladder's fourth step moves it to the direct path, where it plays.
+    video.on = false;
+    for (let step = 0; step < 4; step += 1) {
+      fake.clock.now += settings.startupGraceMs + 1000;
+      await fake.instance.tick();
+    }
+    video.on = true;
+    fake.clock.now += 1000;
+    await fake.instance.tick();
+    expect(fake.instance.view()).toMatchObject({ state: "playing", path: "direct" });
+    // Its engine stops answering for a moment: restarting the pipeline fails, so the stream starts again.
+    video.on = false;
+    handover.value = "stops";
+    failSessions.on = true;
+    fake.clock.now += settings.startupGraceMs + 1000;
+    await fake.instance.tick();
+    expect(fake.instance.view().message).toBe("restart pipeline failed: engine died");
+    failSessions.on = false;
+    fake.clock.now += 2000;
+    await fake.instance.tick();
+    expect(fake.instance.path).toBe("direct");
   });
 
   test("starts again on its path when its session failed some other way", async () => {

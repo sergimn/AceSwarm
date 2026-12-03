@@ -106,7 +106,7 @@ describe("the favourite path", () => {
     expect(withFavourite(null, all).forStart(null)).toBe("direct");
     // One where a session of the stream could not load its content comes after the others.
     const failed = withFavourite("wg:b", all);
-    failed.contentLoads("wg:b", false);
+    failed.failedToLoad("wg:b");
     expect(failed.forStart(null)).toBe("direct");
   });
 });
@@ -228,42 +228,69 @@ describe("a path where a session of the stream could not load its content", () =
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const start = streamPaths.forStart(remembered);
       starts.push(start);
-      streamPaths.contentLoads(start ?? "none", false);
+      streamPaths.failedToLoad(start ?? "none");
       remembered = start ?? null;
       clock.now += 90_000;
     }
-    // Once it failed on all of them, it starts again where that was longest ago.
-    expect(starts).toEqual(["direct", "wg:a", "wg:b", "direct", "wg:a"]);
+    // Its content loads on none of them: it stays where it is, until the first of them is free again.
+    expect(starts).toEqual(["direct", "wg:a", "wg:b", "wg:b", "wg:b"]);
+    clock.now = FAILED_START_HOLD_MS;
+    expect(streamPaths.forStart("wg:b")).toBe("direct");
   });
 
   it("is chosen again once FAILED_START_HOLD_MS passed", () => {
     const { clock, streamPaths } = onClock();
-    streamPaths.contentLoads("direct", false);
+    streamPaths.failedToLoad("direct");
     clock.now = FAILED_START_HOLD_MS - 1;
     expect(streamPaths.forStart("direct")).toBe("wg:a");
     clock.now = FAILED_START_HOLD_MS;
     expect(streamPaths.forStart("direct")).toBe("direct");
   });
 
-  it("is chosen like any other again once a session of the stream opened there", () => {
+  it("is chosen like any other again once the stream played there", () => {
     const { streamPaths } = onClock();
-    streamPaths.contentLoads("direct", false);
-    streamPaths.contentLoads("direct", true);
+    streamPaths.failedToLoad("direct");
+    streamPaths.rememberHealth("direct", { state: "starting", healthy: false, reason: "waiting for video" });
+    expect(streamPaths.forStart("direct")).toBe("wg:a");
+    streamPaths.rememberHealth("direct", { state: "playing", healthy: true, reason: "receiving video" });
     expect(streamPaths.forStart("direct")).toBe("direct");
   });
 
   it("counts only the paths that are up: with every other one down, it is chosen again", () => {
     const { streamPaths } = onClock([path("direct", 1), path("wg:a", 0.9, false)]);
-    streamPaths.contentLoads("direct", false);
+    streamPaths.failedToLoad("direct");
     expect(streamPaths.forStart("direct")).toBe("direct");
+    // Also when the stream's last path is down: then where that was longest ago.
+    const { clock, streamPaths: three } = onClock([path("direct", 1), path("wg:a", 0.9), path("wg:b", 0.85, false)]);
+    three.failedToLoad("direct");
+    clock.now = 1000;
+    three.failedToLoad("wg:a");
+    expect(three.forStart("wg:b")).toBe("direct");
   });
 
-  it("ranks lower for the stream: among its standby candidates, and as the target of a path switch", () => {
+  it("ranks lower for the stream once it plays elsewhere: among its standby candidates, and as the target of a path switch", () => {
     const { streamPaths } = onClock();
     expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a", "wg:b"]);
     expect(streamPaths.switchTarget("direct")).toBe("wg:a");
-    streamPaths.contentLoads("wg:a", false);
+    streamPaths.failedToLoad("wg:a");
+    expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:a", "wg:b"]);
+    streamPaths.rememberHealth("direct", { state: "playing", healthy: true, reason: "receiving video" });
     expect(streamPaths.standbyCandidates("direct")).toEqual(["wg:b", "wg:a"]);
     expect(streamPaths.switchTarget("direct")).toBe("wg:b");
+  });
+
+  it("counts nothing against a path while the stream's content loads on none, as when its broadcast is off", () => {
+    const { streamPaths } = onClock();
+    for (const id of ["direct", "wg:a", "wg:b"]) {
+      streamPaths.failedToLoad(id);
+    }
+    const memory = (streamPaths as unknown as { memory: Map<string, number> }).memory;
+    expect(memory.size).toBe(0);
+    // It plays on the direct path again: the other two count, once.
+    const playing: Health = { state: "playing", healthy: true, reason: "receiving video" };
+    streamPaths.rememberHealth("direct", playing);
+    streamPaths.rememberHealth("direct", playing);
+    expect(memory.get("wg:a")).toBeCloseTo(0.25);
+    expect(memory.get("wg:b")).toBeCloseTo(0.25);
   });
 });
