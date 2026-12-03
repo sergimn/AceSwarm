@@ -341,6 +341,19 @@ export function engineExec(engine: string, ...command: string[]): string {
 }
 
 /**
+ * Asks an engine whether it is connected to the Internet (`get_network_connection_status`), from
+ * inside its container. The engine finds out at each call: it tries a connection to a few large
+ * websites through its network path, 2 s each, so one that reaches none answers after about 8 s.
+ */
+export function engineSaysConnected(engine: string): boolean {
+  const url = "http://127.0.0.1:6878/server/api?api_version=3&method=get_network_connection_status";
+  const answer = engineExec(engine, "wget", "-T", "30", "-qO-", url);
+  const connected = (JSON.parse(answer) as { result?: { connected?: unknown } }).result?.connected;
+  expect(typeof connected, answer).toBe("boolean");
+  return connected === true;
+}
+
+/**
  * `compose`, without blocking: the spec's own polling (of a playlist, say) goes on while it runs.
  * `compose` blocks the whole worker until the command exits.
  */
