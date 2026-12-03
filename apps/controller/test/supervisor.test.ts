@@ -2661,6 +2661,12 @@ async function pathSwitches(fake: { metrics: ControllerMetrics }): Promise<unkno
   return values.map(({ labels, value }) => ({ ...labels, value }));
 }
 
+/** The starts that the stream's standbys made, as the metrics count them; `all` keeps the ones still at zero. */
+async function standbyStarts(fake: { metrics: ControllerMetrics }, all = false): Promise<unknown[]> {
+  const { values } = await fake.metrics.standbyStarts.get();
+  return values.filter(({ value }) => all || value > 0).map(({ labels, value }) => ({ ...labels, value }));
+}
+
 /** The engine shared by the streams on `path`. */
 function sharedOn(path: string, id: number): EngineHandle {
   const ip = `172.31.250.${String(id)}`;
@@ -3256,6 +3262,12 @@ describe("hot standby on the other paths", () => {
 
       test("starts from a standby on a lower path only once it is stable, while the better one warms up", async () => {
         const fake = await racing();
+        // From zero on every path, so that the first start on one shows as an increase.
+        expect(await standbyStarts(fake, true)).toEqual(
+          ["direct", "wg:a", "wg:b"].flatMap((path) =>
+            ["best", "stable"].map((choice) => ({ stream: "s1", path, choice, value: 0 })),
+          ),
+        );
         // The lower path delivers first, but the stream would stay there: it waits for the better
         // path, or until the lower one has delivered steadily for a while.
         await observeFor(fake, DEFAULT_STANDBY_SETTINGS.favouriteAfterMs / 1000 - 5);
@@ -3274,6 +3286,7 @@ describe("hot standby on the other paths", () => {
           { path: "wg:a", engine: { name: standbyEngine.name } },
         ]);
         expect(await pathSwitches(fake)).toEqual([]);
+        expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:b", choice: "stable", value: 1 }]);
         fake.open();
         await settle();
       });
@@ -3293,6 +3306,7 @@ describe("hot standby on the other paths", () => {
           { path: "direct", engine: { name: main.name } },
           { path: "wg:b", state: "hot", engine: { name: lower.name } },
         ]);
+        expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
         fake.open();
         await settle();
       });
@@ -3361,12 +3375,14 @@ describe("hot standby on the other paths", () => {
       await fake.instance.tick();
       expect(fake.handovers).toEqual([play(standbyEngine)]);
       expect(fake.instance.path).toBe("direct");
+      expect(await standbyStarts(fake)).toEqual([]);
 
       fake.clock.now = arrival;
       await fake.instance.tick();
       expect(fake.instance.path).toBe("wg:a");
       expect(fake.instance.view()).toMatchObject({ engine: { name: standbyEngine.name }, recoveries: 0 });
       expect(await pathSwitches(fake)).toEqual([]);
+      expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
     });
 
     test("a failover of a stream that never played is a path switch, also when its video arrives late", async () => {
@@ -3397,6 +3413,7 @@ describe("hot standby on the other paths", () => {
       await fake.instance.tick();
       expect(fake.instance.path).toBe("wg:a");
       expect(await pathSwitches(fake)).toEqual([{ stream: "s1", from: "direct", to: "wg:a", value: 1 }]);
+      expect(await standbyStarts(fake)).toEqual([]);
     });
 
     test("shows its recovery step again when a start from a standby during it brings no video", async () => {

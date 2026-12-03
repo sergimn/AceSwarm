@@ -4,6 +4,7 @@ import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import { lastSignOfVideo } from "./health.ts";
+import type { ControllerMetrics } from "./metrics.ts";
 import type { RecoverySteps } from "./recovery-steps.ts";
 import type { OpenSession } from "./standby-engine.ts";
 import { StartRace } from "./start-race.ts";
@@ -17,6 +18,8 @@ const HOT_HANDOVER_TIMEOUT_MS = 30_000;
 const FRESH_MARGIN_MS = 4000;
 /** A stream keeps standbys only while it played within this long, or started within it and never played. */
 const STANDBY_ACTIVE_MS = 10 * 60_000;
+/** Why a standby could start a stream, for `ControllerMetrics.standbyStarts`: see `StreamStandbys.takeHot`. */
+const START_CHOICES = ["best", "stable"] as const;
 
 /** Where a stream plays from right now, and what it shows, as its supervisor knows it. */
 export interface PlayingStream {
@@ -31,6 +34,7 @@ export interface PlayingStream {
 /** What `StreamFailover` needs from the stream's supervisor. */
 export interface StreamFailoverHost {
   logger: Logger;
+  metrics: ControllerMetrics;
   settings: { handoverTimeoutMs: number; tickMs: number };
   now: () => number;
   sleep: (ms: number) => Promise<void>;
@@ -70,11 +74,11 @@ export class StreamFailover {
   /** The stream's start while its own session opens, which its standbys race (see `openRacing`). */
   private race: StartRace | undefined;
   /**
-   * The session of the standby that the stream's last handover went to, when that was a start (see
-   * `startFrom`): video from it that arrives after the handover gave up is a start too, not a path
-   * switch (see `finishLateMoves`).
+   * The standby that the stream's last handover went to, when that was a start (see `startFrom`):
+   * video from it that arrives after the handover gave up is a start too, not a path switch (see
+   * `finishLateMoves`).
    */
-  private startHandover: string | undefined;
+  private startHandover: TakenStandby | undefined;
 
   constructor(engines: StreamEngines, paths: StreamPaths, host: StreamFailoverHost) {
     this.engines = engines;
@@ -234,12 +238,21 @@ export class StreamFailover {
       this.lastVideoAt = Math.max(this.lastVideoAt ?? 0, Date.parse(pipeline.lastFrameAt));
     }
     this.startedAt ??= now;
+    const candidates = paths.standbyCandidates(current);
+    if (this.lastVideoAt === undefined) {
+      // From zero, so that the first start a standby makes on a path shows as an increase.
+      for (const path of candidates) {
+        for (const choice of START_CHOICES) {
+          this.host.metrics.standbyStarts.inc(this.startLabels(path, choice), 0);
+        }
+      }
+    }
     await this.engines.standbys.maintain({
       enabled: this.host.enabled(),
       sharing: this.host.sharing(),
       known,
       current,
-      candidates: paths.standbyCandidates(current),
+      candidates,
       favourite: this.favourite(current),
       usable: (path) => paths.allowed(path) && paths.exists(path),
       up: (path) => !paths.isDown(path),
@@ -366,7 +379,7 @@ export class StreamFailover {
     start?: { opening: Promise<EngineSession> | undefined },
   ): Promise<void> {
     const { path, session } = this.host.playing();
-    this.startHandover = start === undefined ? undefined : standby.session.playbackUrl;
+    this.startHandover = start === undefined ? undefined : standby;
     this.host.setState(state, `${reason}; moving from ${path ?? "none"} to ${standby.path}`);
     const { handoverTimeoutMs, tickMs } = this.host.settings;
     const timeoutMs = standby.hot ? Math.min(handoverTimeoutMs, HOT_HANDOVER_TIMEOUT_MS) : handoverTimeoutMs;
@@ -378,8 +391,22 @@ export class StreamFailover {
       standby,
       start,
       handover: { timeoutMs, pollMs: Math.min(tickMs, 1000), now, sleep, starting: steps.handingOver },
-      commit: async (moved, to) => this.host.commit(moved, to, start === undefined),
+      commit: async (moved, to) => {
+        if (start !== undefined) {
+          this.countStart(standby);
+        }
+        await this.host.commit(moved, to, start === undefined);
+      },
     });
+  }
+
+  /** Counts a start that `standby` made (see `startFrom`), by why it could. */
+  private countStart(standby: TakenStandby): void {
+    this.host.metrics.standbyStarts.inc(this.startLabels(standby.path, standby.lower === true ? "stable" : "best"));
+  }
+
+  private startLabels(path: string, choice: (typeof START_CHOICES)[number]): Record<string, string> {
+    return { stream: this.engines.streamId, path, choice };
   }
 
   /**
@@ -400,7 +427,14 @@ export class StreamFailover {
           session,
           pipeline,
           // Late video of a start from a standby (see `startFrom`) is no path switch either.
-          commit: async (moved, to) => this.host.commit(moved, to, moved.session.playbackUrl !== this.startHandover),
+          commit: async (moved, to) => {
+            const start = this.startHandover;
+            const late = moved.session.playbackUrl === start?.session.playbackUrl;
+            if (late) {
+              this.countStart(start);
+            }
+            await this.host.commit(moved, to, !late);
+          },
         }))
       );
     } finally {

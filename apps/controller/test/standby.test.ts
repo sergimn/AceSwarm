@@ -393,6 +393,6 @@ test("for a start, a hot standby on a lower path counts only once it is stable, 
   later.open();
   await checkFor(4);
   expect(fake.standbys.view().map(({ path, state }) => `${path} ${state}`)).toEqual(["wg:a hot", "wg:b hot"]);
-  expect(fake.standbys.takeHot(any, 0, true)?.path).toBe("wg:a");
+  expect(fake.standbys.takeHot(any, 0, true)).toMatchObject({ path: "wg:a", lower: false });
   await fake.standbys.settle();
 });

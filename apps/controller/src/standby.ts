@@ -163,7 +163,9 @@ export class StreamStandbys {
 
   /** The best standby `hasHot` accepts, taken out for a failover (or a start, with `forStart`). */
   takeHot(eligible: (path: string) => boolean, freshAfter: number, forStart = false): TakenStandby | undefined {
-    return this.take(this.hot(eligible, freshAfter, forStart));
+    const taken = this.take(this.hot(eligible, freshAfter, forStart));
+    // After the take: a standby on a better path, ready or not, which the start passed over, stays.
+    return taken && { ...taken, lower: forStart && this.rank(taken.path) > this.bestRank(eligible) };
   }
 
   /**
@@ -676,12 +678,17 @@ export class StreamStandbys {
    * has a standby, ready or not: one that is still starting may yet deliver.
    */
   private hot(eligible: (path: string) => boolean, freshAfter: number, forStart: boolean): StandbyEngine | undefined {
-    const best = Math.min(...this.standbys.keys().map((path) => (eligible(path) ? this.rank(path) : Infinity)));
+    const best = this.bestRank(eligible);
     const fits = (standby: StandbyEngine): boolean =>
       (standby.lastDataAt ?? 0) >= freshAfter &&
       eligible(standby.path) &&
       (!forStart || this.rank(standby.path) === best || standby.isStable(this.deps.settings));
     return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fits(standby)) : undefined;
+  }
+
+  /** The rank of the best path `eligible` accepts that has a standby, ready or not. */
+  private bestRank(eligible: (path: string) => boolean): number {
+    return Math.min(...this.standbys.keys().map((path) => (eligible(path) ? this.rank(path) : Infinity)));
   }
 
   /** Standbys a failover can take, best path first. */

@@ -107,5 +107,10 @@ export interface TakenStandby {
   engine: EngineHandle;
   session: EngineSession;
   hot: boolean;
+  /**
+   * Taken for a start from a lower path than the best one that had a standby, once it was stable
+   * (see `StreamStandbys.takeHot`); not for one on the best path, nor for a failover or a move.
+   */
+  lower?: boolean;
   readonly standby: StandbyEngine;
 }
