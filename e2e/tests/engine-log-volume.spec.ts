@@ -32,7 +32,7 @@ import { broadcasts } from "./mesh.ts";
 const VARIANTS = [
   { name: "default", flags: "" },
   { name: "debug-root", flags: "--log-debug 1 --log-modules root:D" },
-  { name: "verbose-355", flags: "--log-debug 355 --log-stdout-level debug" },
+  { name: "debug-355-root", flags: "--log-debug 355 --log-modules root:D" },
 ] as const;
 
 const MEASURE_MS = 8 * 60_000;
