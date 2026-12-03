@@ -64,11 +64,22 @@ interface RawStats {
   infohash?: unknown;
 }
 
-/** What `get_media_files` answers: `result` when it worked, `error` alone when it did not. */
-interface MediaFiles {
-  result?: { name?: unknown; transport_file_data?: unknown } | null;
+/**
+ * What the engine's `/server/api` answers: `result` when it worked, `error` alone when it did not.
+ * The calls used here are `get_media_files` and `get_network_connection_status`.
+ */
+interface ServerApi<T> {
+  result?: T | null;
   error?: string | { message?: string } | null;
 }
+
+/** The engine's words of a `/server/api` answer that has none of what was asked for. */
+function serverApiError(body: ServerApi<unknown>): string | undefined {
+  return typeof body.error === "string" ? body.error : body.error?.message;
+}
+
+/** What `get_media_files` answers. */
+type MediaFiles = ServerApi<{ name?: unknown; transport_file_data?: unknown }>;
 
 const INFOHASH = /^[0-9a-f]{40}$/;
 
@@ -76,11 +87,6 @@ const INFOHASH = /^[0-9a-f]{40}$/;
 function infohashOf(value: unknown): { infohash?: string } {
   const infohash = typeof value === "string" ? value.toLowerCase() : undefined;
   return infohash !== undefined && INFOHASH.test(infohash) ? { infohash } : {};
-}
-
-/** What a `get_media_files` answer says went wrong, if it says anything. */
-function mediaFilesError(body: MediaFiles): string | undefined {
-  return typeof body.error === "string" ? body.error : (body.error?.message ?? undefined);
 }
 
 function unwrap<T>(envelope: Envelope<T>, what: string): T {
@@ -170,7 +176,7 @@ export class AcestreamClient {
     const body = await this.mediaFiles(baseUrl, infohash, { dump_transport_file: "1" });
     const data = body.result?.transport_file_data;
     if (typeof data !== "string" || data.length === 0) {
-      throw new EngineError(`transport file: ${mediaFilesError(body) ?? "none in the answer"}`);
+      throw new EngineError(`transport file: ${serverApiError(body) ?? "none in the answer"}`);
     }
     return data;
   }
@@ -184,7 +190,7 @@ export class AcestreamClient {
    */
   async contentName(baseUrl: string, infohash: string): Promise<unknown> {
     const body = await this.mediaFiles(baseUrl, infohash, {});
-    const reason = mediaFilesError(body);
+    const reason = serverApiError(body);
     if (reason !== undefined || body.result === undefined || body.result === null) {
       throw new EngineError(`content name: ${reason ?? "no result in the answer"}`);
     }
@@ -194,6 +200,24 @@ export class AcestreamClient {
   private async mediaFiles(baseUrl: string, infohash: string, options: Record<string, string>): Promise<MediaFiles> {
     const query = new URLSearchParams({ api_version: "3", method: "get_media_files", infohash, ...options });
     return requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs: 20_000 });
+  }
+
+  /**
+   * Whether the engine says it is connected to the Internet (`get_network_connection_status`, a
+   * public call). The engine finds out at each call, from a connection it tries to a few large
+   * websites, 2 s each (see `EngineConnections`): one that reaches none answers after about 8 s,
+   * more when their names are slow to resolve.
+   */
+  async connected(baseUrl: string): Promise<boolean> {
+    const query = new URLSearchParams({ api_version: "3", method: "get_network_connection_status" });
+    const body = await requestJson<ServerApi<{ connected?: unknown }>>(`${baseUrl}/server/api?${query.toString()}`, {
+      timeoutMs: 20_000,
+    });
+    const connected = body.result?.connected;
+    if (typeof connected !== "boolean") {
+      throw new EngineError(`connection status: ${serverApiError(body) ?? "none in the answer"}`);
+    }
+    return connected;
   }
 
   async stopSession(commandUrl: string): Promise<void> {

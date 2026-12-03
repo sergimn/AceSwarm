@@ -130,7 +130,9 @@ const directLookup: { rule?: string[] | undefined } = {};
  * broadcasts, the tracker and the gateway's probe target are on it. So the direct path keeps its
  * peers and its probe score, and an engine on it still can't load a content it doesn't have yet.
  * A WireGuard path keeps everything: its packets go to the WireGuard server's runner, on the mesh,
- * and they are UDP. So is DNS, which still answers on the direct path.
+ * and they are UDP. So is DNS, which still answers on the direct path. It blocks more than the
+ * lookup, though: the web too, so engines on the direct path say they are not connected to the
+ * Internet (path-start.spec.ts checks that), as they would not if only the lookup's servers were.
  */
 export function setDirectLookupBlocked(blocked: boolean): void {
   if (directLookup.rule === undefined) {

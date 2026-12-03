@@ -196,3 +196,48 @@ describe("AcestreamClient.startSessionFromFile", () => {
     );
   });
 });
+
+describe("AcestreamClient.connected", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks get_network_connection_status and says what the engine answered", async () => {
+    const asked: string[] = [];
+    let connected = true;
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(Response.json({ result: { connected } }));
+    });
+    await expect(new AcestreamClient().connected("http://engine:6878")).resolves.toBe(true);
+    connected = false;
+    await expect(new AcestreamClient().connected("http://engine:6878")).resolves.toBe(false);
+    const url = new URL(asked[0] ?? "");
+    expect(`${url.origin}${url.pathname}`).toBe("http://engine:6878/server/api");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      api_version: "3",
+      method: "get_network_connection_status",
+    });
+  });
+
+  it("fails with the engine's words when it gives an error", async () => {
+    answer({ error: { code: 0, message: "unknown method" } });
+    await expect(new AcestreamClient().connected("http://engine:6878")).rejects.toThrow(
+      "connection status: unknown method",
+    );
+    answer({ error: "unknown method" });
+    await expect(new AcestreamClient().connected("http://engine:6878")).rejects.toThrow(
+      "connection status: unknown method",
+    );
+  });
+
+  it.each([{ result: {} }, { result: { connected: "yes" } }, { result: { connected: 1 } }, { result: null }])(
+    "fails on an answer with no yes or no in it: %j",
+    async (body) => {
+      answer(body);
+      await expect(new AcestreamClient().connected("http://engine:6878")).rejects.toThrow(
+        "connection status: none in the answer",
+      );
+    },
+  );
+});
