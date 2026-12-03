@@ -2662,8 +2662,8 @@ async function pathSwitches(fake: { metrics: ControllerMetrics }): Promise<unkno
 }
 
 /** The starts that the stream's standbys made, as the metrics count them; `all` keeps the ones still at zero. */
-async function standbyStarts(fake: { metrics: ControllerMetrics }, all = false): Promise<unknown[]> {
-  const { values } = await fake.metrics.standbyStarts.get();
+async function startsFromStandby(fake: { metrics: ControllerMetrics }, all = false): Promise<unknown[]> {
+  const { values } = await fake.metrics.startsFromStandby.get();
   return values.filter(({ value }) => all || value > 0).map(({ labels, value }) => ({ ...labels, value }));
 }
 
@@ -2775,6 +2775,8 @@ describe("hot standby on the other paths", () => {
     fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("wg:a");
+    // A failover, not a start.
+    expect(await startsFromStandby(fake)).toEqual([]);
     expect(fake.instance.view()).toMatchObject({ engine: { name: standbyEngine.name, shared: false }, recoveries: 1 });
     expect(fake.real.active).toBe(play(standbyEngine));
     expect(fake.creates()).toBe(2);
@@ -3263,7 +3265,7 @@ describe("hot standby on the other paths", () => {
       test("starts from a standby on a lower path only once it is stable, while the better one warms up", async () => {
         const fake = await racing();
         // From zero on every path, so that the first start on one shows as an increase.
-        expect(await standbyStarts(fake, true)).toEqual(
+        expect(await startsFromStandby(fake, true)).toEqual(
           ["direct", "wg:a", "wg:b"].flatMap((path) =>
             ["best", "stable"].map((choice) => ({ stream: "s1", path, choice, value: 0 })),
           ),
@@ -3286,7 +3288,7 @@ describe("hot standby on the other paths", () => {
           { path: "wg:a", engine: { name: standbyEngine.name } },
         ]);
         expect(await pathSwitches(fake)).toEqual([]);
-        expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:b", choice: "stable", value: 1 }]);
+        expect(await startsFromStandby(fake)).toEqual([{ stream: "s1", path: "wg:b", choice: "stable", value: 1 }]);
         fake.open();
         await settle();
       });
@@ -3306,7 +3308,7 @@ describe("hot standby on the other paths", () => {
           { path: "direct", engine: { name: main.name } },
           { path: "wg:b", state: "hot", engine: { name: lower.name } },
         ]);
-        expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
+        expect(await startsFromStandby(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
         fake.open();
         await settle();
       });
@@ -3375,14 +3377,51 @@ describe("hot standby on the other paths", () => {
       await fake.instance.tick();
       expect(fake.handovers).toEqual([play(standbyEngine)]);
       expect(fake.instance.path).toBe("direct");
-      expect(await standbyStarts(fake)).toEqual([]);
+      expect(await startsFromStandby(fake)).toEqual([]);
 
       fake.clock.now = arrival;
       await fake.instance.tick();
       expect(fake.instance.path).toBe("wg:a");
       expect(fake.instance.view()).toMatchObject({ engine: { name: standbyEngine.name }, recoveries: 0 });
       expect(await pathSwitches(fake)).toEqual([]);
-      expect(await standbyStarts(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
+      expect(await startsFromStandby(fake)).toEqual([{ stream: "s1", path: "wg:a", choice: "best", value: 1 }]);
+    });
+
+    test("video of a start's standby that arrives after the stream played from its own session is a path switch", async () => {
+      const sources = new Set<string>();
+      const standbyData = new Set<string>();
+      const arrives = new Map<string, number>();
+      const policy = { baseDelayMs: 600_000, maxDelayMs: 600_000 };
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine],
+        sources,
+        standbyData,
+        arrives,
+        hotStandby: { on: true },
+        standby: { policy },
+      });
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      // Its own session opened and brings no video; its standby is hot, but no video comes of the
+      // handover in time.
+      standbyData.add(play(standbyEngine));
+      await fake.instance.tick();
+      expect(fake.handovers).toEqual([play(standbyEngine)]);
+      expect(fake.instance.path).toBe("direct");
+
+      // Then its own session delivers. The transcoder plays from it, and still waits for the
+      // standby's video, as it does for a while after the handover gave up.
+      sources.add(play(main));
+      Object.assign(fake.real, { active: play(main), pending: play(standbyEngine), since: fake.clock.now });
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "direct" });
+      arrives.set(play(standbyEngine), fake.clock.now + 5000);
+      fake.clock.now += 5000;
+      await fake.instance.tick();
+      expect(fake.instance.path).toBe("wg:a");
+      expect(await pathSwitches(fake)).toEqual([{ stream: "s1", from: "direct", to: "wg:a", value: 1 }]);
+      expect(await startsFromStandby(fake)).toEqual([]);
     });
 
     test("a failover of a stream that never played is a path switch, also when its video arrives late", async () => {
@@ -3413,7 +3452,7 @@ describe("hot standby on the other paths", () => {
       await fake.instance.tick();
       expect(fake.instance.path).toBe("wg:a");
       expect(await pathSwitches(fake)).toEqual([{ stream: "s1", from: "direct", to: "wg:a", value: 1 }]);
-      expect(await standbyStarts(fake)).toEqual([]);
+      expect(await startsFromStandby(fake)).toEqual([]);
     });
 
     test("shows its recovery step again when a start from a standby during it brings no video", async () => {
@@ -3972,6 +4011,8 @@ describe("hot standby on the other paths", () => {
       favourite.path = "wg:a";
       await checkFor(fake, 1);
       expect(fake.instance.path).toBe("wg:a");
+      // A move, not a start.
+      expect(await startsFromStandby(fake)).toEqual([]);
     });
 
     test("counts the 20 s again from when a standby that stopped getting data is hot again", async () => {

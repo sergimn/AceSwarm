@@ -18,7 +18,7 @@ const HOT_HANDOVER_TIMEOUT_MS = 30_000;
 const FRESH_MARGIN_MS = 4000;
 /** A stream keeps standbys only while it played within this long, or started within it and never played. */
 const STANDBY_ACTIVE_MS = 10 * 60_000;
-/** Why a standby could start a stream, for `ControllerMetrics.standbyStarts`: see `StreamStandbys.takeHot`. */
+/** Why a standby could start a stream, for `ControllerMetrics.startsFromStandby`: see `StreamStandbys.takeHot`. */
 const START_CHOICES = ["best", "stable"] as const;
 
 /** Where a stream plays from right now, and what it shows, as its supervisor knows it. */
@@ -76,7 +76,7 @@ export class StreamFailover {
   /**
    * The standby that the stream's last handover went to, when that was a start (see `startFrom`):
    * video from it that arrives after the handover gave up is a start too, not a path switch (see
-   * `finishLateMoves`).
+   * `finishLateMoves`), unless the stream got video from another source meanwhile.
    */
   private startHandover: TakenStandby | undefined;
 
@@ -236,14 +236,20 @@ export class StreamFailover {
     const now = this.host.now();
     if (pipeline?.lastFrameAt !== null && pipeline?.lastFrameAt !== undefined) {
       this.lastVideoAt = Math.max(this.lastVideoAt ?? 0, Date.parse(pipeline.lastFrameAt));
+      // Video from another source than the standby a start gave up on: should that standby's video
+      // still arrive, the stream switches paths (see `finishLateMoves`).
+      if (pipeline.source !== this.startHandover?.session.playbackUrl) {
+        this.startHandover = undefined;
+      }
     }
     this.startedAt ??= now;
     const candidates = paths.standbyCandidates(current);
     if (this.lastVideoAt === undefined) {
-      // From zero, so that the first start a standby makes on a path shows as an increase.
+      // From zero, so that a start after Prometheus scraped the zero shows as an increase (the
+      // first check comes right as the stream starts, and a standby only seconds later).
       for (const path of candidates) {
         for (const choice of START_CHOICES) {
-          this.host.metrics.standbyStarts.inc(this.startLabels(path, choice), 0);
+          this.host.metrics.startsFromStandby.inc(this.startLabels(path, choice), 0);
         }
       }
     }
@@ -402,7 +408,7 @@ export class StreamFailover {
 
   /** Counts a start that `standby` made (see `startFrom`), by why it could. */
   private countStart(standby: TakenStandby): void {
-    this.host.metrics.standbyStarts.inc(this.startLabels(standby.path, standby.lower === true ? "stable" : "best"));
+    this.host.metrics.startsFromStandby.inc(this.startLabels(standby.path, standby.lower === true ? "stable" : "best"));
   }
 
   private startLabels(path: string, choice: (typeof START_CHOICES)[number]): Record<string, string> {

@@ -89,9 +89,9 @@ test("the overview's starts won by a standby count the controller's starts by pa
   const panel = dashboard("aceswarm.json").panels.find(({ title }) => title === "Starts won by a standby per hour");
   const asked = panel?.targets?.map(({ expr }) => expr) ?? [];
   expect(asked).toEqual([
-    'sum by (path, choice) (increase(aceswarm_stream_standby_starts_total{stream=~"$stream"}[1h])) > 0',
+    'sum by (path, choice) (increase(aceswarm_stream_starts_from_standby_total{stream=~"$stream"}[1h])) > 0',
   ]);
-  expect(controllerMetrics()).toContain("aceswarm_stream_standby_starts_total");
+  expect(controllerMetrics()).toContain("aceswarm_stream_starts_from_standby_total");
 });
 
 test("the per-stream dashboard only asks for metrics the controller exports", () => {

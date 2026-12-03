@@ -2929,7 +2929,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (path, choice) (increase(aceswarm_stream_standby_starts_total{stream=~\"$stream\"}[1h])) > 0",
+          "expr": "sum by (path, choice) (increase(aceswarm_stream_starts_from_standby_total{stream=~\"$stream\"}[1h])) > 0",
           "range": true,
           "instant": false,
           "legendFormat": "{{path}} ({{choice}})",
