@@ -9,6 +9,8 @@ import {
   docker,
   engineContainers,
   engineExec,
+  engineSaysConnected,
+  metricValue,
   resetStack,
   stackUp,
   waitForPlaying,
@@ -19,7 +21,9 @@ import { broadcasts, type Broadcast } from "./mesh.ts";
  * The goal of the arm64 work: the Android engine (arm64, the Raspberry Pi's engine) keeps its stream
  * cache in a folder under ENGINE_CACHE_DIR, as the x86_64 engine does in disk-cache.spec.ts, and it
  * does that for two streams at once. It only runs on the arm64 runner of the E2E workflow, and checks
- * that the arm64 engine does that. The x86_64 runs skip it. See engine/arm64-shim.py.
+ * that the arm64 engine does that. The x86_64 runs skip it. See engine/arm64-shim.py. While its
+ * streams play, it also checks what the arm64 engine says on whether it is connected to the
+ * Internet, which path-start.spec.ts checks for the x86_64 engine.
  */
 test.skip(process.arch !== "arm64", "the arm64 engine only: the arm64 leg of the E2E workflow runs this");
 test.describe.configure({ mode: "serial" });
@@ -82,7 +86,10 @@ function engineCommandLines(engine: string): string {
 
 /** The engine's log, stdout and stderr both (the shim writes to stderr). */
 function engineLog(engine: string): string {
-  return execFileSync("sh", ["-c", 'docker logs "$1" 2>&1', "sh", engine], { encoding: "utf8" });
+  return execFileSync("sh", ["-c", 'docker logs "$1" 2>&1', "sh", engine], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
 }
 
 /** The engine's memory in bytes, as the controller reports it for the stream. */
@@ -221,4 +228,30 @@ test("a second stream on the arm64 engine gets an engine and a folder of its own
   // Both streams play.
   await waitForPlaying(request, run.firstId);
   await waitForPlaying(request, second.id);
+});
+
+test("the arm64 engine says it is not connected to the Internet, since its C library finds no name, and the controller exports that", async ({
+  request,
+}) => {
+  const [engine] = engineContainers(run.firstId);
+  expect(engine).toBeDefined();
+  // The engine's check connects straight to the names of a few large websites, so it looks them up
+  // through its C library. That is an Android one, which asks Android's network service for names
+  // through a library the image doesn't have (libnetd_client.so), and finds none. So the arm64
+  // engine says it is not connected wherever it runs, while the x86_64 one says it is
+  // (path-start.spec.ts). Should that change, this fails, and the arm64 engine gets the checks of
+  // the x86_64 one.
+  expect(engineSaysConnected(engine!)).toBe(false);
+  // It logs why, for each website. Should it log something else, the end of its log says what.
+  const log = engineLog(engine!);
+  const failed = log.split("\n").filter((line) => line.includes("check_connection: failed"));
+  expect(failed.length, log.slice(-4000)).toBeGreaterThan(0);
+  for (const line of failed) {
+    expect(line, log.slice(-4000)).toContain("No address associated with hostname");
+  }
+  // The controller exports what the engine says, and asks every engine once a minute.
+  const labels = `stream="${run.firstId}",engine="[^"]+",role="playing",path="direct"`;
+  const connected = async (): Promise<number | undefined> =>
+    metricValue(await (await request.get("/metrics")).text(), "aceswarm_engine_connected", labels);
+  await expect.poll(connected, { timeout: 120_000 }).toBe(0);
 });

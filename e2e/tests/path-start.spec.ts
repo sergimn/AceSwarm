@@ -4,6 +4,7 @@ import {
   addStream,
   docker,
   engineContainers,
+  engineSaysConnected,
   metricValue,
   resetStack,
   snapshot,
@@ -139,6 +140,22 @@ async function counted(request: APIRequestContext, name: string, labels: string)
 }
 
 /**
+ * Whether the engine a stream plays from on this path says it is connected to the Internet, as the
+ * controller exports it: 1 or 0, undefined before the engine first answered. The controller asks
+ * every engine once a minute.
+ */
+async function engineConnected(
+  request: APIRequestContext,
+  streamId: string,
+  path: string,
+): Promise<number | undefined> {
+  const response = await request.get("/metrics");
+  expect(response.ok()).toBe(true);
+  const labels = `stream="${streamId}",engine="[^"]+",role="playing",path="${path}"`;
+  return metricValue(await response.text(), "aceswarm_engine_connected", labels);
+}
+
+/**
  * How many tries to open a session on the direct path ended so, for what: `result` is opened or
  * load-failed ("failed to load content"), `by` stream (a stream's start), standby or canary, `via`
  * id (the stream's identifier, which the engine looks up) or kept-file (its kept transport file).
@@ -234,11 +251,16 @@ test("plays a stream on the direct path, with a WireGuard path up beside it", as
 test("a new stream cannot load its content on the direct path while its lookup is blocked, and starts from its standby on the VPN", async ({
   request,
 }) => {
-  test.setTimeout(600_000);
+  // Two minutes more than the new stream needs: the engine's first answer on whether it is
+  // connected can take that long.
+  test.setTimeout(720_000);
   const added = run.broadcasts[1]!;
   run.recoveries = (await waitForSteadyPlaying(request, run.playingId)).recoveries;
   const loadFailures = await directOpens(request, "load-failed", "stream");
   run.canary = await directCanary(request);
+  // Before the block, the engine on the direct path says it is connected to the Internet: it
+  // reaches the large websites it tries.
+  await expect.poll(() => engineConnected(request, run.playingId, "direct"), { timeout: 120_000 }).toBe(1);
 
   const announced = {
     self: await lastAnnounce(added.infohash, MESH.self),
@@ -306,6 +328,27 @@ test("the stream that played on the direct path before the block plays on there,
   expect(direct?.up).toBe(true);
   // A stream that plays on opens no session, so nothing says that the path starts streams again.
   expect(direct?.startHealth).not.toBe("ok");
+});
+
+test("the engine on the direct path says it is not connected to the Internet during the block, and the VPN's engine says it is", async ({
+  request,
+}) => {
+  // The engine asks large websites (Google, Wikipedia, Amazon, Microsoft) on port 443, and the block
+  // drops every TCP connection from the direct path to outside the mesh, theirs too. A block of
+  // Acestream's lookup servers alone would leave the engine connected.
+  await expect.poll(() => engineConnected(request, run.playingId, "direct"), { timeout: 120_000 }).toBe(0);
+  await expect.poll(() => engineConnected(request, run.vpnId, VPN_PATH), { timeout: 120_000 }).toBe(1);
+  // Asked at this moment: the engine tries the websites at each call.
+  const [engine] = engineContainers(run.playingId);
+  expect(engine).toBeDefined();
+  const asked = Date.now();
+  expect(engineSaysConnected(engine!)).toBe(false);
+  test.info().annotations.push({
+    type: "engine on the blocked direct path",
+    description: `said it is not connected after ${String(Date.now() - asked)} ms`,
+  });
+  // It plays on all the same: its peers are on the mesh.
+  expect((await waitForSteadyPlaying(request, run.playingId)).path).toBe("direct");
 });
 
 test("a canary engine can't load the VPN stream's content on the direct path either, so the path can't start streams", async ({
@@ -450,4 +493,10 @@ test("once the lookup works again, the canary's next check opens a session on th
   const playing = await waitForSteadyPlaying(request, run.playingId);
   expect(playing.path).toBe("direct");
   expect(playing.recoveries).toBe(run.recoveries);
+});
+
+test("once the block is lifted, the engine on the direct path says it is connected to the Internet again", async ({
+  request,
+}) => {
+  await expect.poll(() => engineConnected(request, run.playingId, "direct"), { timeout: 120_000 }).toBe(1);
 });
