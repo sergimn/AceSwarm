@@ -74,7 +74,7 @@ curl -L -m 90 -o /dev/null -w '%{size_download}\n' "<playback_url>"
 curl -s "<command_url>?method=stop"
 ```
 
-- **Content ID or infohash.** Both are 40 hex characters, and they are not interchangeable: `id=` takes a content ID, `infohash=` an infohash. The wrong one answers "failed to load content" in about 2 s, so try the other before you call a stream dead. AceSwarm does the same for a bare value: content ID first, then infohash.
+- **Content ID or infohash.** Both are 40 hex characters, and they are not interchangeable: `id=` takes a content ID, `infohash=` an infohash. The wrong one answers "failed to load content" in about 2 s, so try the other before you call a stream dead. AceSwarm does the same for a bare value: content ID first, then infohash. Once a stream has played, it keeps to the kind that worked when the engine can't load the content.
 - **`playback_url` redirects.** Without `-L` you get about 100 bytes, which looks like a dead stream.
 - **What healthy looks like.** Bytes within about 5 s, a burst of 9 to 16 MB, then 3 to 6 Mbit/s: tens of MB in 90 s. Give it the full 90 s.
 - **One reader per session** (`docs/architecture.md`). Use an engine of your own, never one that AceSwarm is playing the stream from.

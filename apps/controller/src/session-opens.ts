@@ -1,6 +1,6 @@
 import type { PathStatus, PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { EngineError, SessionRefusedError } from "./acestream.ts";
+import { EngineError, LOAD_FAILED, SessionRefusedError } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
 import { PathStartHealth, type OpenResult, type OpenVia } from "./path-start-health.ts";
@@ -34,9 +34,6 @@ export interface SessionOpensDeps {
   now?: () => number;
 }
 
-/** What an engine answers when it can't get a content's transport file, as when its lookup is blocked. */
-const LOAD_FAILED = "failed to load content";
-
 /** Engines whose loaded contents are remembered; the oldest is forgotten past this. */
 const REMEMBERED_ENGINES = 256;
 
@@ -50,7 +47,8 @@ export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
 /**
  * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
  * both kinds of id only failed to load the content when the engine said so for each of them: the
- * wrong kind is refused with the same words, quickly.
+ * wrong kind is refused with the same words, quickly. One that tried only the kind an engine took
+ * before (see `startSessionOfAnyKind`) has the one refusal to go by.
  */
 export function failedOpenResult(error: unknown): OpenResult {
   if (!(error instanceof EngineError)) {

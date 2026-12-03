@@ -1,6 +1,9 @@
 import { getstreamParameter, type AceIdKind } from "@aceswarm/shared/ace-id";
 import { HttpError, requestJson } from "@aceswarm/shared/http";
 
+/** What an engine answers when it can't get a content's transport file, as when its lookup is blocked. */
+export const LOAD_FAILED = "failed to load content";
+
 /** Error reported by the engine itself (for example "failed to load content"). */
 export class EngineError extends Error {
   constructor(message: string) {

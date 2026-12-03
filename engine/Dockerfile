@@ -10,7 +10,7 @@
 # then drops root and every capability before the engine starts. Nothing here runs at build time,
 # so the multi-arch build needs no emulation.
 
-FROM docker.io/library/busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS busybox
+FROM docker.io/library/busybox:1.38.0-musl@sha256:80e38f9a1b39188b8bdb28879178edb322a4402b081a9aedda1924609decd6f6 AS busybox
 
 FROM ghcr.io/martinbjeldbak/acestream-http-proxy:3.5.1@sha256:2679f0473013d1b73ca56c77866ab77f4fd8874012d3f7c36b43c5adf6a8bdca AS engine-amd64
 COPY --chmod=0755 engine/start-amd64.sh /usr/local/lib/aceswarm/start-engine

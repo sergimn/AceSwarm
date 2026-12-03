@@ -70,6 +70,8 @@ export interface OrchestratorDeps {
   canary?: { delayMs: number; maxWaitMs: number };
   /** Hot standbys on the other paths (see `StreamStandbys`). */
   standby?: StandbySettings;
+  /** How many standbys start at once across every stream (10 by default). */
+  standbyStartsMax?: number;
   /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
   thumbnailsOnly?: boolean;
   pathPollMs?: number;
@@ -110,10 +112,10 @@ export class Orchestrator {
   /** Engines kept after a failed move to try again on them; each is an engine more, so only a few. */
   private readonly spareSlots: MoveSlots;
   /**
-   * Standbys starting, at most two at a time across every stream: each starts an engine (or a
-   * session on a path's shared engine), and starting them all at once would load the host.
+   * Standbys starting, at most `standbyStartsMax` at a time across every stream: each starts an
+   * engine (or a session on a path's shared engine), and starting them all at once would load the host.
    */
-  private readonly standbyStarts = new MoveSlots(2);
+  private readonly standbyStarts: MoveSlots;
   private readonly standby: StandbySettings;
   /** Every try to open a session, added up into whether sessions start on each network path. */
   private readonly opens: SessionOpens;
@@ -123,6 +125,7 @@ export class Orchestrator {
   constructor(deps: OrchestratorDeps) {
     this.deps = deps;
     this.spareSlots = new MoveSlots(deps.maxKeptEngines ?? 2);
+    this.standbyStarts = new MoveSlots(deps.standbyStartsMax ?? 10);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
     this.opens = new SessionOpens({

@@ -2,10 +2,11 @@ import { Registry } from "@prometheus-io/client";
 import type { StandbySource } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, test } from "vitest";
-import type { AcestreamClient } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
+import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
+import type { SharedEngines } from "../src/shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbyContext, type StandbySettings } from "../src/standby.ts";
 
 /**
@@ -53,6 +54,21 @@ function standbysOf(settings: Partial<StandbySettings>) {
       ),
   } as unknown as TranscoderClient;
   let generation = 1;
+  /** One engine per path, whose standby sessions it lets go of. */
+  const shared = {
+    acquire: (path: string) =>
+      Promise.resolve({
+        containerId: `shared-${path}`,
+        name: `aceswarm-shared-${path}`,
+        streamId: "",
+        generation: 0,
+        ip: "172.31.251.10",
+        baseUrl: `http://shared-${path}:6878`,
+        sharedPath: path,
+      }),
+    releaseStandby: () => Promise.resolve(),
+    isCurrent: () => true,
+  } as unknown as SharedEngines;
   const standbys = new StreamStandbys({
     streamId: "s1",
     engines,
@@ -62,6 +78,7 @@ function standbysOf(settings: Partial<StandbySettings>) {
     metrics: new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] })),
     logger: createLogger("test", "silent"),
     settings: { ...DEFAULT_STANDBY_SETTINGS, ...settings },
+    shared,
     nextGeneration: () => (generation += 1),
     now: () => clock.now,
   });
@@ -238,4 +255,66 @@ test("a favourite path left out while it can't start streams is no new favourite
     await check(at("wg:fav"), 40);
     expect(created()).toBe(tried + 3);
   }
+});
+
+/** Opens sessions once `open` is called. */
+function opensLater() {
+  const { promise, resolve } = Promise.withResolvers<undefined>();
+  const openSession = async ({ baseUrl }: { baseUrl: string }): Promise<EngineSession> => {
+    await promise;
+    return { playbackUrl: `${baseUrl}/play`, statUrl: `${baseUrl}/stat`, commandUrl: `${baseUrl}/cmd` };
+  };
+  return {
+    openSession,
+    open: () => {
+      resolve(undefined);
+    },
+  };
+}
+
+/** Lets what is pending run. */
+async function flush(): Promise<void> {
+  for (let round = 0; round < 10; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+test("a stream that starts sharing engines waits until its standby engines are gone, not for its shared sessions", async () => {
+  const { standbys, context, check, removed } = standbysOf({});
+  await check(context(["wg:a"]));
+  expect(standbys.view()).toMatchObject([{ path: "wg:a", engine: { name: "aceswarm-engine-s1-2" } }]);
+
+  // Sharing is on: the standby of its own goes, and a session on the shared engine starts, which
+  // takes long to open (a path whose lookup fails, say).
+  const later = opensLater();
+  await standbys.maintain(context(["wg:a", "wg:b"], { sharing: true, openSession: later.openSession }));
+  let dropped = false;
+  const dropping = standbys.dropOwn("streams share engines now").then(() => {
+    dropped = true;
+  });
+  await flush();
+  expect(dropped).toBe(true);
+  expect(removed).toEqual(["c2"]);
+  later.open();
+  await dropping;
+  await standbys.settle();
+});
+
+test("a stream that starts sharing engines waits for a standby engine whose session opens", async () => {
+  const { standbys, context, removed } = standbysOf({});
+  const later = opensLater();
+  await standbys.maintain(context(["wg:a"], { openSession: later.openSession }));
+  // Its engine started, and its session opens.
+  await flush();
+  let dropped = false;
+  const dropping = standbys.dropOwn("streams share engines now").then(() => {
+    dropped = true;
+  });
+  await flush();
+  // It goes once its start is done.
+  expect(dropped).toBe(false);
+  expect(removed).toEqual([]);
+  later.open();
+  await dropping;
+  expect(removed).toEqual(["c2"]);
 });

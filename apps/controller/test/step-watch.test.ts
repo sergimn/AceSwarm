@@ -133,10 +133,33 @@ describe("observing a step that takes long", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(observed).toEqual([1000, 2000]);
 
-    watch.stop();
+    await watch.stop();
     clock.now = 3000;
     await vi.advanceTimersByTimeAsync(5000);
     expect(observed).toEqual([1000, 2000]);
+    finish();
+    await running;
+  });
+
+  test("a stop waits for the observation in progress, which may still change things", async () => {
+    vi.useFakeTimers();
+    const observing = latch();
+    const { clock, observed, watch, step } = watching(() => observing.promise);
+    watch.start();
+    const { running, finish } = step();
+    clock.now = 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(observed).toEqual([1000]);
+
+    let stopped = false;
+    const stopping = watch.stop().then(() => {
+      stopped = true;
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(stopped).toBe(false);
+    observing.open();
+    await stopping;
+    expect(observed).toEqual([1000]);
     finish();
     await running;
   });

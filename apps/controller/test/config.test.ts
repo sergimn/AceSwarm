@@ -155,6 +155,12 @@ describe("hot standby settings", () => {
     expect(() => loadConfig({ STANDBY_FAILOVER_SECONDS: "0" })).toThrow();
   });
 
+  it("starts up to 10 standbys at once by default, and at least one", () => {
+    expect(loadConfig({}).STANDBY_START_CONCURRENCY_MAX).toBe(10);
+    expect(loadConfig({ STANDBY_START_CONCURRENCY_MAX: "2" }).STANDBY_START_CONCURRENCY_MAX).toBe(2);
+    expect(() => loadConfig({ STANDBY_START_CONCURRENCY_MAX: "0" })).toThrow();
+  });
+
   it("moves a stream to the favourite path once it was stable there for 20 s", () => {
     expect(loadConfig({}).FAVOURITE_PATH_STABLE_SECONDS).toBe(20);
     expect(loadConfig({ FAVOURITE_PATH_STABLE_SECONDS: "45" }).FAVOURITE_PATH_STABLE_SECONDS).toBe(45);

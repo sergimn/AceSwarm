@@ -73,9 +73,18 @@ export class StreamRecord {
     });
   }
 
-  /** Takes the config the user changed (its name, say), keeping the newer last frame time. */
+  /**
+   * Takes the config the user changed (its name, say), keeping the newer last frame time and the
+   * kind of identifier the engine accepted. Only this record saves that kind, and the change may
+   * have read the store just before it did: an older kind back with a newer last frame time would
+   * leave the stream asking for a kind no engine took (see `openById`).
+   */
   update(config: StreamConfig): void {
-    this.config = { ...config, lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt) };
+    this.config = {
+      ...config,
+      aceIdKind: this.config.aceIdKind,
+      lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt),
+    };
   }
 
   /**
@@ -232,11 +241,16 @@ export class StreamRecord {
     }
   }
 
-  /** A session by the stream's identifier; remembers which kind of identifier the engine accepted. */
+  /**
+   * A session by the stream's identifier; remembers which kind of identifier the engine accepted.
+   * A stream that had video was started by an identifier of the kind saved, so an engine took it:
+   * it is not asked for the other kind when it can't load the content. One that never played has
+   * a kind only what was pasted says, if any, which an engine may refuse as the wrong one.
+   */
   private async openById(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
-    const { id, aceId, aceIdKind } = this.config;
+    const { id, aceId, aceIdKind, lastFrameAt } = this.config;
     const open = async (): ReturnType<typeof startSessionOfAnyKind> =>
-      startSessionOfAnyKind(this.deps.ace, engine.baseUrl, aceId, aceIdKind);
+      startSessionOfAnyKind(this.deps.ace, engine.baseUrl, aceId, aceIdKind, lastFrameAt !== null);
     const { session, kind } = await (this.deps.opens?.run({ stream: id, aceId, engine, by }, open) ?? open());
     if (by === "stream") {
       // It plays whatever the engine found: the infohash its kept file is replaced with, if another.
