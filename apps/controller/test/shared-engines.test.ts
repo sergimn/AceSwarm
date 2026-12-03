@@ -525,6 +525,22 @@ describe("standby sessions", () => {
     expect(shared.promote({ ...engine, containerId: "gone" }, "s2")).toBe(false);
   });
 
+  test("a stream that started from a standby elsewhere keeps the session it opened as a standby", async () => {
+    const { shared, removed, clock } = pool();
+    const engine = await shared.acquire("direct", "s1");
+    expect(shared.demote(engine, "s1")).toBe(true);
+    expect(shared.view()).toMatchObject([{ path: "direct", streams: 0, standbys: 1 }]);
+    // The engine stays for the standby, as for any other.
+    clock.now += settings.idleTimeoutMs * 2;
+    await shared.sweepIdle(true);
+    expect(removed).toEqual([]);
+    // Failing over to it later counts the stream again.
+    expect(shared.promote(engine, "s1")).toBe(true);
+    expect(shared.view()).toMatchObject([{ streams: 1, standbys: 0 }]);
+    // An engine that is gone can't keep it.
+    expect(shared.demote({ ...engine, containerId: "gone" }, "s1")).toBe(false);
+  });
+
   test("a failed move to the engine leaves the stream's standby session there", async () => {
     const { shared, removed, clock } = pool();
     const engine = await shared.acquire("wg:a", "s1", "standby");
