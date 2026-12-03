@@ -65,10 +65,10 @@ export class StreamSupervisor {
     this.deps = deps;
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
-    const { gateway } = this.engines;
     const failedToOpen = (path: string, loadFailed: boolean): void => {
       this.paths.failedToOpen(path, loadFailed);
     };
+    const { gateway } = this.engines;
     this.record = new StreamRecord(stream, { ...deps, logger: this.logger, gateway, failedToOpen });
     const { startHealth, opensFromFile } = this.record;
     const pathDeps = { ...deps, startHealth, opensFromFile, strategy: deps.settings.pathStrategy };
@@ -311,7 +311,8 @@ export class StreamSupervisor {
   };
 
   private playing(): PlayingStream {
-    return { engine: this.engine, session: this.session, pipeline: this.pipeline, path: this.stream.path };
+    const { engine, session, pipeline, state, message } = this;
+    return { engine, session, pipeline, path: this.stream.path, state, message };
   }
 
   /** Starts the stream's engine and session. Returns true once the stream started. */
@@ -608,10 +609,8 @@ export class StreamSupervisor {
     }
     // Its own path, unless the policy turned that off (a manual restart right after WireGuard only
     // was turned on, say): then the path a start attempt would get.
-    const path =
-      this.stream.path === null || this.paths.allowed(this.stream.path)
-        ? this.stream.path
-        : (this.paths.forStart(this.stream.path) ?? null);
+    const last = this.stream.path;
+    const path = last === null || this.paths.allowed(last) ? last : (this.paths.forStart(last) ?? null);
     const restarted = await this.engines.restartOwn(engine, reason, async (starting) =>
       this.record.applyPath(starting, path),
     );

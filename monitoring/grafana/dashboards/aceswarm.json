@@ -2902,7 +2902,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
         "y": 203
       },
@@ -2943,8 +2943,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 8,
+        "x": 8,
         "y": 203
       },
       "targets": [
@@ -2969,6 +2969,81 @@
           }
         },
         "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Starts won by a standby per hour",
+      "id": 74,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Stream starts in the hour before each point that a hot standby on another path made, because it delivered before the stream's own session did, by the path the stream started on and why that standby could start it: best (green: it was on the best-ranked path that had a standby, which may start the stream as soon as it is hot) or stable (orange: it was on a lower path, which may start the stream only once it has delivered steadily for FAVOURITE_PATH_STABLE_SECONDS, because a stream stays on the path it starts on). Starts from the stream's own session show no bar. Hover to tell the paths apart.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 203
+      },
+      "targets": [
+        {
+          "expr": "sum by (path, choice) (increase(aceswarm_stream_starts_from_standby_total{stream=~\"$stream\"}[1h])) > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{path}} ({{choice}})",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(best\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(stable\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },

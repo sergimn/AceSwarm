@@ -205,6 +205,8 @@ export class ControllerMetrics {
   readonly recoveries: Counter<"stream" | "action">;
   readonly recoveriesSucceeded: Counter<"stream" | "action">;
   readonly pathSwitches: Counter<"stream" | "from" | "to">;
+  /** Starts that a hot standby made (see `StreamFailover.startFrom`), by the path and why it could. */
+  readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
   readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
@@ -240,6 +242,15 @@ export class ControllerMetrics {
       name: "aceswarm_stream_path_switches_total",
       help: "Network path switches per stream",
       labelNames: ["stream", "from", "to"],
+      registers,
+    });
+    this.startsFromStandby = new Counter({
+      name: "aceswarm_stream_starts_from_standby_total",
+      help:
+        "Stream starts that a hot standby made instead of the stream's own session, per path it started on and " +
+        "choice: best (the best-ranked path that had a standby) or stable (a lower path, once it had delivered " +
+        "steadily for FAVOURITE_PATH_STABLE_SECONDS)",
+      labelNames: ["stream", "path", "choice"],
       registers,
     });
     this.engineStarts = new Counter({
