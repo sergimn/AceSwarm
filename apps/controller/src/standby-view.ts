@@ -86,3 +86,22 @@ export function waitingViews(
   }
   return views;
 }
+
+/**
+ * A stream's standbys, and with `waiting` (while standbys are wanted), the paths among its
+ * candidates (`ranking`, best first) that lost theirs and wait for a new one (or were given up),
+ * which stay as failed ones without an engine, so that the stream's figure doesn't read as if there
+ * were nothing to wait for. Only as many as `STANDBY_MAX_PATHS` (`limit`) leaves room for: a path
+ * beyond it isn't waiting for anything.
+ */
+export function standbyViews(
+  standbys: ReadonlyMap<string, StandbyEngine>,
+  hotWithinMs: number,
+  waiting: { retries: ReadonlyMap<string, PathRetry>; ranking: readonly string[]; limit: number } | undefined,
+): StandbyView[] {
+  const own = standbys.values().map((standby) => standbyView(standby, hotWithinMs));
+  const room = (waiting?.limit ?? 0) - standbys.size;
+  const paths =
+    waiting === undefined ? [] : waitingViews(waiting.retries, waiting.ranking, (path) => standbys.has(path), room);
+  return [...own, ...paths].toSorted((a, b) => a.path.localeCompare(b.path, "en"));
+}
