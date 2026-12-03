@@ -54,6 +54,13 @@ export class StreamStandbys {
   private wanted = false;
   /** The work running in the background, and the standby each is for. */
   private readonly running = new Map<Promise<void>, StandbyEngine>();
+  /**
+   * The paths of the standbys taken out for a move there (see `take`), until the stream plays from
+   * one (`promoted`) or it goes back (`restore`): a check meanwhile starts no other standby there.
+   */
+  private readonly takenPaths = new Set<string>();
+  /** How often the stream moved to a standby: a check during which it moved goes no further. */
+  private moves = 0;
   /** The candidates of the last check, best first, to pick the best standby for a failover. */
   private ranking: readonly string[] = [];
   /** The path the stream played on at the last check: a move gives every path a new chance. */
@@ -86,6 +93,7 @@ export class StreamStandbys {
    * learns which of them are hot, and starts what is missing, in the background.
    */
   async maintain(context: StandbyContext): Promise<void> {
+    const moves = this.moves;
     const wanted = this.dropUnwanted(context);
     if (wanted && context.known) {
       this.usable = context.usable;
@@ -93,7 +101,9 @@ export class StreamStandbys {
     }
     await this.syncReaders();
     this.noteHot();
-    if (!wanted || !context.known) {
+    // A stream that moved meanwhile (its start, from a standby that delivered first, while what
+    // observes it ran a check) is on another path than the one `context` is for.
+    if (!wanted || !context.known || moves !== this.moves) {
       return;
     }
     this.forgetPathRetries(context);
@@ -175,23 +185,25 @@ export class StreamStandbys {
    * video arrived later. Taken out, for the stream to finish that failover.
    */
   takeBySource(source: string): TakenStandby | undefined {
-    return this.take(
-      this.standbys.values().find((standby) => !standby.busy && standby.session?.playbackUrl === source),
-    );
+    const read = this.standbys.values().find((standby) => !standby.busy && standby.session?.playbackUrl === source);
+    return this.take(read);
   }
 
   /**
    * A failover to the standby failed: it goes back, and no failover tries it again for a while.
    * The transcoder stopped reading it, so the next check has it read again, and it has to bring
-   * data from then on to count as hot.
+   * data from then on to count as hot. With `readersStopped`, the transcoder stops every reader of
+   * the stream's: none counts as hot until the next check has them read again.
    */
-  restore(taken: TakenStandby): void {
+  restore(taken: TakenStandby, readersStopped = false): void {
     const { standby } = taken;
+    this.readersSynced &&= !readersStopped;
     standby.failedFailovers += 1;
     standby.blockedUntil = this.retryAfter(standby.failedFailovers);
     standby.lastDataAt = undefined;
     standby.hotSince = undefined;
     standby.openedAt = this.deps.now();
+    this.takenPaths.delete(standby.path);
     if (this.standbys.has(standby.path)) {
       // Another standby took the path meanwhile: this one goes.
       standby.dropped = true;
@@ -203,16 +215,20 @@ export class StreamStandbys {
 
   /** The stream now plays from the taken standby's engine: the stream's own list takes its address. */
   promoted(taken: TakenStandby): void {
+    this.takenPaths.delete(taken.path);
+    this.moves += 1;
     taken.standby.promoted();
   }
 
   /**
    * The engine of its own the stream played from before it failed over, which becomes the standby
    * on its path. Its address has its path at the gateway already. A path that has a standby keeps
-   * that one, and this engine goes. It opens a session on the next check.
+   * that one, and this engine goes. It opens a session on the next check. With `opening`, the
+   * stream started, and a standby on another path delivered first: the engine may be the path's
+   * shared engine, and the session the stream still opens there becomes the standby's.
    */
-  async adopt(path: string, engine: EngineHandle): Promise<void> {
-    const standby = StandbyEngine.adopted(path, engine, this.engineDeps);
+  async adopt(path: string, engine: EngineHandle, opening?: Promise<EngineSession>): Promise<void> {
+    const standby = StandbyEngine.adopted(path, engine, this.engineDeps, opening);
     if (this.standbys.has(path) || this.usable?.(path) === false) {
       standby.dropped = true;
       const why = this.standbys.has(path) ? "the path has a standby already" : "the stream may not use its path";
@@ -395,6 +411,7 @@ export class StreamStandbys {
     const now = this.deps.now();
     const missing = (candidate: string): boolean =>
       !this.standbys.has(candidate) &&
+      !this.takenPaths.has(candidate) &&
       candidate !== context.sparePath &&
       now >= (this.pathRetries.get(candidate)?.retryAt ?? 0);
     const full = this.standbys.size >= this.limit();
@@ -662,12 +679,9 @@ export class StreamStandbys {
    * data is as old as the stream's last video, and moving would not help.
    */
   private hot(eligible: (path: string) => boolean, freshAfter: number): StandbyEngine | undefined {
-    if (!this.readersSynced) {
-      return undefined;
-    }
-    return this.ready().find(
-      (standby) => this.isHot(standby) && (standby.lastDataAt ?? 0) >= freshAfter && eligible(standby.path),
-    );
+    const fresh = (standby: StandbyEngine): boolean =>
+      (standby.lastDataAt ?? 0) >= freshAfter && eligible(standby.path);
+    return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fresh(standby)) : undefined;
   }
 
   /** Standbys a failover can take, best path first. */
@@ -697,6 +711,7 @@ export class StreamStandbys {
       return undefined;
     }
     this.standbys.delete(standby.path);
+    this.takenPaths.add(standby.path);
     // The stream moves to its path: a failed round there no longer says anything.
     this.pathRetries.delete(standby.path);
     return { path: standby.path, engine: standby.engine, session: standby.session, hot: this.isHot(standby), standby };
