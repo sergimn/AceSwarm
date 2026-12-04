@@ -1,6 +1,7 @@
 import type { Logger } from "@aceswarm/shared/logger";
 import { describeError } from "@aceswarm/shared/http";
 import type { AcestreamClient, EngineVersion } from "./acestream.ts";
+import type { EngineLogLevel } from "./config.ts";
 import type { ContainerDetails, DockerClient } from "./docker.ts";
 import { engineRun, type EngineEndReason, type EngineRuns } from "./engine-runs.ts";
 
@@ -44,6 +45,8 @@ export interface EngineManagerOptions {
   cacheDir: string;
   /** Size of each engine's cache on disk; only used with `cacheDir`. */
   diskCacheMb: number;
+  /** How much the engine logs (ENGINE_LOG_LEVEL). */
+  logLevel: EngineLogLevel;
   extraFlags: string;
   dns: string;
   readyTimeoutMs: number;
@@ -62,7 +65,8 @@ type EngineCacheOptions = Pick<EngineManagerOptions, "cacheDir" | "diskCacheMb">
 
 /** The environment of an engine container, which its entrypoint and start script read. */
 export function engineEnvironment(
-  options: Pick<EngineManagerOptions, "gatewayIp" | "dns" | "memoryCacheMb" | "extraFlags"> & EngineCacheOptions,
+  options: Pick<EngineManagerOptions, "gatewayIp" | "dns" | "memoryCacheMb" | "logLevel" | "extraFlags"> &
+    EngineCacheOptions,
 ): string[] {
   return [
     `ACESWARM_GATEWAY=${options.gatewayIp}`,
@@ -70,6 +74,7 @@ export function engineEnvironment(
     `ACESWARM_MEMORY_CACHE_BYTES=${String(options.memoryCacheMb * 1024 * 1024)}`,
     // Above 0, the engine keeps its stream cache in the folder mounted at ENGINE_CACHE_MOUNT.
     `ACESWARM_DISK_CACHE_BYTES=${String(options.cacheDir === "" ? 0 : options.diskCacheMb * 1024 * 1024)}`,
+    `ACESWARM_ENGINE_LOG_LEVEL=${options.logLevel}`,
     `ACESWARM_ENGINE_FLAGS=${options.extraFlags}`,
   ];
 }

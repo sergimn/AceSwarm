@@ -15,6 +15,7 @@ const OPTIONS: EngineManagerOptions = {
   memoryCacheMb: 128,
   cacheDir: "",
   diskCacheMb: 256,
+  logLevel: "debug",
   extraFlags: "",
   dns: "1.1.1.1",
   readyTimeoutMs: 5000,

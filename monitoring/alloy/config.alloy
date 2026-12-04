@@ -38,6 +38,12 @@ discovery.relabel "containers" {
     target_label  = "stream"
   }
 
+  // stdout or stderr, for the engines' multi-line messages below. Not stored.
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "log_stream"
+  }
+
   // Shared engines belong to a network path rather than a stream.
   rule {
     source_labels = ["__meta_docker_container_label_aceswarm_shared_path"]
@@ -52,10 +58,12 @@ loki.source.docker "containers" {
   forward_to    = [loki.process.levels.receiver]
 }
 
-// The services log JSON; promote the level so dashboards can filter warnings and errors cheaply.
+// Promote each line's level to a label, so dashboards can filter warnings and errors cheaply and
+// Loki can keep the engines' debug lines for less time (monitoring/loki/config.yaml).
 loki.process "levels" {
   forward_to = [loki.write.local.receiver]
 
+  // The services log JSON.
   stage.match {
     selector = "{role!=\"engine\"}"
 
@@ -66,6 +74,43 @@ loki.process "levels" {
     stage.labels {
       values = { level = "" }
     }
+  }
+
+  // Engines log "time|level|thread|logger|message" (engine/sitecustomize.py adds the level). The
+  // level is the engine's own: debug, info, warning or error, named as the services name theirs. A
+  // line without one (the engine's wrappers, a crash) gets none.
+  stage.match {
+    selector = "{role=\"engine\"}"
+
+    // The x86 engine looks for disk ids that containers don't have, many times at its start.
+    stage.drop {
+      expression = "^ls: cannot access '/dev/disk/by-id/'"
+    }
+
+    // A message of several lines, such as an error and its traceback, is one entry with the level
+    // of its first line. Lines that don't start with a time join the line before them on the same
+    // output (stdout or stderr), for up to 3 seconds.
+    stage.multiline {
+      firstline     = "^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"
+      max_wait_time = "3s"
+    }
+
+    stage.regex {
+      expression = "^[^|]+\\|(?P<level>(?i:debug|info|warning|error|critical))\\|"
+    }
+
+    stage.template {
+      source   = "level"
+      template = "{{ $l := ToLower .Value }}{{ if eq $l \"warning\" }}warn{{ else if eq $l \"critical\" }}fatal{{ else }}{{ $l }}{{ end }}"
+    }
+
+    stage.labels {
+      values = { level = "" }
+    }
+  }
+
+  stage.label_drop {
+    values = ["log_stream"]
   }
 }
 

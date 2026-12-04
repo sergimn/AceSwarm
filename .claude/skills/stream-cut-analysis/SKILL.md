@@ -37,7 +37,7 @@ Prometheus (`localhost:9090`) has the history. The useful ones:
 | Is a standby ready?                    | `aceswarm_stream_standby`                                                               |
 | Why did ffmpeg start again?            | `increase(aceswarm_pipeline_starts_total[1h])` by `reason`                              |
 
-The engines' own logs say next to nothing about a stream. They are in Loki (`{role="engine"}`) after the engine is gone.
+The engines log at debug level by default (`ENGINE_LOG_LEVEL`), and every line has its level: `{role="engine", stream="<id>", level=~"warn|error|fatal"}` in Loki shows a stream's engine warnings and errors, also after the engine is gone. Loki keeps their debug lines for `LOKI_ENGINE_DEBUG_RETENTION` (72h) and the rest for `LOKI_RETENTION`.
 
 ## 3. Capture
 
