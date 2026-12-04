@@ -11,7 +11,7 @@ import type {
 } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
+import { EngineError, type AcestreamClient, type EngineDiskCache, type EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import { EngineGoneError, type EngineHandle, type EngineManager, type OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
@@ -197,6 +197,8 @@ interface Fakes {
   peersOf?: (statUrl: string) => number;
   /** The stream data an engine session's stats report it moved, by its stat URL (none by default). */
   totals?: Map<string, { downloaded: number; uploaded: number }>;
+  /** What an engine session's stats say of the engine's cache, by its stat URL (none by default). */
+  diskCaches?: Map<string, EngineDiskCache>;
 }
 
 /** What the fakes hold up until a test lets them go, to keep a supervision step waiting. */
@@ -332,6 +334,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         downloaded: fakes.totals?.get(statUrl)?.downloaded ?? 0,
         uploaded: fakes.totals?.get(statUrl)?.uploaded ?? 0,
         ...(fakes.infohash !== undefined && { infohash: fakes.infohash }),
+        ...(fakes.diskCaches?.has(statUrl) === true && { diskCache: fakes.diskCaches.get(statUrl) }),
       };
     },
     transportFile: (baseUrl: string, infohash: string) => {
@@ -686,6 +689,17 @@ test("counts the stream data of the session it opened from the session's start",
   await fake.instance.tick();
   expect(await sessionBytes(fake)).toEqual({ down: 13_000_000, up: 65_536 });
   expect(fake.instance.view().engineStatus).toBe("dl");
+});
+
+test("keeps what the engine it plays from says of its cache, for the metrics", async () => {
+  const diskCache = { activeBytes: 40_000_000, inactiveBytes: 0, limitBytes: 67_108_864, freeBytes: 9_000_000_000 };
+  const diskCaches = new Map<string, EngineDiskCache>();
+  const fake = supervisor([direct], { video: { on: true }, diskCaches });
+  await fake.instance.tick();
+  expect(fake.metrics.engineDiskCaches.of(engine.name)).toBeUndefined();
+  diskCaches.set(`${engine.baseUrl}/stat`, diskCache);
+  await fake.instance.tick();
+  expect(fake.metrics.engineDiskCaches.of(engine.name)).toEqual(diskCache);
 });
 
 test("names a stream added without a name after its broadcast, from the engine it plays from", async () => {

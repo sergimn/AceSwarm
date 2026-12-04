@@ -110,6 +110,8 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
   expect(scrape).not.toContain('aceswarm_engine_memory_cache_limit_bytes{stream="",engine="e2"');
 });
 
+const MB = 1024 * 1024;
+
 /** A reading of an engine of stream s1. */
 const sample = (engine: string, ip = "172.31.250.130"): EngineMemory => ({
   stream: "s1",
@@ -175,6 +177,53 @@ test("exports whether each engine says it is connected under its place, and noth
   // An engine that stops answering loses its value at the next scrape, rather than keeping an old one.
   said.delete("e2");
   expect(await registry.metrics()).not.toContain('aceswarm_engine_connected{stream="s1",engine="e2"');
+});
+
+test("exports what engines with their cache on disk say of it under their place, and nothing for others", async () => {
+  const registry = new Registry();
+  const stream = {
+    ...streamOnSharedEngine("s1"),
+    engine: { name: "e1", shared: false },
+    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2", shared: false }, reason: null }],
+  };
+  const onDisk = (engine: string, ip?: string): EngineMemory => ({
+    ...sample(engine, ip),
+    cacheBytes: 0,
+    cacheOnDisk: true,
+  });
+  let engines = [onDisk("e1"), onDisk("e2", "172.31.250.131"), sample("e3", "172.31.250.132")];
+  const places = new EnginePlaces(() => []);
+  const metrics = new ControllerMetrics(
+    registry,
+    () => ({ streams: [stream], paths: [] }),
+    () => engines,
+    { enginePlaces: (all, streams) => places.resolve(all, streams) },
+  );
+  const disk = { activeBytes: 40 * MB, inactiveBytes: 2 * MB, limitBytes: 64 * MB, freeBytes: 9000 * MB };
+  metrics.engineDiskCaches.saw("e1", disk);
+  // An engine with its cache in memory answers with figures of a disk cache it doesn't use.
+  metrics.engineDiskCaches.saw("e3", { ...disk, limitBytes: 10_240 * MB });
+  const place = 'role="playing",path="direct"';
+  const scrape = await registry.metrics();
+  expect(scrape).toContain(
+    `aceswarm_engine_disk_cache_bytes{stream="s1",engine="e1",${place},state="active"} ${String(40 * MB)}`,
+  );
+  expect(scrape).toContain(
+    `aceswarm_engine_disk_cache_bytes{stream="s1",engine="e1",${place},state="inactive"} ${String(2 * MB)}`,
+  );
+  expect(scrape).toContain(
+    `aceswarm_engine_disk_cache_limit_bytes{stream="s1",engine="e1",${place}} ${String(64 * MB)}`,
+  );
+  expect(scrape).toContain(
+    `aceswarm_engine_disk_cache_free_bytes{stream="s1",engine="e1",${place}} ${String(9000 * MB)}`,
+  );
+  // The standby's engine said nothing: no stream plays from it.
+  expect(scrape).not.toMatch(/^aceswarm_engine_disk_cache\w*\{[^}]*engine="e2"/m);
+  expect(scrape).not.toMatch(/^aceswarm_engine_disk_cache\w*\{[^}]*engine="e3"/m);
+
+  // An engine that went takes its series with it.
+  engines = [onDisk("e2", "172.31.250.131")];
+  expect(await registry.metrics()).not.toMatch(/^aceswarm_engine_disk_cache\w*\{/m);
 });
 
 /** The series of the engines' traffic with their peers in a scrape. */

@@ -36,6 +36,8 @@ export interface EngineMemory {
    * its cache on disk has none: 0, and no cap.
    */
   cacheBytes: number;
+  /** Whether the engine keeps its cache on disk (ENGINE_CACHE_DIR); absent when it keeps it in memory. */
+  cacheOnDisk?: true;
 }
 
 /** A size in bytes that an engine container was started with, from its environment; null when unset or 0. */
@@ -191,7 +193,7 @@ export class EngineResourceMonitor {
       if (engineCacheOnDisk(details?.Config.Env)) {
         // Nothing to estimate: the stream data is in a file, and what the engine uses above its
         // idle memory is not a cache.
-        memory.push({ ...owner, ip, ...usage, cacheLimitBytes: null, cacheBytes: 0 });
+        memory.push({ ...owner, ip, ...usage, cacheLimitBytes: null, cacheBytes: 0, cacheOnDisk: true });
         continue;
       }
       const cacheLimitBytes = engineCacheLimit(details?.Config.Env);

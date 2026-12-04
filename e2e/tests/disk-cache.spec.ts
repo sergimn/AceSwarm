@@ -8,6 +8,7 @@ import {
   docker,
   engineContainers,
   engineExec,
+  metricValue,
   resetStack,
   stackUp,
   waitForPlaying,
@@ -43,6 +44,15 @@ const run = {
   firstId: "",
   firstFolders: [] as string[],
 };
+
+async function scrape(request: APIRequestContext): Promise<string> {
+  return await (await request.get("/metrics")).text();
+}
+
+/** The value of one of the stream's engine series in a scrape, with `state` when it has one. */
+function engineValue(text: string, metric: string, stream: string, state?: string): number | undefined {
+  return metricValue(text, metric, `stream="${stream}"${state === undefined ? "" : `[^}]*,state="${state}"`}`);
+}
 
 async function controllerIsUp(request: APIRequestContext): Promise<void> {
   await expect
@@ -171,11 +181,11 @@ test("an engine keeps its stream cache in a folder of its own under ENGINE_CACHE
   await expect.poll(() => cachedBytes(engine!, folder), { timeout: 60_000 }).toBeGreaterThan(before);
 
   // The controller reports no memory cache for it: none in use, and no cap.
-  const metrics = async (): Promise<string> => await (await request.get("/metrics")).text();
+  const metrics = async (): Promise<string> => await scrape(request);
   const labels = String.raw`\{stream="${stream.id}",engine="[^"]+"[^}]*\}`;
   const memory = new RegExp(String.raw`^aceswarm_engine_memory_bytes${labels} (\S+)$`, "m");
   await expect.poll(async () => memory.test(await metrics()), { timeout: 60_000 }).toBe(true);
-  const text = await metrics();
+  let text = await metrics();
   expect(new RegExp(String.raw`^aceswarm_engine_memory_cache_bytes${labels} (\S+)$`, "m").exec(text)?.[1]).toBe("0");
   expect(text).not.toMatch(new RegExp(`^aceswarm_engine_memory_cache_limit_bytes${labels} `, "m"));
   const usedMb = Math.round(Number(memory.exec(text)?.[1]) / 1024 / 1024);
@@ -183,6 +193,31 @@ test("an engine keeps its stream cache in a folder of its own under ENGINE_CACHE
   const description = `engine memory with its cache on disk: ${String(usedMb)} MB, with ${String(fileMb)} MB in the cache file`;
   test.info().annotations.push({ type: "cache on disk", description });
   process.stdout.write(`${description}\n`);
+
+  // What the engine says of its cache on disk, which comes with the stats of the session the stream
+  // plays from: its limit, what it holds, and the free space on the runner's disk (more than the
+  // limit: a figure that is no disk's would say 1 byte).
+  const diskCache = (state: string): number | undefined =>
+    engineValue(text, "aceswarm_engine_disk_cache_bytes", stream.id, state);
+  await expect
+    .poll(async () => engineValue(await metrics(), "aceswarm_engine_disk_cache_limit_bytes", stream.id), {
+      timeout: 60_000,
+    })
+    .toBe(DISK_CACHE_BYTES);
+  await expect
+    .poll(async () => engineValue(await metrics(), "aceswarm_engine_disk_cache_bytes", stream.id, "active"), {
+      timeout: 60_000,
+    })
+    .toBeGreaterThan(1024 * 1024);
+  text = await metrics();
+  expect(diskCache("inactive")).toBeGreaterThanOrEqual(0);
+  expect(engineValue(text, "aceswarm_engine_disk_cache_free_bytes", stream.id)).toBeGreaterThan(DISK_CACHE_BYTES);
+  const inMb = (bytes: number | undefined): string => String(Math.round(Number(bytes) / 1024 / 1024));
+  const saidDescription =
+    `the engine says its disk cache holds ${inMb(diskCache("active"))} MB active and ` +
+    `${inMb(diskCache("inactive"))} MB inactive, with ${inMb(cachedBytes(engine!, folder))} MB in the cache file`;
+  test.info().annotations.push({ type: "disk cache stats", description: saidDescription });
+  process.stdout.write(`${saidDescription}\n`);
 
   // Nothing else in the folder was touched.
   expect(cacheEntries(engine!)).toEqual([folder, "engine-notes", "keep.txt"]);
@@ -227,4 +262,14 @@ test("without ENGINE_CACHE_DIR a new engine keeps its cache in memory again", as
   const commands = engineCommandLines(engine!);
   expect(commands).toContain("--live-cache-type memory");
   expect(commands).not.toContain("--disk-cache-limit");
+
+  // The controller exports no disk cache figures for it, whatever its stats say of one.
+  await expect
+    .poll(async () => engineValue(await scrape(request), "aceswarm_engine_memory_bytes", stream.id), {
+      timeout: 60_000,
+    })
+    .toBeGreaterThan(0);
+  expect(await scrape(request)).not.toMatch(
+    new RegExp(String.raw`^aceswarm_engine_disk_cache\w*\{stream="${stream.id}"`, "m"),
+  );
 });
