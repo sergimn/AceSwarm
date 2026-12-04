@@ -6,16 +6,24 @@ discovery.docker "containers" {
   refresh_interval = "15s"
 }
 
-discovery.relabel "containers" {
-  targets = []
+// Keep the compose services of this stack and the engines it created, and nothing else on the host.
+// This has to be a filter of the targets: a `keep` rule among the relabel_rules below doesn't stop
+// loki.source.docker reading a container, it only leaves its lines without labels.
+discovery.relabel "stack" {
+  targets = discovery.docker.containers.targets
 
-  // Keep the compose services of this stack and the engines it created.
   rule {
     source_labels = ["__meta_docker_container_label_com_docker_compose_project", "__meta_docker_container_label_aceswarm_stack"]
     separator     = ";"
     regex         = sys.env("ACESWARM_STACK_NAME") + ";.*|.*;" + sys.env("ACESWARM_STACK_NAME")
     action        = "keep"
   }
+}
+
+// The labels of each line. loki.source.docker applies these to every line rather than to the
+// target, because only there is it known which output (stdout or stderr) the line came from.
+discovery.relabel "labels" {
+  targets = []
 
   rule {
     source_labels = ["__meta_docker_container_name"]
@@ -53,8 +61,8 @@ discovery.relabel "containers" {
 
 loki.source.docker "containers" {
   host          = "tcp://docker-proxy-logs:2375"
-  targets       = discovery.docker.containers.targets
-  relabel_rules = discovery.relabel.containers.rules
+  targets       = discovery.relabel.stack.output
+  relabel_rules = discovery.relabel.labels.rules
   forward_to    = [loki.process.levels.receiver]
 }
 
