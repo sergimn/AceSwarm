@@ -254,6 +254,24 @@ describe("standby readers of a stream", () => {
     }
   });
 
+  test("starts no other reader on a standby's source while the pipeline's start on it is still under way", async () => {
+    const engines = fakeEngines();
+    await manager.start("s1", "http://e1/play", false);
+    manager.setStandbys("s1", ["http://e2/play"]);
+    await vi.waitFor(() => {
+      expect(engines.aborted()).toEqual([false]);
+    });
+    // The failover began, and the pipeline doesn't name the source yet: it makes the run's directory first.
+    const starting = manager.start("s1", "http://e2/play", true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(manager.get("s1")?.status().pendingSource).toBeNull();
+    // The controller's list still has the standby: its reader is the takeover's, and no new one starts.
+    expect(manager.setStandbys("s1", ["http://e2/play"])).toEqual([]);
+    await starting;
+    expect(engines.aborted()).toEqual([false]);
+  });
+
   test("the standby's reader lets go at once when the engine turns ffmpeg's reader away", async () => {
     const engines = fakeEngines();
     await manager.start("s1", "http://e1/play", false);

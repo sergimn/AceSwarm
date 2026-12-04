@@ -39,8 +39,8 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * and threw the data away, and now reads it for the stream. Every session is opened for several
  * readers, so the standby's reader reads on until the stream's reader has the stream: the spec
  * checks that each change went so, without a time when no reader got anything and without a run
- * of ffmpeg lost, notes what else it cost (how much of the broadcast came twice, how long the new
- * run took), and checks that an engine serves a second reader of a session that has one. The
+ * of ffmpeg lost, notes where in the broadcast the new reader began and how long the new source
+ * took, and checks that an engine serves a second reader of a session that has one. The
  * arm64 leg of the E2E workflow runs the cases tagged `@arm64`, so all of it holds for the arm64
  * engine too.
  */
