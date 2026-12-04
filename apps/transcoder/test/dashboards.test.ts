@@ -9,6 +9,8 @@ import { fakeSources } from "./fake-source.ts";
 interface Panel {
   id: number;
   title: string;
+  /** Where it is on the dashboard's grid of 24 columns. */
+  gridPos: { x: number; y: number; w: number; h: number };
   /** The panel's least step. */
   interval?: string;
   targets?: { expr: string; instant?: boolean; step?: string }[];
@@ -115,24 +117,31 @@ test("the overview's layout change panels count over one step of the graph, or o
   }
 });
 
-test("the overview's row on moves to a hot standby shows what each takeover of a standby's session cost", () => {
+test("the overview's row on moves to a hot standby shows how each takeover of a standby's session went and what it cost", () => {
   const row = overview.panels.findIndex(({ title }) => title === "Moves to a hot standby");
-  const inRow = overview.panels.slice(row + 1, row + 4);
+  const inRow = overview.panels.slice(row + 1, row + 5);
   expect(inRow.map(({ title }) => title)).toEqual([
+    "Moves to a standby per hour, by how the readers changed",
     "Wait for the standby's stream at each move",
     "Broadcast skipped at each move to a standby",
     "Engine refusals at moves to a standby per hour",
   ]);
-  const [gap, lost, refusals] = inRow.map(({ targets = [] }) => targets.map(({ expr }) => expr).join(" "));
-  // Each move's own value: what the histogram's sum grew by, over how many moves it counted.
+  // The four share the row.
+  expect(inRow.map(({ gridPos }) => [gridPos.x, gridPos.w])).toEqual([0, 6, 12, 18].map((x) => [x, 6]));
+  const [how, gap, lost, refusals] = inRow.map(({ targets = [] }) => targets.map(({ expr }) => expr).join(" "));
+  // By whether the standby's reader read on until ffmpeg had the stream, or let go first.
+  expect(how).toContain("sum by (stream, how) (increase(aceswarm_pipeline_standby_takeovers_total[1h]))");
+  // Each move's own value: what the histogram's sum grew by, over how many moves it counted. By
+  // delta(), which reads both over the same stretch of time: increase() reaches back less far for
+  // a counter that was 0, as the sum is after moves that cost nothing, than for their count.
   for (const [query, metric] of [
     [gap, "aceswarm_pipeline_standby_takeover_gap_seconds"],
     [lost, "aceswarm_pipeline_standby_takeover_lost_seconds"],
   ]) {
-    expect(query).toContain(`increase(${String(metric)}_sum[$__rate_interval])`);
-    expect(query).toContain(`increase(${String(metric)}_count[$__rate_interval])) > 0`);
+    expect(query).toContain(`delta(${String(metric)}_sum[$__rate_interval])`);
+    expect(query).toContain(`delta(${String(metric)}_count[$__rate_interval])) > 0`);
   }
-  expect(inRow.slice(0, 2).map(({ interval }) => interval)).toEqual(["1m", "1m"]);
-  // By how the engine turned the reader away, which the two engines do differently.
+  expect(inRow.slice(1, 3).map(({ interval }) => interval)).toEqual(["1m", "1m"]);
+  // By how the engine turned the reader away.
   expect(refusals).toContain("sum by (stream, how) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h]))");
 });

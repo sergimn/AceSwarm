@@ -30,7 +30,8 @@ export interface PipelineSettings {
 
 export interface PipelineEvents {
   generationStarted: (id: string, reason: string) => void;
-  handover: (id: string, result: "promoted" | "failed") => void;
+  /** A handover to `source` took over (`promoted`), or the pipeline gave up on it (`failed`). */
+  handover: (id: string, result: "promoted" | "failed", source: string) => void;
   /**
    * The broadcast changed the layout of the source players get, mid-stream, and ffmpeg followed
    * it: a new run took over (`new`), or the same one reads on over a move to other PIDs (`same`).

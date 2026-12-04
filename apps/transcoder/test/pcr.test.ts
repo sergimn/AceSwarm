@@ -22,6 +22,10 @@ describe("the broadcast's clock in an MPEG-TS stream", () => {
   test("finds none in a packet without one", () => {
     // A payload only.
     expect(pcrOf(tsPackets(1), 0)).toBeUndefined();
+    // Also one whose payload begins as an adaptation field with a PCR would.
+    const payload = pcrPacket(1000);
+    payload[3] = ((payload[3] ?? 0) & 0xcf) | 0x10;
+    expect(pcrOf(payload, 0)).toBeUndefined();
     // An adaptation field whose flags name no PCR.
     const stuffed = pcrPacket(1000);
     stuffed[5] = 0;

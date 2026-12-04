@@ -36,10 +36,13 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * over the engines' network.
  *
  * Each move to a standby is a change of reader on the standby's session: the transcoder read it
- * and threw the data away, and now reads it for the stream. The spec notes what each change cost
- * (how long no reader got anything, and how much of the broadcast reached none), and what an
- * engine answers a second reader of a session that has one. The arm64 leg of the E2E workflow
- * runs the cases tagged `@arm64`, so both are known for the arm64 engine too.
+ * and threw the data away, and now reads it for the stream. Every session is opened for several
+ * readers, so the standby's reader reads on until the stream's reader has the stream: the spec
+ * checks that each change went so, without a time when no reader got anything and without a run
+ * of ffmpeg lost, notes where in the broadcast the new reader began and how long the new source
+ * took, and checks that an engine serves a second reader of a session that has one. The
+ * arm64 leg of the E2E workflow runs the cases tagged `@arm64`, so all of it holds for the arm64
+ * engine too.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -102,17 +105,40 @@ async function noteSegments(
   }
 }
 
+/** How many takeovers of a standby's session and handovers the transcoder told of for the stream so far. */
+function movesTold(): { takeovers: number; handovers: number } {
+  return { takeovers: standbyTakeovers(run.streamId).length, handovers: handoversCompleted(run.streamId).length };
+}
+
+/**
+ * How long the stream's next handover took, after the `seen` the transcoder told of before: it
+ * completes with the new source's first segment, seconds after the takeover. Undefined when the
+ * transcoder tells of none in time, so that the note never has an older move's.
+ */
+async function nextHandover(seen: number): Promise<number | undefined> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const took = handoversCompleted(run.streamId)[seen];
+    if (took !== undefined || Date.now() > deadline) {
+      return took;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
 /**
  * Waits for the transcoder to tell of the stream's next takeover of a standby's session, after the
- * `seen` it told of before, and notes what it cost in the report and the job's log.
+ * ones it told of before (`seen`, from `movesTold` before the move), and notes what it cost in the
+ * report and the job's log.
  */
-async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover> {
+async function noteTakeover(what: string, seen: ReturnType<typeof movesTold>): Promise<StandbyTakeover> {
   await expect
     .poll(() => standbyTakeovers(run.streamId).length, { timeout: 60_000, intervals: [2000] })
-    .toBeGreaterThan(seen);
-  const takeover = standbyTakeovers(run.streamId)[seen]!;
-  const handover = handoversCompleted(run.streamId).at(-1);
+    .toBeGreaterThan(seen.takeovers);
+  const takeover = standbyTakeovers(run.streamId)[seen.takeovers]!;
+  const handover = await nextHandover(seen.handovers);
   const said = [
+    `the readers changed by ${takeover.how}`,
     `no reader got anything for ${String(takeover.gapMs)} ms`,
     `${String(takeover.streamJumpMs)} ms of the broadcast reached no reader (below zero: came twice)`,
     `the engine answered the new reader with text ${String(takeover.textAnswers)} times`,
@@ -122,15 +148,13 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   const description = `${what} (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "standby takeover", description });
   process.stdout.write(`[standby takeover] ${description}\n`);
-  // Only that it was measured: how long it may take is for the change that shortens it.
-  expect(takeover.gapMs).toBeGreaterThanOrEqual(0);
-  expect(takeover.gapMs).toBeLessThan(60_000);
-  expect(takeover.textAnswers).toBeGreaterThanOrEqual(0);
-  expect(takeover.failedOpens).toBeGreaterThanOrEqual(0);
+  // The session was opened for several readers: the standby's reader read on until the stream's
+  // had the stream, so the engine turned no reader away, and no run of ffmpeg was lost to that.
+  expect(takeover).toMatchObject({ how: "overlap", gapMs: 0, textAnswers: 0, failedOpens: 0 });
   // The metrics count it on top of the ones before: a stream's series don't start over when its
   // standbys come back, which they did since the last takeover.
-  const told = standbyTakeovers(run.streamId).filter(({ gapMs }) => gapMs !== null).length;
-  await expect.poll(() => standbyTakeoversCounted(run.streamId)).toBe(told);
+  const measured = standbyTakeovers(run.streamId).filter(({ gapMs }) => gapMs !== null).length;
+  await expect.poll(() => standbyTakeoversCounted(run.streamId)).toBe(measured);
   return takeover;
 }
 
@@ -200,7 +224,7 @@ test(failsOver, { tag: "@arm64" }, async ({ request }) => {
   await expect.poll(async () => enginePlace(request, standbyEngine!), place).toBe(`standby ${VPN_PATH}`);
   const engines = engineContainers(run.streamId).toSorted((a, b) => a.localeCompare(b, "en"));
   const recovered = await recoveriesSucceeded(request, run.streamId);
-  const takeovers = standbyTakeovers(run.streamId).length;
+  const told = movesTold();
 
   pauseEngine(before.engine!.name);
   const pausedAt = Date.now();
@@ -218,7 +242,7 @@ test(failsOver, { tag: "@arm64" }, async ({ request }) => {
   // takes minutes to move a stream.
   expect(states.has("recovering")).toBe(false);
   expect(tookSeconds).toBeLessThan(60);
-  await noteTakeover("failover to a standby's own engine", takeovers);
+  await noteTakeover("failover to a standby's own engine", told);
   const after = await stream(request);
   expect(after.engine?.name).toBe(standbyEngine);
   // The same container has the other role now: its gauges follow the failover.
@@ -256,23 +280,25 @@ test("a second reader of the session the stream plays from", { tag: "@arm64" }, 
   expect(source).toBeTruthy();
   const starts = pipelineStarts(run.streamId);
 
-  // What the engine answers one more reader of the session ffmpeg reads: by default it serves one
-  // reader of a broadcast at a time, and turns the next away.
-  const second = readFromTranscoder(source!, 5000);
+  // What the engine answers one more reader of the session ffmpeg reads. By default it serves one
+  // reader of a broadcast at a time and turns the next away, with "failed to seek" inside an answer
+  // that is not well-formed HTTP. AceSwarm opens every session for several readers.
+  const second = readFromTranscoder(source!, 8000);
   const said = [
     `answered ${second.answers.map((answer) => JSON.stringify(answer)).join(", then ")}`,
     `${String(second.bytes)} bytes`,
-    second.ended ? "ended by the engine" : "still open after 5 s",
+    second.ended ? "ended by the engine" : "still open after 8 s",
     `error ${String(second.error)}`,
     `begins with ${JSON.stringify(second.head.slice(0, 300))}`,
   ];
   const description = `a second reader of a session with a reader (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "second reader", description });
   process.stdout.write(`[second reader] ${description}\n`);
-  // Both engine builds say "failed to seek" in place of video, in an answer that is not well-formed
-  // HTTP (a second status line in the middle of its head), which the line above shows as it came:
-  // the transcoder's HTTP client rejects it, so its reader ends without a byte.
-  expect(second.head).toContain("failed to seek");
+  // It gets the stream too: more than a head and a few packets of it, and the engine doesn't end it.
+  expect(second.head).not.toContain("failed to seek");
+  expect(second.error).toBeNull();
+  expect(second.ended).toBe(false);
+  expect(second.bytes).toBeGreaterThan(100_000);
 
   // The reader it has is not disturbed: the stream plays on from the same ffmpeg run.
   await new Promise((resolve) => setTimeout(resolve, 5000));
@@ -294,7 +320,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
   expect(standbyEngine).toBeTruthy();
   const engines = engineContainers(run.streamId).toSorted((a, b) => a.localeCompare(b, "en"));
   const recovered = await recoveriesSucceeded(request, run.streamId);
-  const takeovers = standbyTakeovers(run.streamId).length;
+  const told = movesTold();
 
   await openApp(page);
   await page.getByRole("button", { name: "Settings", exact: true }).click();
@@ -317,7 +343,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
   expect([...states]).toEqual(["playing"]);
   const onDirect = await stream(request);
   expect(onDirect.engine?.name).toBe(standbyEngine);
-  await noteTakeover("move of a stream that plays to its standby on the favourite path", takeovers);
+  await noteTakeover("move of a stream that plays to its standby on the favourite path", told);
   expect(onDirect.recoveries).toBe(before.recoveries);
   expect(await recoveriesSucceeded(request, run.streamId)).toEqual(recovered);
   // No engine started or went: the one it left becomes the standby on the VPN.
@@ -326,7 +352,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
 
   // Back to the VPN, where the tests after this one expect it: the engine it left has to get hot
   // as a standby first, and stay so for 20 s.
-  const takeoversOnDirect = standbyTakeovers(run.streamId).length;
+  const toldOnDirect = movesTold();
   await vpn.click();
   await expect(vpn).toHaveAttribute("aria-pressed", "true");
   await expect
@@ -338,7 +364,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
       { timeout: 300_000, intervals: [2000] },
     )
     .toBe(`${VPN_PATH} playing`);
-  await noteTakeover("move back to its standby on the VPN", takeoversOnDirect);
+  await noteTakeover("move back to its standby on the VPN", toldOnDirect);
   expect((await stream(request)).recoveries).toBe(before.recoveries);
   expect(engineContainers(run.streamId).toSorted((a, b) => a.localeCompare(b, "en"))).toEqual(engines);
 
@@ -378,7 +404,7 @@ test("with engines shared per path, the standby is a session on the other path's
 test("fails over to the direct path's shared engine when the VPN's engine stops answering", async ({ request }) => {
   const before = await waitForSteadyPlaying(request, run.streamId);
   expect(before.engine?.shared).toBe(true);
-  const takeovers = standbyTakeovers(run.streamId).length;
+  const told = movesTold();
   pauseEngine(before.engine!.name);
   let states: Set<StreamState>;
   try {
@@ -387,7 +413,7 @@ test("fails over to the direct path's shared engine when the VPN's engine stops 
     unpauseEngines();
   }
   expect(states.has("recovering")).toBe(false);
-  await noteTakeover("failover to a standby session on a shared engine", takeovers);
+  await noteTakeover("failover to a standby session on a shared engine", told);
   const after = await stream(request);
   expect(after.engine?.shared).toBe(true);
   expect(after.recoveries).toBe(before.recoveries + 1);

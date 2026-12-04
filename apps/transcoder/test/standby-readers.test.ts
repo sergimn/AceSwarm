@@ -521,7 +521,7 @@ describe("StandbyReaders", () => {
     readers.closeAll();
   });
 
-  test("stops a running check when ffmpeg takes the standby's source", async () => {
+  test("a running check goes on while ffmpeg takes the standby's source over, and stops with the reader", async () => {
     const engine = fakeEngine();
     const { decoder, checks, cancelled } = fakeDecoder();
     const readers = new StandbyReaders(logger, settings, engine.fetch, () => 1000, undefined, decoder);
@@ -533,10 +533,11 @@ describe("StandbyReaders", () => {
     await vi.waitFor(() => {
       expect(checks).toHaveLength(1);
     });
-    const released = readers.release("http://e1/play");
+    const reader = readers.lend("http://e1/play");
+    expect(checks[0]?.stopped).toBe(false);
+    await reader?.close();
     expect(checks[0]?.stopped).toBe(true);
     expect(cancelled.length).toBeGreaterThanOrEqual(1);
-    expect(await released).toBeDefined();
   });
 
   test("asks for no decode check on data that isn't MPEG-TS, and waits while none is free", async () => {
@@ -587,23 +588,29 @@ describe("StandbyReaders", () => {
     expect(readers.size).toBe(0);
   });
 
-  test("lets go of a source ffmpeg takes over: the engine allows one reader per session", async () => {
+  test("hands on the reader of a source ffmpeg takes over: it reads on until it is closed", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, settings, engine.fetch);
-    readers.set(["http://e1/play"]);
+    readers.set(["http://e1/play", "http://e2/play"]);
     await vi.waitFor(() => {
-      expect(engine.requests).toHaveLength(1);
+      expect(engine.requests).toHaveLength(2);
     });
-    const released = readers.release("http://e1/play");
-    expect(engine.requests[0]?.aborted()).toBe(true);
-    expect(readers.status()).toEqual([]);
+    const reader = readers.lend("http://e1/play");
+    expect(engine.requests[0]?.aborted()).toBe(false);
+    expect(readers.status().map(({ source }) => source)).toEqual(["http://e2/play"]);
+    // It is no longer one of the standbys' readers: what stops those leaves it.
+    readers.set([]);
+    readers.closeAll();
+    expect(engine.requests.map((request) => request.aborted())).toEqual([false, true]);
     // It never got a byte.
-    expect((await released)?.lastBytesAt).toBeUndefined();
-    // A source without a reader: nothing to wait for.
-    expect(await readers.release("http://e1/play")).toBeUndefined();
+    expect(reader?.trail()).toMatchObject({ lastBytesAt: undefined, reading: false });
+    await reader?.close();
+    expect(engine.requests[0]?.aborted()).toBe(true);
+    // A source without a reader has none to hand on.
+    expect(readers.lend("http://e1/play")).toBeUndefined();
   });
 
-  test("tells what it last got when it lets go: when, and where in the broadcast", async () => {
+  test("a reader handed on tells what it got up to now: when, where in the broadcast, and whether it still reads", async () => {
     const engine = fakeEngine();
     const clock = { now: 50_000 };
     const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now);
@@ -622,23 +629,48 @@ describe("StandbyReaders", () => {
       expect(readers.status()[0]?.bytes).toBe(12 * 188 + 4096);
     });
     clock.now = 60_000;
-    const trail = await readers.release("http://e1/play");
-    expect(trail?.lastBytesAt).toBe(53_000);
-    expect(trail?.lastPcr(VIDEO_PID)).toBe(7040);
-    expect(trail?.lastPcr(257)).toBeUndefined();
+    const reader = readers.lend("http://e1/play");
+    expect(reader?.trail()).toMatchObject({ lastBytesAt: 53_000, reading: true });
+    expect(reader?.trail().lastPcr(VIDEO_PID)).toBe(7040);
+    expect(reader?.trail().lastPcr(257)).toBeUndefined();
+    // It reads on: what comes after counts too.
+    clock.now = 61_000;
+    engine.bodies[0]?.enqueue(concatBytes(tsPackets(10), pcrPacket(7080), tsPackets(5)));
+    await vi.waitFor(() => {
+      expect(reader?.trail().lastPcr(VIDEO_PID)).toBe(7080);
+    });
+    expect(reader?.trail()).toMatchObject({ lastBytesAt: 61_000, reading: true });
+    await reader?.close();
+    expect(reader?.trail()).toMatchObject({ lastBytesAt: 61_000, reading: false });
   });
 
-  test("lets go of a source only once its connection is closed and the engine had time to notice", async () => {
+  test("a reader whose connection ended does not read, until the next one brings the stream", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, { ...settings, releaseGraceMs: 50 }, engine.fetch);
+    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 20 }, engine.fetch, () => 1000);
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
-    const startedAt = performance.now();
-    expect(await readers.release("http://e1/play")).toBeDefined();
-    expect(performance.now() - startedAt).toBeGreaterThanOrEqual(45);
-    expect(engine.requests).toHaveLength(1);
+    engine.bodies[0]?.enqueue(tsPackets(5));
+    await vi.waitFor(() => {
+      expect(readers.status()[0]?.bytes).toBe(5 * 188);
+    });
+    const reader = readers.lend("http://e1/play");
+    expect(reader?.trail().reading).toBe(true);
+    engine.bodies[0]?.close();
+    await vi.waitFor(() => {
+      expect(reader?.trail().reading).toBe(false);
+    });
+    // It asks again, as a standby's reader does: connected is not reading yet.
+    await vi.waitFor(() => {
+      expect(engine.bodies).toHaveLength(2);
+    });
+    expect(reader?.trail().reading).toBe(false);
+    engine.bodies[1]?.enqueue(tsPackets(5));
+    await vi.waitFor(() => {
+      expect(reader?.trail().reading).toBe(true);
+    });
+    await reader?.close();
   });
 
   test("connects again when the engine ends the stream", async () => {
@@ -675,6 +707,26 @@ describe("StandbyReaders", () => {
       expect(readers.status()).toMatchObject([{ state: "waiting", error: "the engine answered 500" }]);
     });
     readers.closeAll();
+  });
+
+  test("text in place of the stream is no data: it says what the engine answered, and asks again", async () => {
+    const requests: string[] = [];
+    // What an engine answers a reader it turns away, as one more reader of a session that takes one.
+    const refuses = (url: string): Promise<Response> => {
+      requests.push(url);
+      return Promise.resolve(new Response("failed to seek", { headers: { "content-type": "text/plain" } }));
+    };
+    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 5 }, refuses, () => 1000);
+    readers.set(["http://e1/play"]);
+    await vi.waitFor(() => {
+      expect(requests.length).toBeGreaterThanOrEqual(2);
+    });
+    const error = 'the engine answered "failed to seek" instead of video';
+    expect(readers.status()).toMatchObject([{ bytes: 0, lastDataAt: null, error }]);
+    // Nor does it count as bytes of the session, for a pipeline that takes it over.
+    const reader = readers.lend("http://e1/play");
+    expect(reader?.trail()).toMatchObject({ lastBytesAt: undefined, reading: false });
+    await reader?.close();
   });
 
   describe("when the broadcast changes its layout mid-stream", () => {

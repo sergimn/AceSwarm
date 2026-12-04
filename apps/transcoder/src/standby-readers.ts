@@ -1,4 +1,3 @@
-import { setTimeout as wait } from "node:timers/promises";
 import type { StandbyReaderStatus, StandbySource } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
@@ -12,6 +11,7 @@ import {
 import { FollowBrake } from "./follow-brake.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS, LiveEdge, type LiveEdgeSettings, type WatchLiveEdge } from "./live-edge.ts";
 import { LastPcrs } from "./pcr.ts";
+import { answerOf, isTextAnswer } from "./source-reader.ts";
 import { TsPackets } from "./ts-packets.ts";
 import { LayoutChanges } from "./ts-tables.ts";
 
@@ -20,17 +20,11 @@ export interface StandbyReaderSettings {
   idleTimeoutMs: number;
   /** Wait between two connections after one ended or failed. */
   retryMs: number;
-  /**
-   * How long a reader that lets go of its source for ffmpeg waits after closing the connection,
-   * so that the engine notices before the pipeline's reader connects (it allows one reader per session).
-   */
-  releaseGraceMs?: number;
 }
 
 export const DEFAULT_STANDBY_READER_SETTINGS: StandbyReaderSettings = {
   idleTimeoutMs: 30_000,
   retryMs: 2000,
-  releaseGraceMs: 500,
 };
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
@@ -55,6 +49,19 @@ export interface StandbyTrail {
   lastBytesAt: number | undefined;
   /** The last PCR it got on a PID, if any: where in the broadcast it was (see `pcrOf`). */
   lastPcr: (pid: number) => number | undefined;
+  /** Whether it still reads: its connection is open and brought the engine's stream. */
+  reading: boolean;
+}
+
+/**
+ * A standby's reader that reads on for the stream's pipeline, which opens the same session (see
+ * `StandbyReaders.lend`): whoever has it closes it.
+ */
+export interface LentReader {
+  /** What it last got, up to now (see `StandbyTrail`). */
+  trail: () => StandbyTrail;
+  /** Stops it and closes its connection; settles once that is closed. */
+  close: () => Promise<void>;
 }
 
 /** How standby readers follow their sessions' live edges (see `LiveEdge`). */
@@ -144,13 +151,11 @@ class StandbyReader {
 
   /** What it last got (see `StandbyTrail`). */
   trail(): StandbyTrail {
-    return { lastBytesAt: this.lastBytesAt, lastPcr: (pid) => this.pcrs.on(pid) };
+    const reading = this.state === "receiving" && !this.isClosed();
+    return { lastBytesAt: this.lastBytesAt, lastPcr: (pid) => this.pcrs.on(pid), reading };
   }
 
-  /**
-   * Stops reading at once, closing the connection: the engine allows one reader per session.
-   * Settles once the connection is closed.
-   */
+  /** Stops reading at once, closing the connection. Settles once the connection is closed. */
   async close(): Promise<void> {
     this.closed.abort();
     this.attempt?.abort();
@@ -203,15 +208,12 @@ class StandbyReader {
     try {
       // The playback URL redirects to the stream itself.
       const response = await this.fetch(this.source, { signal: attempt.signal, redirect: "follow" });
-      if (!response.ok || response.body === null) {
-        await response.body?.cancel();
-        throw new Error(`the engine answered ${String(response.status)}`);
-      }
+      const body = await streamOf(response);
       const visit = (data: Uint8Array, at: number): void => {
         layouts.packet(data, at);
         this.pcrs.packet(data, at);
       };
-      for await (const chunk of response.body) {
+      for await (const chunk of body) {
         this.bytes += (chunk as Uint8Array).byteLength;
         this.lastBytesAt = this.now();
         const video = packets.push(chunk as Uint8Array, visit) > 0;
@@ -341,6 +343,19 @@ class StandbyReader {
   }
 }
 
+/** The engine's stream in its answer; throws when it answered with something else. */
+async function streamOf(response: Response): Promise<NonNullable<Response["body"]>> {
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel();
+    throw new Error(`the engine answered ${String(response.status)}`);
+  }
+  if (isTextAnswer(response)) {
+    // Not its stream: what an engine says to a reader it turns away (see `EngineReader`).
+    throw new Error(`the engine answered "${await answerOf(response)}" instead of video`);
+  }
+  return response.body;
+}
+
 async function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
     return;
@@ -409,21 +424,14 @@ export class StandbyReaders {
   }
 
   /**
-   * Stops reading a source that the stream's pipeline reads from now on, for its ffmpeg: the
-   * engine allows one reader per session. Settles once the connection is closed and the engine had
-   * a moment to notice, with what the reader last got (see `StandbyTrail`), or with undefined when
-   * the source had no reader.
+   * Hands on the reader of a source that the stream's pipeline reads from now on, for its ffmpeg;
+   * undefined when the source has none. The reader reads on and is no longer one of these: the
+   * session keeps a reader while the pipeline's connects (see `StandbyTakeovers`, which closes it).
    */
-  async release(source: string): Promise<StandbyTrail | undefined> {
+  lend(source: string): LentReader | undefined {
     const reader = this.readers.get(source);
-    if (reader === undefined) {
-      return undefined;
-    }
     this.readers.delete(source);
-    await reader.close();
-    const trail = reader.trail();
-    await wait(this.settings.releaseGraceMs ?? 0);
-    return trail;
+    return reader;
   }
 
   status(): StandbyReaderStatus[] {
