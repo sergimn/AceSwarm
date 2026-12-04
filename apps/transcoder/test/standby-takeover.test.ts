@@ -71,7 +71,7 @@ describe("takeovers of a stream's standby sessions", () => {
     takeovers.opening("s1", "http://e2/play", trailOf(4000, { 256: 70_000 }));
     takeovers.refused("s1", "http://e2/play", "text");
     const start = { at: 5200, pcr: { pid: 256, ms: 71_500 } };
-    const cost = { gapMs: 1200, streamJumpMs: 1500, refusals: 1, failedOpens: 0 };
+    const cost = { gapMs: 1200, streamJumpMs: 1500, textAnswers: 1, failedOpens: 0 };
     expect(takeovers.started("s1", "http://e2/play", start)).toEqual(cost);
     expect(info.mock.calls).toEqual([[{ stream: "s1", ...cost }, "took over a standby's session"]]);
     // The same source opened again later (a new ffmpeg run) is no takeover.
@@ -88,7 +88,7 @@ describe("takeovers of a stream's standby sessions", () => {
     takeovers.refused("s1", "http://e2/play", "failed");
     // The pipeline opened the source again: that reader was turned away once more, and then served.
     takeovers.refused("s1", "http://e2/play", "text");
-    expect(takeovers.started("s1", "http://e2/play", { at: 9000 })).toMatchObject({ refusals: 3, failedOpens: 1 });
+    expect(takeovers.started("s1", "http://e2/play", { at: 9000 })).toMatchObject({ textAnswers: 3, failedOpens: 1 });
   });
 
   test("a source that had no standby reader is no takeover, nor is another stream's or another source", () => {
@@ -103,7 +103,7 @@ describe("takeovers of a stream's standby sessions", () => {
     expect(takeovers.started("s1", "http://e1/play", { at: 5000 })).toBeUndefined();
     expect(info).not.toHaveBeenCalled();
     // The takeover still waits for its own source, and counted none of the others' refusals.
-    const cost = { gapMs: 1000, streamJumpMs: null, refusals: 0, failedOpens: 0 };
+    const cost = { gapMs: 1000, streamJumpMs: null, textAnswers: 0, failedOpens: 0 };
     expect(takeovers.started("s1", "http://e2/play", { at: 5000 })).toEqual(cost);
   });
 
@@ -148,5 +148,21 @@ describe("takeovers of a stream's standby sessions", () => {
     // A reader that is turned away when no takeover waits counts nothing.
     takeovers.refused("s1", "http://e4/play", "text");
     expect(await scrape()).toMatchObject({ text: 2, failed: 1 });
+  });
+
+  test("a stream's series start at zero once: its standbys coming back wipes nothing", async () => {
+    const { takeovers, scrape } = exported();
+    takeovers.track("s1");
+    takeovers.opening("s1", "http://e2/play", trailOf(4000, { 256: 70_000 }));
+    takeovers.refused("s1", "http://e2/play", "failed");
+    takeovers.started("s1", "http://e2/play", { at: 5200, pcr: { pid: 256, ms: 71_500 } });
+    const counted = { gap_seconds_sum: 1.2, gap_seconds_count: 1, lost_seconds_sum: 1.5, lost_seconds_count: 1 };
+    expect(await scrape()).toEqual({ ...counted, text: 0, failed: 1 });
+    // The stream's only standby became its source, and the next one came: its readers are new.
+    takeovers.track("s1");
+    expect(await scrape()).toEqual({ ...counted, text: 0, failed: 1 });
+    // Another stream still starts at zero.
+    takeovers.track("s2");
+    expect(await scrape()).toEqual({ ...counted, text: 0, failed: 1 });
   });
 });

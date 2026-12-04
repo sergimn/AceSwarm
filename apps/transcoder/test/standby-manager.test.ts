@@ -10,8 +10,40 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PipelineSettings } from "../src/pipeline.ts";
 import { PipelineManager } from "../src/server.ts";
 import { fakeSources, type FakeSource } from "./fake-source.ts";
+import { pcrPacket, tsPackets, VIDEO_PID } from "./ts-fixtures.ts";
 
 const logger = createLogger("test", "silent");
+
+/** Stands in for the engines the standby readers read: each connection gets a stream the test feeds by hand. */
+function fakeEngines(): { aborted: () => boolean[]; feed: (connection: number, data: Uint8Array) => void } {
+  const signals: AbortSignal[] = [];
+  const bodies: ReadableStreamDefaultController<Uint8Array>[] = [];
+  vi.stubGlobal("fetch", (_url: string, init: RequestInit): Promise<Response> => {
+    const { signal } = init;
+    if (signal instanceof AbortSignal) {
+      signals.push(signal);
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        bodies.push(controller);
+        signal?.addEventListener("abort", () => {
+          try {
+            controller.error(new Error("aborted"));
+          } catch {
+            // Already closed.
+          }
+        });
+      },
+    });
+    return Promise.resolve(new Response(body));
+  });
+  return {
+    aborted: () => signals.map((signal) => signal.aborted),
+    feed: (connection, data) => {
+      bodies[connection]?.enqueue(data);
+    },
+  };
+}
 
 /** An ffmpeg process that never delivers anything. */
 function silentProcess(): ChildProcess {
@@ -29,6 +61,17 @@ function silentProcess(): ChildProcess {
 describe("standby readers of a stream", () => {
   let hlsDir: string;
   let manager: PipelineManager;
+  /** One scrape of the manager's metrics. */
+  let metrics: () => Promise<string>;
+  /** What they count of the takeovers of the stream `s1`: each histogram's count, and the refusals by how. */
+  const counted = async (): Promise<Record<string, number>> => {
+    const series = (await metrics()).matchAll(
+      /^aceswarm_pipeline_standby_takeover_(\w+_count|refusals_total)\{([^}]*stream="s1"[^}]*)\} (\S+)$/gm,
+    );
+    return Object.fromEntries(
+      series.map(([, name = "", labels = "", value]) => [/how="(\w+)"/.exec(labels)?.[1] ?? name, Number(value)]),
+    );
+  };
   /** Every ffmpeg process, in order. */
   const children: ChildProcess[] = [];
   /** Every source a pipeline opened, in order. */
@@ -64,18 +107,14 @@ describe("standby readers of a stream", () => {
     const sources = fakeSources();
     opened = sources.opened;
     const options = { openSource: sources.open };
-    manager = new PipelineManager(
-      createService({ name: "test", logger }),
-      settings,
-      logger,
-      spawner,
-      standbys,
-      options,
-    );
+    const service = createService({ name: "test", logger });
+    metrics = async () => service.registry.metrics();
+    manager = new PipelineManager(service, settings, logger, spawner, standbys, options);
   });
 
   afterEach(async () => {
     await manager.stopAll();
+    vi.unstubAllGlobals();
     await rm(hlsDir, { recursive: true, force: true });
   });
 
@@ -139,11 +178,40 @@ describe("standby readers of a stream", () => {
       opened[1]?.request.onStart?.({ at: Date.now(), pcr: { pid: 256, ms: 5000 } });
       const lines = info.mock.calls.filter(([, message]) => message === "took over a standby's session");
       // The standby's reader never got a byte (its engine doesn't exist), so there is no gap to tell.
-      const cost = { gapMs: null, streamJumpMs: null, refusals: 1, failedOpens: 0 };
+      const cost = { gapMs: null, streamJumpMs: null, textAnswers: 1, failedOpens: 0 };
       expect(lines).toEqual([[{ stream: "s1", ...cost }, "took over a standby's session"]]);
     } finally {
       info.mockRestore();
     }
+  });
+
+  test("counts a stream's takeovers from zero, and on when its standbys come back", async () => {
+    const engines = fakeEngines();
+    const none = { gap_seconds_count: 0, lost_seconds_count: 0, text: 0, failed: 0 };
+    // Nothing of a stream before it has standbys or a pipeline, and zeros from then on.
+    expect(await counted()).toEqual({});
+    manager.setStandbys("s1", ["http://e2/play"]);
+    expect(await counted()).toEqual(none);
+    await vi.waitFor(() => {
+      expect(engines.aborted()).toEqual([false]);
+    });
+    engines.feed(0, Buffer.concat([tsPackets(5), pcrPacket(7000)]));
+    await vi.waitFor(() => {
+      expect(manager.standbyStatus("s1")?.[0]?.bytes).toBe(6 * 188);
+    });
+
+    // The stream starts from its standby: the pipeline has nothing to count from zero again.
+    await manager.start("s1", "http://e2/play", false);
+    expect(await counted()).toEqual(none);
+    opened[0]?.request.onStart?.({ at: Date.now(), pcr: { pid: VIDEO_PID, ms: 7800 } });
+    const once = { ...none, gap_seconds_count: 1, lost_seconds_count: 1 };
+    expect(await counted()).toEqual(once);
+
+    // Its only standby became its source, so the controller's next list is empty, and a later one
+    // has the standby that took its place: new readers, and the same series.
+    expect(manager.setStandbys("s1", [])).toEqual([]);
+    expect(manager.setStandbys("s1", ["http://e3/play"]).map(({ source }) => source)).toEqual(["http://e3/play"]);
+    expect(await counted()).toEqual(once);
   });
 
   test("gives up at once on a source that had no standby reader when ffmpeg fails", async () => {

@@ -26,7 +26,7 @@ export interface Takeover {
    * How many times the engine answered the pipeline's reader with text in place of video before it
    * served it (`SourceRefusal` `text`): the reader asked again each time.
    */
-  refusals: number;
+  textAnswers: number;
   /**
    * How many times a reader of the pipeline ended without a byte of the stream before one got it
    * (`SourceRefusal` `failed`): each cost the ffmpeg run it was for, and the pipeline opened the
@@ -61,7 +61,7 @@ const REFUSALS = ["text", "failed"] as const satisfies readonly SourceRefusal[];
 interface Pending {
   source: string;
   trail: StandbyTrail;
-  refusals: number;
+  textAnswers: number;
   failedOpens: number;
 }
 
@@ -75,6 +75,8 @@ export class StandbyTakeovers {
   readonly refusals: Counter<"stream" | "how">;
   /** The source each stream's pipeline is taking over from a standby's reader, until its stream comes. */
   private readonly pending = new Map<string, Pending>();
+  /** The streams whose series began at 0 (see `track`). */
+  private readonly tracked = new Set<string>();
   private readonly logger: Logger;
 
   constructor(logger: Logger, registers: Registry[] = []) {
@@ -116,9 +118,15 @@ export class StandbyTakeovers {
 
   /**
    * The stream has standbys or a pipeline: its series start at 0, since Prometheus sees no increase
-   * in one that first comes with a value.
+   * in one that first comes with a value. Once for each stream: a stream's standbys come and go
+   * (the only one goes with each takeover), and setting a histogram to zero again would wipe what
+   * it counted.
    */
   track(stream: string): void {
+    if (this.tracked.has(stream)) {
+      return;
+    }
+    this.tracked.add(stream);
     this.gaps.zero({ stream });
     this.lost.zero({ stream });
     for (const how of REFUSALS) {
@@ -134,7 +142,7 @@ export class StandbyTakeovers {
     if (trail === undefined) {
       this.pending.delete(stream);
     } else {
-      this.pending.set(stream, { source, trail, refusals: 0, failedOpens: 0 });
+      this.pending.set(stream, { source, trail, textAnswers: 0, failedOpens: 0 });
     }
   }
 
@@ -145,7 +153,7 @@ export class StandbyTakeovers {
       return;
     }
     if (how === "text") {
-      pending.refusals += 1;
+      pending.textAnswers += 1;
     } else {
       pending.failedOpens += 1;
     }
@@ -162,8 +170,8 @@ export class StandbyTakeovers {
       return undefined;
     }
     this.pending.delete(stream);
-    const { refusals, failedOpens } = pending;
-    const takeover = { ...measureTakeover(pending.trail, start), refusals, failedOpens };
+    const { textAnswers, failedOpens } = pending;
+    const takeover = { ...measureTakeover(pending.trail, start), textAnswers, failedOpens };
     this.logger.info({ stream, ...takeover }, "took over a standby's session");
     if (takeover.gapMs !== null) {
       this.gaps.observe({ stream }, takeover.gapMs / 1000);

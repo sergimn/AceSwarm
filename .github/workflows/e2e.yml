@@ -287,13 +287,13 @@ jobs:
       - name: Run the hot standby tests of the arm64 engine
         # The cases of e2e/tests/standby.spec.ts tagged @arm64: a stream with a hot standby fails over
         # and moves to it, and the job's log says what each change of reader cost and what the arm64
-        # engine answers a second reader of a session. About ten minutes; Playwright stops them at 25,
+        # engine answers a second reader of a session. About five minutes; Playwright stops them at 15,
         # before the step's limit, so their report is still written. It runs before the disk cache
         # test, which starts the stack again with other settings.
         id: standby
         if: matrix.arch == 'arm64'
-        timeout-minutes: 30
-        run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64 --global-timeout 1500000
+        timeout-minutes: 18
+        run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64 --global-timeout 900000
       - name: Keep what the failed hot standby tests left
         # The tests of the next step write their own report and results over these, and start the
         # controller again, which ends its log.

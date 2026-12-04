@@ -460,8 +460,9 @@ export class Pipeline {
     if (previous !== undefined) {
       this.retire(previous);
     }
-    // From the start of the new source's run to its first segment. A standby's reader that had the
-    // source let go of it before that (see `PipelineManager.start`), which this leaves out.
+    // From the start of the new source's first run to its first segment: a run that failed and the
+    // wait before the source was opened again count. A standby's reader that had the source let go
+    // of it before that (see `PipelineManager.start`), which this leaves out.
     const tookMs = this.now() - pending.handoverSince;
     this.logger.info({ generation: pending.number, tookMs }, "handover complete");
     this.events.handover(this.id, "promoted");

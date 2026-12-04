@@ -666,7 +666,7 @@ export interface StandbyTakeover {
   /** How much of the broadcast reached no reader, in ms of its own clock; below zero, how much came twice. */
   streamJumpMs: number | null;
   /** How many times the engine answered the pipeline's reader with text in place of video. */
-  refusals: number;
+  textAnswers: number;
   /** How many of the pipeline's readers ended without a byte of the stream, each with its ffmpeg run. */
   failedOpens: number;
 }
@@ -679,8 +679,23 @@ export function standbyTakeovers(streamId: string): StandbyTakeover[] {
 }
 
 /**
+ * How many takeovers of the stream's standby sessions the transcoder's metrics count
+ * (aceswarm_pipeline_standby_takeover_gap_seconds_count: one for each whose standby reader had got
+ * data); undefined before the stream has a series.
+ */
+export function standbyTakeoversCounted(streamId: string): number | undefined {
+  // Not `metricValue`: a histogram's series have the registry's own label before the stream's.
+  const series = new RegExp(
+    String.raw`^aceswarm_pipeline_standby_takeover_gap_seconds_count\{[^}]*stream="${streamId}"[^}]*\} (\S+)$`,
+    "m",
+  );
+  const match = series.exec(transcoderGet("/metrics"));
+  return match === null ? undefined : Number(match[1]);
+}
+
+/**
  * How long each handover of the stream took that the transcoder completed, in ms, oldest first:
- * from the start of the new source's ffmpeg run to its first segment.
+ * from the start of the new source's first ffmpeg run to its first segment.
  */
 export function handoversCompleted(streamId: string): number[] {
   return loggedLines<{ stream: string; tookMs: number }>("transcoder", "handover complete")

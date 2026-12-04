@@ -17,6 +17,7 @@ import {
   sharedEngineContainers,
   snapshot,
   standbyTakeovers,
+  standbyTakeoversCounted,
   streamById,
   waitForPlaying,
   waitForSteadyPlaying,
@@ -114,9 +115,9 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   const said = [
     `no reader got anything for ${String(takeover.gapMs)} ms`,
     `${String(takeover.streamJumpMs)} ms of the broadcast reached no reader (below zero: came twice)`,
-    `the engine answered the new reader with text ${String(takeover.refusals)} times`,
+    `the engine answered the new reader with text ${String(takeover.textAnswers)} times`,
     `${String(takeover.failedOpens)} of its opens ended without a byte`,
-    `the new source's run took ${String(handover)} ms to its first segment`,
+    `the new source took ${String(handover)} ms from the start of its first run to its first segment`,
   ];
   const description = `${what} (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "standby takeover", description });
@@ -124,8 +125,12 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   // Only that it was measured: how long it may take is for the change that shortens it.
   expect(takeover.gapMs).toBeGreaterThanOrEqual(0);
   expect(takeover.gapMs).toBeLessThan(60_000);
-  expect(takeover.refusals).toBeGreaterThanOrEqual(0);
+  expect(takeover.textAnswers).toBeGreaterThanOrEqual(0);
   expect(takeover.failedOpens).toBeGreaterThanOrEqual(0);
+  // The metrics count it on top of the ones before: a stream's series don't start over when its
+  // standbys come back, which they did since the last takeover.
+  const told = standbyTakeovers(run.streamId).filter(({ gapMs }) => gapMs !== null).length;
+  await expect.poll(() => standbyTakeoversCounted(run.streamId)).toBe(told);
   return takeover;
 }
 
@@ -264,12 +269,10 @@ test("a second reader of the session the stream plays from", { tag: "@arm64" }, 
   const description = `a second reader of a session with a reader (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "second reader", description });
   process.stdout.write(`[second reader] ${description}\n`);
-  if (process.arch === "x64") {
-    // The x86_64 engine says "failed to seek" in place of video. How it frames that is what the
-    // line above is for: the transcoder's HTTP client rejected the answer an engine gave its reader
-    // right after another one left. What the arm64 engine says is only noted, until a run tells.
-    expect(second.head).toContain("failed to seek");
-  }
+  // Both engine builds say "failed to seek" in place of video, in an answer that is not well-formed
+  // HTTP (a second status line in the middle of its head), which the line above shows as it came:
+  // the transcoder's HTTP client rejects it, so its reader ends without a byte.
+  expect(second.head).toContain("failed to seek");
 
   // The reader it has is not disturbed: the stream plays on from the same ffmpeg run.
   await new Promise((resolve) => setTimeout(resolve, 5000));
