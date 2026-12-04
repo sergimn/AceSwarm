@@ -13,6 +13,7 @@ import { Pipeline, VARIANTS, type PipelineSettings, type Spawner, type Variant }
 import type { OpenSource } from "./source-reader.ts";
 import { LAYOUT_CHANGE_KINDS } from "./ts-tables.ts";
 import { StandbyReaders, type StandbyReaderSettings } from "./standby-readers.ts";
+import { StandbyTakeovers } from "./standby-takeover.ts";
 import { createDecodeChecker, DEFAULT_DECODE_CHECK_SETTINGS, type DecodeChecker } from "./decode-check.ts";
 import { ExternalPlaylist, steadyNow, type Slate } from "./external-playlist.ts";
 import type { OnSegment } from "./playlist.ts";
@@ -67,6 +68,8 @@ export class PipelineManager {
    */
   private readonly stopping = new Map<string, Promise<void>>();
   private readonly standbys = new Map<string, StandbyReaders>();
+  /** What it costs a pipeline to take a standby's session over from its reader. */
+  private readonly takeovers: StandbyTakeovers;
   /**
    * Each stream's playlists for players outside the page. A stream has them before its pipeline: a
    * player may ask while the stream's engine still starts.
@@ -106,6 +109,7 @@ export class PipelineManager {
     this.settings = settings;
     this.clock = options.clock ?? steadyNow;
     this.logger = logger;
+    this.takeovers = new StandbyTakeovers(logger, [service.registry]);
     this.spawner = spawner;
     this.standbySettings = standbySettings;
     this.watchLiveEdge = options.watchLiveEdge ?? watchLiveEdge;
@@ -305,6 +309,12 @@ export class PipelineManager {
           layoutGap: (stream, ms) => {
             this.layoutGaps.observe({ stream }, ms / 1000);
           },
+          sourceStarted: (stream, from, start) => {
+            this.takeovers.started(stream, from, start);
+          },
+          sourceRefused: (stream, from, how) => {
+            this.takeovers.refused(stream, from, how);
+          },
           fullSegment: this.segmentsTo(playlists.external),
           originalSegment: this.segmentsTo(playlists.original),
         },
@@ -318,6 +328,7 @@ export class PipelineManager {
         }
       }
       this.layoutGaps.zero({ stream: id });
+      this.takeovers.track(id);
       // Here and not with the stream's playlist for players outside the page, which there can be
       // before a pipeline: only a stream that had video can count a slate in its place.
       this.slates.inc({ stream: id }, 0);
@@ -326,8 +337,12 @@ export class PipelineManager {
     // engine allows one reader per session. Right after the standby's reader lets go, the engine
     // may still refuse a new one for a moment, so the pipeline opens the source again if its run
     // fails before any video.
-    const released = (await this.standbys.get(id)?.release(source)) ?? false;
-    await pipeline.start(source, handover, released ? REOPENS_AFTER_RELEASE : 0, stat);
+    const trail = await this.standbys.get(id)?.release(source);
+    // Not for a stream that was stopped while the reader let go: nothing forgets it after that.
+    if (this.pipelines.get(id) === pipeline) {
+      this.takeovers.opening(id, source, trail);
+    }
+    await pipeline.start(source, handover, trail === undefined ? 0 : REOPENS_AFTER_RELEASE, stat);
     return pipeline.status();
   }
 
@@ -355,6 +370,8 @@ export class PipelineManager {
         this.decoder,
       );
       this.standbys.set(id, readers);
+      // A stream can start from a standby, before it has a pipeline: that takeover counts from zero too.
+      this.takeovers.track(id);
     }
     const result = readers.set(wanted);
     if (readers.size === 0) {
@@ -445,6 +462,7 @@ export class PipelineManager {
     const pipeline = this.pipelines.get(id);
     this.pipelines.delete(id);
     this.externals.delete(id);
+    this.takeovers.forget(id);
     this.standbys.get(id)?.closeAll();
     this.standbys.delete(id);
     if (pipeline === undefined) {

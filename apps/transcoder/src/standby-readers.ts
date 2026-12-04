@@ -11,6 +11,7 @@ import {
 } from "./decode-check.ts";
 import { FollowBrake } from "./follow-brake.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS, LiveEdge, type LiveEdgeSettings, type WatchLiveEdge } from "./live-edge.ts";
+import { LastPcrs } from "./pcr.ts";
 import { TsPackets } from "./ts-packets.ts";
 import { LayoutChanges } from "./ts-tables.ts";
 
@@ -44,6 +45,17 @@ interface ReaderDeps {
 
 /** A connection that brought this much without one MPEG-TS packet of stream data gets a warning. */
 const NOT_VIDEO_WARN_BYTES = 1024 * 1024;
+
+/**
+ * What a standby's reader last got from its session, for the pipeline that reads the session next
+ * to tell what the change of reader cost (see `PipelineManager.start`).
+ */
+export interface StandbyTrail {
+  /** When its last bytes came, whatever they were; undefined when none ever did. */
+  lastBytesAt: number | undefined;
+  /** The last PCR it got on a PID, if any: where in the broadcast it was (see `pcrOf`). */
+  lastPcr: (pid: number) => number | undefined;
+}
 
 /** How standby readers follow their sessions' live edges (see `LiveEdge`). */
 export interface StandbyLiveEdge {
@@ -82,6 +94,10 @@ class StandbyReader {
   private state: StandbyReaderStatus["state"] = "connecting";
   private bytes = 0;
   private lastDataAt: number | undefined;
+  /** When bytes last came, video or not (see `StandbyTrail`). */
+  private lastBytesAt: number | undefined;
+  /** Where in the broadcast it is, by the clock the broadcast sends (see `StandbyTrail`). */
+  private readonly pcrs = new LastPcrs();
   private error: string | null = null;
   private readonly decoder: DecodeChecker | undefined;
   /** Whether the last decode check found video; undefined before the first one ended. */
@@ -124,6 +140,11 @@ class StandbyReader {
       error: this.error,
       liveEdge: this.watch?.edge.view() ?? null,
     };
+  }
+
+  /** What it last got (see `StandbyTrail`). */
+  trail(): StandbyTrail {
+    return { lastBytesAt: this.lastBytesAt, lastPcr: (pid) => this.pcrs.on(pid) };
   }
 
   /**
@@ -186,9 +207,14 @@ class StandbyReader {
         await response.body?.cancel();
         throw new Error(`the engine answered ${String(response.status)}`);
       }
+      const visit = (data: Uint8Array, at: number): void => {
+        layouts.packet(data, at);
+        this.pcrs.packet(data, at);
+      };
       for await (const chunk of response.body) {
         this.bytes += (chunk as Uint8Array).byteLength;
-        const video = packets.push(chunk as Uint8Array, layouts.packet) > 0;
+        this.lastBytesAt = this.now();
+        const video = packets.push(chunk as Uint8Array, visit) > 0;
         if (layouts.changed()) {
           this.relaidOut();
         }
@@ -384,18 +410,20 @@ export class StandbyReaders {
 
   /**
    * Stops reading a source that the stream's pipeline reads from now on, for its ffmpeg: the
-   * engine allows one reader per session. Settles once the connection is closed and the engine had a moment to notice, with
-   * true when the source had a reader.
+   * engine allows one reader per session. Settles once the connection is closed and the engine had
+   * a moment to notice, with what the reader last got (see `StandbyTrail`), or with undefined when
+   * the source had no reader.
    */
-  async release(source: string): Promise<boolean> {
+  async release(source: string): Promise<StandbyTrail | undefined> {
     const reader = this.readers.get(source);
     if (reader === undefined) {
-      return false;
+      return undefined;
     }
     this.readers.delete(source);
     await reader.close();
+    const trail = reader.trail();
     await wait(this.settings.releaseGraceMs ?? 0);
-    return true;
+    return trail;
   }
 
   status(): StandbyReaderStatus[] {

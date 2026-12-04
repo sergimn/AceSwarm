@@ -11,7 +11,7 @@ import {
 } from "../src/decode-check.ts";
 import type { LiveEdge } from "../src/live-edge.ts";
 import { StandbyReaders } from "../src/standby-readers.ts";
-import { concatBytes, noise, NULL_PID, tablePackets, tsPackets } from "./ts-fixtures.ts";
+import { concatBytes, noise, NULL_PID, pcrPacket, tablePackets, tsPackets, VIDEO_PID } from "./ts-fixtures.ts";
 
 const logger = createLogger("test", "silent");
 const settings = { idleTimeoutMs: 200, retryMs: 5 };
@@ -536,7 +536,7 @@ describe("StandbyReaders", () => {
     const released = readers.release("http://e1/play");
     expect(checks[0]?.stopped).toBe(true);
     expect(cancelled.length).toBeGreaterThanOrEqual(1);
-    expect(await released).toBe(true);
+    expect(await released).toBeDefined();
   });
 
   test("asks for no decode check on data that isn't MPEG-TS, and waits while none is free", async () => {
@@ -597,9 +597,35 @@ describe("StandbyReaders", () => {
     const released = readers.release("http://e1/play");
     expect(engine.requests[0]?.aborted()).toBe(true);
     expect(readers.status()).toEqual([]);
-    expect(await released).toBe(true);
+    // It never got a byte.
+    expect((await released)?.lastBytesAt).toBeUndefined();
     // A source without a reader: nothing to wait for.
-    expect(await readers.release("http://e1/play")).toBe(false);
+    expect(await readers.release("http://e1/play")).toBeUndefined();
+  });
+
+  test("tells what it last got when it lets go: when, and where in the broadcast", async () => {
+    const engine = fakeEngine();
+    const clock = { now: 50_000 };
+    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now);
+    readers.set(["http://e1/play"]);
+    await vi.waitFor(() => {
+      expect(engine.bodies).toHaveLength(1);
+    });
+    engine.bodies[0]?.enqueue(concatBytes(tsPackets(5), pcrPacket(7000), tsPackets(5), pcrPacket(7040)));
+    await vi.waitFor(() => {
+      expect(readers.status()[0]?.bytes).toBe(12 * 188);
+    });
+    // Bytes that aren't video count for when it last got something, and carry no clock.
+    clock.now = 53_000;
+    engine.bodies[0]?.enqueue(new Uint8Array(4096));
+    await vi.waitFor(() => {
+      expect(readers.status()[0]?.bytes).toBe(12 * 188 + 4096);
+    });
+    clock.now = 60_000;
+    const trail = await readers.release("http://e1/play");
+    expect(trail?.lastBytesAt).toBe(53_000);
+    expect(trail?.lastPcr(VIDEO_PID)).toBe(7040);
+    expect(trail?.lastPcr(257)).toBeUndefined();
   });
 
   test("lets go of a source only once its connection is closed and the engine had time to notice", async () => {
@@ -610,7 +636,7 @@ describe("StandbyReaders", () => {
       expect(engine.bodies).toHaveLength(1);
     });
     const startedAt = performance.now();
-    expect(await readers.release("http://e1/play")).toBe(true);
+    expect(await readers.release("http://e1/play")).toBeDefined();
     expect(performance.now() - startedAt).toBeGreaterThanOrEqual(45);
     expect(engine.requests).toHaveLength(1);
   });

@@ -114,3 +114,25 @@ test("the overview's layout change panels count over one step of the graph, or o
     }
   }
 });
+
+test("the overview's row on moves to a hot standby shows what each takeover of a standby's session cost", () => {
+  const row = overview.panels.findIndex(({ title }) => title === "Moves to a hot standby");
+  const inRow = overview.panels.slice(row + 1, row + 4);
+  expect(inRow.map(({ title }) => title)).toEqual([
+    "Wait for the standby's stream at each move",
+    "Broadcast skipped at each move to a standby",
+    "Engine refusals at moves to a standby per hour",
+  ]);
+  const [gap, lost, refusals] = inRow.map(({ targets = [] }) => targets.map(({ expr }) => expr).join(" "));
+  // Each move's own value: what the histogram's sum grew by, over how many moves it counted.
+  for (const [query, metric] of [
+    [gap, "aceswarm_pipeline_standby_takeover_gap_seconds"],
+    [lost, "aceswarm_pipeline_standby_takeover_lost_seconds"],
+  ]) {
+    expect(query).toContain(`increase(${String(metric)}_sum[$__rate_interval])`);
+    expect(query).toContain(`increase(${String(metric)}_count[$__rate_interval])) > 0`);
+  }
+  expect(inRow.slice(0, 2).map(({ interval }) => interval)).toEqual(["1m", "1m"]);
+  // By how the engine turned the reader away, which the two engines do differently.
+  expect(refusals).toContain("sum by (stream, how) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h]))");
+});
