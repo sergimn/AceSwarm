@@ -502,6 +502,18 @@ const LOOK_MODELS = [
 const AT_ONCE_CASES = [17, 30].flatMap((behind) => [6, 8, 10, 12].map((pause) => ({ behind, pause })));
 
 /**
+ * The cases of the test of a count that ends once the stream made up slowly for a pause: the rate
+ * it made up at, when in the second the pipeline looks, and how late (in seconds) the stream's last
+ * segment before the pause came.
+ */
+const LATE_BEFORE_PAUSE_CASES = [1.08, 1.1, 1.15, 1.2].flatMap((rate) =>
+  [0, 0.25, 0.5, 0.75].flatMap((phase) => [0, 0.3, 0.6, 0.9].map((late) => ({ rate, phase, late }))),
+);
+
+/** The cases of the test that no segment in its own time is left out after a slow catch-up: the rate it made up at and the seed of the random stream. */
+const SLOW_CATCH_UP_CASES = [1.05, 1.1, 1.15].flatMap((rate) => SLOW_CATCH_UP_SEEDS.map((seed) => ({ rate, seed })));
+
+/**
  * Notes in `listedAt` when each entry of `listed` was first listed, at `now`, and returns `now` if
  * one of the stream's segments is listed for the first time right behind the slate after `after`.
  */
@@ -1576,44 +1588,44 @@ describe("ExternalPlaylist", () => {
     }
   });
 
-  it("ends the count once the stream made up slowly for a pause whose last segment before it came late", () => {
-    for (const rate of [1.08, 1.1, 1.15, 1.2]) {
-      for (const phase of [0, 0.25, 0.5, 0.75]) {
-        for (const late of [0, 0.3, 0.6, 0.9]) {
-          const where = `${String(rate)}x, looks at ${String(phase)}, ${String(late)} s late`;
-          // The stream's last segment before the pause comes up to 0.9 seconds late: when the slate
-          // takes over, the stream is behind by as much as that one was noticed late, and it makes
-          // up for that too. A segment that came alone and didn't fit was listed meanwhile (see
-          // `firstListed` in the source), and the count must not owe what it didn't fit by.
-          const { writes } = catchingUp(rate, 200);
-          writes[9] = (writes[9] ?? 0) + late;
-          const { at, segment } = playedSlowly(writes, phase, [9], 400);
-          // Minutes after it made up for the pause, three segments at once are all listed, as when
-          // the stream is back for good (see the test of three at once after half a minute).
-          for (const index of [200, 201, 202]) {
-            segment(401, 1, index);
-          }
-          expect(at(401), where).toMatch(/g1:199 g1:200 g1:201 g1:202$/);
-        }
+  // One test for each rate, phase of the looks and lateness. Together they take a quarter of a
+  // second of processor time, so one test for all of them ran out of the 5 seconds a test gets
+  // on a slow CI runner (it took 8 seconds there). Each of these takes a few milliseconds, and a
+  // failure names its case.
+  it.each(LATE_BEFORE_PAUSE_CASES)(
+    "ends the count once the stream made up slowly for a pause whose last segment before it came late: $rate times real time, looks at $phase, $late s late",
+    ({ rate, phase, late }) => {
+      // The stream's last segment before the pause comes up to 0.9 seconds late: when the slate
+      // takes over, the stream is behind by as much as that one was noticed late, and it makes
+      // up for that too. A segment that came alone and didn't fit was listed meanwhile (see
+      // `firstListed` in the source), and the count must not owe what it didn't fit by.
+      const { writes } = catchingUp(rate, 200);
+      writes[9] = (writes[9] ?? 0) + late;
+      const { at, segment } = playedSlowly(writes, phase, [9], 400);
+      // Minutes after it made up for the pause, three segments at once are all listed, as when
+      // the stream is back for good (see the test of three at once after half a minute).
+      for (const index of [200, 201, 202]) {
+        segment(401, 1, index);
       }
-    }
-  });
+      expect(at(401)).toMatch(/g1:199 g1:200 g1:201 g1:202$/);
+    },
+  );
 
-  it("never leaves out a segment in its own time once the stream made up slowly for a pause", () => {
-    for (const rate of [1.05, 1.1, 1.15]) {
-      for (const seed of SLOW_CATCH_UP_SEEDS) {
-        // Each stream pauses once, and makes up for it slowly. A segment that came alone and didn't
-        // fit is listed only once the stream is back in its own time (see `firstListed` in the
-        // source): listed while the stream still makes up, it lets through some of that, which the
-        // count then owes, and the count never ends. Its next segment noticed early is left out.
-        const random = seeded(seed);
-        const written = pausedOnce(random, rate);
-        const where = `${String(rate)}x, seed ${String(seed)}`;
-        const watch = watched(where, written, random, written.at(-1)?.at ?? 0);
-        expect(watch.slates, where).toBe(1);
-      }
-    }
-  });
+  // One test for each rate and seed, as above.
+  it.each(SLOW_CATCH_UP_CASES)(
+    "never leaves out a segment in its own time once the stream made up slowly for a pause: $rate times real time, seed $seed",
+    ({ rate, seed }) => {
+      // The stream pauses once, and makes up for it slowly. A segment that came alone and didn't
+      // fit is listed only once the stream is back in its own time (see `firstListed` in the
+      // source): listed while the stream still makes up, it lets through some of that, which the
+      // count then owes, and the count never ends. Its next segment noticed early is left out.
+      const random = seeded(seed);
+      const written = pausedOnce(random, rate);
+      const where = `${String(rate)}x, seed ${String(seed)}`;
+      const watch = watched(where, written, random, written.at(-1)?.at ?? 0);
+      expect(watch.slates, where).toBe(1);
+    },
+  );
 
   // One test for each time the stream came back late and each pause. Together they take about 1.5
   // seconds of processor time, so one test for all of them ran out of the 5 seconds a test gets on
