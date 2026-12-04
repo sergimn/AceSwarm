@@ -36,10 +36,13 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * over the engines' network.
  *
  * Each move to a standby is a change of reader on the standby's session: the transcoder read it
- * and threw the data away, and now reads it for the stream. The spec notes what each change cost
- * (how long no reader got anything, and how much of the broadcast reached none), and what an
- * engine answers a second reader of a session that has one. The arm64 leg of the E2E workflow
- * runs the cases tagged `@arm64`, so both are known for the arm64 engine too.
+ * and threw the data away, and now reads it for the stream. Every session is opened for several
+ * readers, so the standby's reader reads on until the stream's reader has the stream: the spec
+ * checks that each change went so, without a time when no reader got anything and without a run
+ * of ffmpeg lost, notes what else it cost (how much of the broadcast came twice, how long the new
+ * run took), and checks that an engine serves a second reader of a session that has one. The
+ * arm64 leg of the E2E workflow runs the cases tagged `@arm64`, so all of it holds for the arm64
+ * engine too.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -113,6 +116,7 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   const takeover = standbyTakeovers(run.streamId)[seen]!;
   const handover = handoversCompleted(run.streamId).at(-1);
   const said = [
+    `the readers changed by ${takeover.how}`,
     `no reader got anything for ${String(takeover.gapMs)} ms`,
     `${String(takeover.streamJumpMs)} ms of the broadcast reached no reader (below zero: came twice)`,
     `the engine answered the new reader with text ${String(takeover.textAnswers)} times`,
@@ -122,11 +126,9 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   const description = `${what} (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "standby takeover", description });
   process.stdout.write(`[standby takeover] ${description}\n`);
-  // Only that it was measured: how long it may take is for the change that shortens it.
-  expect(takeover.gapMs).toBeGreaterThanOrEqual(0);
-  expect(takeover.gapMs).toBeLessThan(60_000);
-  expect(takeover.textAnswers).toBeGreaterThanOrEqual(0);
-  expect(takeover.failedOpens).toBeGreaterThanOrEqual(0);
+  // The session was opened for several readers: the standby's reader read on until the stream's
+  // had the stream, so the engine turned no reader away, and no run of ffmpeg was lost to that.
+  expect(takeover).toMatchObject({ how: "overlap", gapMs: 0, textAnswers: 0, failedOpens: 0 });
   // The metrics count it on top of the ones before: a stream's series don't start over when its
   // standbys come back, which they did since the last takeover.
   const told = standbyTakeovers(run.streamId).filter(({ gapMs }) => gapMs !== null).length;
@@ -256,23 +258,25 @@ test("a second reader of the session the stream plays from", { tag: "@arm64" }, 
   expect(source).toBeTruthy();
   const starts = pipelineStarts(run.streamId);
 
-  // What the engine answers one more reader of the session ffmpeg reads: by default it serves one
-  // reader of a broadcast at a time, and turns the next away.
-  const second = readFromTranscoder(source!, 5000);
+  // What the engine answers one more reader of the session ffmpeg reads. By default it serves one
+  // reader of a broadcast at a time and turns the next away, with "failed to seek" inside an answer
+  // that is not well-formed HTTP. AceSwarm opens every session for several readers.
+  const second = readFromTranscoder(source!, 8000);
   const said = [
     `answered ${second.answers.map((answer) => JSON.stringify(answer)).join(", then ")}`,
     `${String(second.bytes)} bytes`,
-    second.ended ? "ended by the engine" : "still open after 5 s",
+    second.ended ? "ended by the engine" : "still open after 8 s",
     `error ${String(second.error)}`,
     `begins with ${JSON.stringify(second.head.slice(0, 300))}`,
   ];
   const description = `a second reader of a session with a reader (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "second reader", description });
   process.stdout.write(`[second reader] ${description}\n`);
-  // Both engine builds say "failed to seek" in place of video, in an answer that is not well-formed
-  // HTTP (a second status line in the middle of its head), which the line above shows as it came:
-  // the transcoder's HTTP client rejects it, so its reader ends without a byte.
-  expect(second.head).toContain("failed to seek");
+  // It gets the stream too: more than a head and a few packets of it, and the engine doesn't end it.
+  expect(second.head).not.toContain("failed to seek");
+  expect(second.error).toBeNull();
+  expect(second.ended).toBe(false);
+  expect(second.bytes).toBeGreaterThan(100_000);
 
   // The reader it has is not disturbed: the stream plays on from the same ffmpeg run.
   await new Promise((resolve) => setTimeout(resolve, 5000));

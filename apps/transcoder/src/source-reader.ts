@@ -165,7 +165,8 @@ type Piece = { sink: Sink; bytes: Uint8Array } | { sink: Sink; end: true };
  *   ("failed to seek"), which ffmpeg takes for invalid data. The reader asks again every second
  *   for as long as it would wait for data, without an ffmpeg run failing each time.
  *
- * Anything that is not MPEG-TS is passed on as it comes. The engine allows one reader per session.
+ * Anything that is not MPEG-TS is passed on as it comes. A session takes one reader, unless it was
+ * opened for several (see `StandbyTakeovers`).
  */
 class EngineReader implements SourceReader {
   private readonly request: SourceRequest;
@@ -282,7 +283,7 @@ class EngineReader implements SourceReader {
         await response.body?.cancel();
         return { ready: true, reason: `the engine answered ${String(response.status)}` };
       }
-      if (/^text\//i.test(response.headers.get("content-type") ?? "")) {
+      if (isTextAnswer(response)) {
         this.request.onRefused?.("text");
         return { ready: false, reason: `the engine answered "${await answerOf(response)}" instead of video` };
       }
@@ -663,8 +664,13 @@ class EngineReader implements SourceReader {
   }
 }
 
+/** Whether an engine answered with text where its stream should come (see `EngineReader`). */
+export function isTextAnswer(response: Response): boolean {
+  return /^text\//i.test(response.headers.get("content-type") ?? "");
+}
+
 /** The start of what an engine answered instead of video, as text. */
-async function answerOf(response: Response): Promise<string> {
+export async function answerOf(response: Response): Promise<string> {
   let text = "";
   const body = response.body ?? [];
   try {

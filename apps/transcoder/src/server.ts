@@ -27,7 +27,11 @@ const startQuery = z.object({ handover: z.enum(["true", "false"]).default("false
 /** A stream has a standby on at most a few other paths; the limit only guards against mistakes. */
 const standbySource = z.union([httpUrl, z.object({ source: httpUrl, stat: httpUrl.optional() })]);
 const standbysBody = z.object({ sources: z.array(standbySource).max(16) });
-/** How many times the pipeline opens a source again that a standby reader just let go of (see `start`). */
+/**
+ * How many times the pipeline opens a source again that it takes over from a standby's reader (see
+ * `start`): a session that takes one reader turns it away while that reader reads, and for a
+ * moment after it let go.
+ */
 const REOPENS_AFTER_RELEASE = 5;
 /**
  * The playlists for players outside the page, such as VLC (see `ExternalPlaylist`). Their own
@@ -300,8 +304,11 @@ export class PipelineManager {
           generationStarted: (stream, reason) => {
             this.generations.inc({ stream, reason });
           },
-          handover: (stream, result) => {
+          handover: (stream, result, source) => {
             this.handovers.inc({ stream, result });
+            if (result === "failed") {
+              this.takeovers.forget(stream, source);
+            }
           },
           layoutChanged: (stream, kind, run) => {
             this.layoutChanges.inc({ stream, kind, run });
@@ -333,29 +340,32 @@ export class PipelineManager {
       // before a pipeline: only a stream that had video can count a slate in its place.
       this.slates.inc({ stream: id }, 0);
     }
-    // A standby that becomes the source: the pipeline reads it from now on, for ffmpeg, and the
-    // engine allows one reader per session. Right after the standby's reader lets go, the engine
-    // may still refuse a new one for a moment, so the pipeline opens the source again if its run
-    // fails before any video.
-    const trail = await this.standbys.get(id)?.release(source);
-    // Not for a stream that was stopped while the reader let go: nothing forgets it after that.
-    if (this.pipelines.get(id) === pipeline) {
-      this.takeovers.opening(id, source, trail);
+    // A standby that becomes the source: the pipeline reads it from now on, for ffmpeg. The
+    // standby's reader reads on until the pipeline's has the stream, or until the engine turns the
+    // pipeline away because the session takes one reader (see `StandbyTakeovers`): the pipeline
+    // then opens the source again if its run fails before any video.
+    const takeover = this.takeovers.opening(id, source, this.standbys.get(id)?.lend(source));
+    try {
+      await pipeline.start(source, handover, takeover ? REOPENS_AFTER_RELEASE : 0, stat);
+    } catch (error) {
+      this.takeovers.forget(id, source);
+      throw error;
     }
-    await pipeline.start(source, handover, trail === undefined ? 0 : REOPENS_AFTER_RELEASE, stat);
     return pipeline.status();
   }
 
   /**
    * Reads exactly these standby sources of the stream from now on, leaving out any that ffmpeg
-   * reads. Also before the stream has a pipeline: the standbys of a stream that starts race its
-   * own start (the controller tells which one won by starting the pipeline on it).
+   * reads or is taking over (see `StandbyTakeovers`). Also before the stream has a pipeline: the
+   * standbys of a stream that starts race its own start (the controller tells which one won by
+   * starting the pipeline on it).
    */
   setStandbys(id: string, sources: readonly (string | StandbySource)[]): StandbyReaderStatus[] {
     const status = this.pipelines.get(id)?.status();
+    const read = new Set([status?.source, status?.pendingSource, this.takeovers.taking(id)]);
     const wanted = sources
       .map((source) => (typeof source === "string" ? { source } : source))
-      .filter(({ source }) => source !== status?.source && source !== status?.pendingSource);
+      .filter(({ source }) => !read.has(source));
     let readers = this.standbys.get(id);
     if (readers === undefined) {
       if (wanted.length === 0) {

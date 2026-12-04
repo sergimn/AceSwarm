@@ -19,8 +19,8 @@ export const KEY_FRAMES_PATIENCE_MS = 45_000;
 
 /**
  * How many times the source is opened again when the run that decodes every frame fails before
- * any video: the engine allows one reader per session, and may still refuse a new one for a
- * moment after the run it replaces let go.
+ * any video: a session that takes one reader may still refuse a new one for a moment after the
+ * run it replaces let go (see `StandbyTakeovers`).
  */
 export const REOPENS_AFTER_FALLBACK = 5;
 

@@ -113,7 +113,7 @@ export async function waitForHandover(
   throw new Error("the new path did not deliver video in time");
 }
 
-/** Whether the transcoder's current ffmpeg still reads the session (an engine allows one reader). */
+/** Whether the transcoder's current ffmpeg still reads the session: it needs no second reader then. */
 async function transcoderReads(transcoder: TranscoderClient, id: string, session: EngineSession): Promise<boolean> {
   const status = await transcoder.status(id).catch(() => undefined);
   return status?.source === session.playbackUrl && status.state !== "exited";

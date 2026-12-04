@@ -661,6 +661,11 @@ export function engineRunsEnded(streamId: string): EngineRunEnded[] {
  */
 export interface StandbyTakeover {
   stream: string;
+  /**
+   * How the session changed readers: the standby's reader read on until the stream's reader had the
+   * stream (`overlap`), or it let go first because the engine turned the stream's reader away (`released`).
+   */
+  how: "overlap" | "released";
   /** How long no reader got anything of the session, in ms. */
   gapMs: number | null;
   /** How much of the broadcast reached no reader, in ms of its own clock; below zero, how much came twice. */

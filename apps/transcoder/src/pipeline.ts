@@ -151,8 +151,8 @@ export class Pipeline {
    * for it.
    *
    * With `reopens`, the source is opened again up to that many times, each time by a new ffmpeg
-   * run, when a run fails before any video: an engine that has just lost another reader of the
-   * session may refuse a new one for a moment (it allows one reader per session).
+   * run, when a run fails before any video: a session that takes one reader turns a new one away
+   * while it has another, and for a moment after that one left (see `StandbyTakeovers`).
    *
    * With `stat`, the session's stat URL, its output is only published while its live edge moves.
    */
@@ -385,7 +385,7 @@ export class Pipeline {
       );
       this.retire(pending);
       this.pending = undefined;
-      this.events.handover(this.id, "failed");
+      this.events.handover(this.id, "failed", pending.source);
     } else if (pending.willReopen() && !timedOut) {
       if (this.mayReopenNow(pending)) {
         this.reopen(pending);
@@ -397,7 +397,7 @@ export class Pipeline {
       this.logger.warn({ generation: pending.number, error: pending.error, stderr }, "handover failed");
       this.retire(pending);
       this.pending = undefined;
-      this.events.handover(this.id, "failed");
+      this.events.handover(this.id, "failed", pending.source);
     }
   }
 
@@ -461,11 +461,10 @@ export class Pipeline {
       this.retire(previous);
     }
     // From the start of the new source's first run to its first segment: a run that failed and the
-    // wait before the source was opened again count. A standby's reader that had the source let go
-    // of it before that (see `PipelineManager.start`), which this leaves out.
+    // wait before the source was opened again count.
     const tookMs = this.now() - pending.handoverSince;
     this.logger.info({ generation: pending.number, tookMs }, "handover complete");
-    this.events.handover(this.id, "promoted");
+    this.events.handover(this.id, "promoted", pending.source);
   }
 
   /** The input timeout of a handover: the usual one, or the handover timeout when that is longer. */
