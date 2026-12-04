@@ -63,6 +63,7 @@ describe("engine memory settings", () => {
         gatewayIp: "172.31.250.2",
         dns: "1.1.1.1,9.9.9.9",
         memoryCacheMb: 512,
+        logLevel: "info",
         extraFlags: "--x 1",
         ...inMemory,
       }),
@@ -71,11 +72,27 @@ describe("engine memory settings", () => {
       "ACESWARM_DNS=1.1.1.1,9.9.9.9",
       "ACESWARM_MEMORY_CACHE_BYTES=536870912",
       "ACESWARM_DISK_CACHE_BYTES=0",
+      "ACESWARM_ENGINE_LOG_LEVEL=info",
       "ACESWARM_ENGINE_FLAGS=--x 1",
     ]);
-    expect(engineEnvironment({ gatewayIp: "x", dns: "y", memoryCacheMb: 0, extraFlags: "", ...inMemory })).toContain(
-      "ACESWARM_MEMORY_CACHE_BYTES=0",
-    );
+    expect(
+      engineEnvironment({ gatewayIp: "x", dns: "y", memoryCacheMb: 0, logLevel: "debug", extraFlags: "", ...inMemory }),
+    ).toContain("ACESWARM_MEMORY_CACHE_BYTES=0");
+  });
+});
+
+describe("engine log level", () => {
+  it("logs everything by default, and takes the engine's two quieter levels", () => {
+    expect(loadConfig({}).ENGINE_LOG_LEVEL).toBe("debug");
+    for (const level of ["debug", "info", "error"]) {
+      expect(loadConfig({ ENGINE_LOG_LEVEL: level }).ENGINE_LOG_LEVEL).toBe(level);
+    }
+  });
+
+  it("rejects a level the engine's start script doesn't know", () => {
+    for (const level of ["warn", "DEBUG", "info --evil", ""]) {
+      expect(() => loadConfig({ ENGINE_LOG_LEVEL: level }), level).toThrow(/ENGINE_LOG_LEVEL/);
+    }
   });
 });
 
@@ -86,19 +103,29 @@ describe("engine cache on disk", () => {
     expect(config.ENGINE_DISK_CACHE_MB).toBe(256);
     expect(engineMounts(inMemory)).toEqual([]);
     // The size alone changes nothing: without a folder there is no cache on disk.
-    expect(engineEnvironment({ gatewayIp: "x", dns: "y", memoryCacheMb: 128, extraFlags: "", ...inMemory })).toContain(
-      "ACESWARM_DISK_CACHE_BYTES=0",
-    );
+    expect(
+      engineEnvironment({
+        gatewayIp: "x",
+        dns: "y",
+        memoryCacheMb: 128,
+        logLevel: "debug",
+        extraFlags: "",
+        ...inMemory,
+      }),
+    ).toContain("ACESWARM_DISK_CACHE_BYTES=0");
   });
 
   it("mounts the folder into the engine and hands it the cache size in bytes", () => {
     const onDisk = { cacheDir: "/mnt/ssd/aceswarm cache", diskCacheMb: 300 };
     expect(engineMounts(onDisk)).toEqual([{ Type: "bind", Source: "/mnt/ssd/aceswarm cache", Target: "/cache" }]);
-    expect(engineEnvironment({ gatewayIp: "x", dns: "y", memoryCacheMb: 128, extraFlags: "", ...onDisk })).toEqual([
+    expect(
+      engineEnvironment({ gatewayIp: "x", dns: "y", memoryCacheMb: 128, logLevel: "debug", extraFlags: "", ...onDisk }),
+    ).toEqual([
       "ACESWARM_GATEWAY=x",
       "ACESWARM_DNS=y",
       "ACESWARM_MEMORY_CACHE_BYTES=134217728",
       "ACESWARM_DISK_CACHE_BYTES=314572800",
+      "ACESWARM_ENGINE_LOG_LEVEL=debug",
       "ACESWARM_ENGINE_FLAGS=",
     ]);
   });

@@ -57,6 +57,7 @@ services:
       # A folder on the host: the controller has every engine it creates mount it (see .env.example).
       ENGINE_CACHE_DIR: ${ENGINE_CACHE_DIR:-}
       ENGINE_DISK_CACHE_MB: ${ENGINE_DISK_CACHE_MB:-256}
+      ENGINE_LOG_LEVEL: ${ENGINE_LOG_LEVEL:-debug}
       ENGINE_EXTRA_FLAGS: ${ENGINE_EXTRA_FLAGS:-}
       ENGINE_DNS: ${ENGINE_DNS:-1.1.1.1,9.9.9.9}
       PATH_STRATEGY: ${PATH_STRATEGY:-sticky-best}
@@ -269,6 +270,7 @@ services:
     command: -config.file=/etc/loki/config.yaml -config.expand-env=true
     environment:
       LOKI_RETENTION: ${LOKI_RETENTION:-720h}
+      LOKI_ENGINE_DEBUG_RETENTION: ${LOKI_ENGINE_DEBUG_RETENTION:-72h}
     volumes:
       - ./monitoring/loki/config.yaml:/etc/loki/config.yaml:ro
       - loki:/loki

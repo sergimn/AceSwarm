@@ -49,6 +49,8 @@ const run = {
   broadcasts: [] as Broadcast[],
   /** The first test's stream, which the second test keeps playing next to its own. */
   firstId: "",
+  /** Whether the controller runs with ENGINE_CACHE_DIR right now. */
+  onDisk: false,
 };
 
 async function controllerIsUp(request: APIRequestContext): Promise<void> {
@@ -84,7 +86,10 @@ function engineCommandLines(engine: string): string {
   return engineExec(engine, "sh", "-c", String.raw`cat /proc/[0-9]*/cmdline | tr '\0' ' '`);
 }
 
-/** The engine's log, stdout and stderr both (the shim writes to stderr). */
+/**
+ * The engine's log, stdout and stderr both (the shim writes to stderr). Engines log at debug level,
+ * which soon outgrows execFileSync's 1 MB buffer.
+ */
 function engineLog(engine: string): string {
   return execFileSync("sh", ["-c", 'docker logs "$1" 2>&1', "sh", engine], {
     encoding: "utf8",
@@ -116,6 +121,11 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
+  // engine-logs.spec.ts runs next on this leg, with the stack as it was started.
+  if (run.onDisk) {
+    await stackUp();
+    await controllerIsUp(request);
+  }
   await resetStack(request);
   try {
     // The engines' folders belong to root and to the engine's user of the containers.
@@ -140,6 +150,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test("the arm64 engine keeps its stream cache in a folder under ENGINE_CACHE_DIR", async ({ request }) => {
+  run.onDisk = true;
   await stackUp({ ENGINE_CACHE_DIR: run.dir, ENGINE_DISK_CACHE_MB: String(CACHE_MB) });
   await controllerIsUp(request);
 

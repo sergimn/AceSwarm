@@ -26,15 +26,15 @@ description: How AceSwarm's end-to-end tests run with real Acestream engines, an
 
 Five jobs start together:
 
-| Job                                 | Role                                                                                          | Tells you                  |
-| ----------------------------------- | --------------------------------------------------------------------------------------------- | -------------------------- |
-| WireGuard server                    | `wg`: the VPN server under test                                                               | no AceSwarm result         |
-| Dummy Acestream broadcast           | `source`: eight real broadcasts (`bc1`-`bc8`) and the tracker                                 | no AceSwarm result         |
-| AceSwarm with real engines          | `stack`: Docker on `ubuntu-26.04`, plays `bc1`-`bc3`                                          | the result for Docker      |
-| AceSwarm with real engines (Podman) | `stack-podman`: rootless Podman on `ubuntu-26.04`, `bc4`-`bc6`                                | the result for Podman      |
-| AceSwarm with real engines (arm64)  | `stack-arm64`: Docker on `ubuntu-24.04-arm`, `bc7` and `bc8`, only `arm64-disk-cache.spec.ts` | the arm64 disk cache check |
+| Job                                 | Role                                                                                                                    | Tells you             |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| WireGuard server                    | `wg`: the VPN server under test                                                                                         | no AceSwarm result    |
+| Dummy Acestream broadcast           | `source`: eight real broadcasts (`bc1`-`bc8`) and the tracker                                                           | no AceSwarm result    |
+| AceSwarm with real engines          | `stack`: Docker on `ubuntu-26.04`, plays `bc1`-`bc3`                                                                    | the result for Docker |
+| AceSwarm with real engines (Podman) | `stack-podman`: rootless Podman on `ubuntu-26.04`, `bc4`-`bc6`                                                          | the result for Podman |
+| AceSwarm with real engines (arm64)  | `stack-arm64`: Docker on `ubuntu-24.04-arm`, `bc7` and `bc8`, only `arm64-disk-cache.spec.ts` and `engine-logs.spec.ts` | the arm64 checks      |
 
-- The result is the **Run the tests** step of each x86_64 stack job, about half an hour. Playwright stops at 45 minutes. The **Run the arm64 disk cache test** step of the arm64 job takes a few minutes, with a limit of 20. Once the stacks have joined the mesh, the stack jobs don't cancel each other (a stack that fails before joining cancels the whole run), and a change is validated only when every stack job is green.
+- The result is the **Run the tests** step of each x86_64 stack job, about half an hour. Playwright stops at 45 minutes. The **Run the arm64 tests** step of the arm64 job takes a few minutes, with a limit of 25. Once the stacks have joined the mesh, the stack jobs don't cancel each other (a stack that fails before joining cancels the whole run), and a change is validated only when every stack job is green.
 - Specs run in file order with one worker, and each starts from `resetStack`. Most are serial: after a test fails, the rest of that file is skipped, so read the first failure.
 - A failed stack job uploads `e2e-results-<role>-<attempt>` (`stack`, `stack-podman` or `stack-arm64`): the Playwright report, traces, videos and `e2e-stack.log` (every service and engine). Each job's **Logs** step prints the mesh and its own side: the end of `e2e-stack.log`, the WireGuard server, or the tracker, ffmpeg and broadcast engines.
 - **Stop AceSwarm** on the Podman job may print "rootless netns: kill network process: permission denied". That step is allowed to fail and is not a test failure.
@@ -57,7 +57,7 @@ No other check is known to be flaky.
 - Get broadcasts with `broadcasts(n)` from `e2e/tests/mesh.ts`. Their infohashes and content IDs are new in every run, each x86_64 stack runner has three, and the arm64 one has two.
 - Open the page with `openApp(page)` (`helpers.ts`), never `page.goto("/")`: it loads the page again when Docker's network changes cut the load (see section 4).
 - Start from `resetStack(request)` (`e2e/tests/helpers.ts`) in `beforeAll`, and remove every fault the spec adds.
-- Both x86_64 runtimes have to pass; the arm64 job runs only its own spec. Use `docker` and `compose` from `helpers.ts` and the fault setters from `mesh.ts`, never iptables or the runtime directly: on Podman the rules go into another chain. Pause and unpause by container ID or name with `docker(...)`, because `compose unpause` finds nothing on Podman (see `paths.spec.ts`). Use `MESH.self`, not a literal address.
+- Both x86_64 runtimes have to pass; the arm64 job runs only its own specs (`arm64-disk-cache.spec.ts` and `engine-logs.spec.ts`). Use `docker` and `compose` from `helpers.ts` and the fault setters from `mesh.ts`, never iptables or the runtime directly: on Podman the rules go into another chain. Pause and unpause by container ID or name with `docker(...)`, because `compose unpause` finds nothing on Podman (see `paths.spec.ts`). Use `MESH.self`, not a literal address.
 - Real engines are slow to start: `waitForPlaying` allows 180 s. Don't shorten a timeout to make a spec faster.
 - Update the spec table and the order diagram in `e2e/README.md`.
 

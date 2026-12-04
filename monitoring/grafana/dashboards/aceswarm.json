@@ -58,6 +58,37 @@
         },
         "refresh": 2,
         "sort": 1
+      },
+      {
+        "name": "engine_level",
+        "label": "Engine log level",
+        "type": "custom",
+        "description": "Which lines the Engine logs panel shows. Info and up also shows the lines that have no level.",
+        "query": "Warnings and errors : warn|error|fatal,Info and up : info|warn|error|fatal|,Everything : .*",
+        "current": {
+          "text": "Info and up",
+          "value": "info|warn|error|fatal|"
+        },
+        "options": [
+          {
+            "text": "Warnings and errors",
+            "value": "warn|error|fatal",
+            "selected": false
+          },
+          {
+            "text": "Info and up",
+            "value": "info|warn|error|fatal|",
+            "selected": true
+          },
+          {
+            "text": "Everything",
+            "value": ".*",
+            "selected": false
+          }
+        ],
+        "includeAll": false,
+        "multi": false,
+        "hide": 0
       }
     ]
   },
@@ -4254,7 +4285,7 @@
     },
     {
       "type": "logs",
-      "title": "Warnings and errors",
+      "title": "Service warnings and errors",
       "id": 25,
       "datasource": {
         "type": "loki",
@@ -4287,22 +4318,408 @@
       }
     },
     {
-      "type": "logs",
-      "title": "Engine logs",
-      "id": 26,
+      "type": "timeseries",
+      "title": "Engine log lines per minute",
+      "id": 84,
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
       },
+      "interval": "1m",
+      "description": "Lines all engines of the chosen streams logged per minute, by level. Shared engines belong to no stream and count with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
       "gridPos": {
-        "h": 10,
-        "w": 24,
+        "h": 8,
+        "w": 9,
         "x": 0,
         "y": 286
       },
       "targets": [
         {
-          "expr": "{role=\"engine\", stream=~\"$stream\"}",
+          "expr": "label_replace(sum by (level) (rate({role=\"engine\", stream=~\"$stream\"} [$__auto])), \"level\", \"none\", \"level\", \"\") * 60",
+          "queryType": "range",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "legendFormat": "{{level}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "debug"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8F8F8F"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "info"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "warn"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fatal"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "dark-red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "none"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Engine log volume per hour",
+      "id": 85,
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      },
+      "interval": "1m",
+      "description": "Bytes of engine log that Loki takes in per hour, at the rate of each point, by level. This is the text as logged: Loki stores it compressed, several times smaller, and keeps the debug lines for LOKI_ENGINE_DEBUG_RETENTION and the rest for LOKI_RETENTION. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none.",
+      "gridPos": {
+        "h": 8,
+        "w": 9,
+        "x": 9,
+        "y": 286
+      },
+      "targets": [
+        {
+          "expr": "label_replace(sum by (level) (bytes_rate({role=\"engine\", stream=~\"$stream\"} [$__auto])), \"level\", \"none\", \"level\", \"\") * 3600",
+          "queryType": "range",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "legendFormat": "{{level}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "fillOpacity": 30,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "debug"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8F8F8F"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "info"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "warn"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "error"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "fatal"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "dark-red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "none"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "purple"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "title": "Engine logs in range",
+      "id": 86,
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      },
+      "description": "Bytes and lines of engine log in the dashboard's range, all levels, for the chosen streams (shared engines with All only), as logged, before Loki compresses it.",
+      "gridPos": {
+        "h": 8,
+        "w": 6,
+        "x": 18,
+        "y": 286
+      },
+      "targets": [
+        {
+          "expr": "sum(bytes_over_time({role=\"engine\", stream=~\"$stream\"} [$__range]))",
+          "queryType": "instant",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "legendFormat": "Bytes"
+        },
+        {
+          "expr": "sum(count_over_time({role=\"engine\", stream=~\"$stream\"} [$__range]))",
+          "queryType": "instant",
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          },
+          "legendFormat": "Lines"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "A"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "displayName",
+                "value": "Bytes"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Lines"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "orientation": "vertical"
+      }
+    },
+    {
+      "type": "logs",
+      "title": "Engine warnings and errors",
+      "id": 87,
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      },
+      "description": "The engines' own warnings and errors, newest first. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it.",
+      "gridPos": {
+        "h": 10,
+        "w": 24,
+        "x": 0,
+        "y": 294
+      },
+      "targets": [
+        {
+          "expr": "{role=\"engine\", stream=~\"$stream\", level=~\"warn|error|fatal\"}",
+          "queryType": "range",
           "refId": "A",
           "datasource": {
             "type": "loki",
@@ -4316,9 +4733,44 @@
       },
       "options": {
         "showTime": true,
-        "wrapLogMessage": true,
+        "wrapLogMessage": false,
         "sortOrder": "Descending"
       }
+    },
+    {
+      "type": "logs",
+      "title": "Engine logs",
+      "id": 26,
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      },
+      "gridPos": {
+        "h": 12,
+        "w": 24,
+        "x": 0,
+        "y": 304
+      },
+      "targets": [
+        {
+          "expr": "{role=\"engine\", stream=~\"$stream\", level=~\"${engine_level:raw}\"}",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": false,
+        "sortOrder": "Descending"
+      },
+      "description": "Every message of the engines of the chosen streams, newest first, at the level picked in Engine log level at the top: Warnings and errors, Info and up (with the lines that have no level) or Everything, debug included. Shared engines belong to no stream and show with All only. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it."
     }
   ]
 }

@@ -1317,6 +1317,42 @@
           }
         ]
       }
+    },
+    {
+      "type": "logs",
+      "title": "Engine warnings and errors",
+      "id": 16,
+      "datasource": {
+        "type": "loki",
+        "uid": "${logs}"
+      },
+      "description": "The warnings and errors of the stream's own engines, newest first. A stream that plays from its path's shared engine has none here: the overview shows the shared engines' lines. Engines log at ENGINE_LOG_LEVEL (debug by default), and every line says its level: the engine's image adds it to the engine's own format. A line without one, such as the engine wrapper's, counts as none. Each message is one line, its traceback included: click it to read all of it.",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 39
+      },
+      "targets": [
+        {
+          "expr": "{role=\"engine\", stream=\"$stream\", level=~\"warn|error|fatal\"}",
+          "queryType": "range",
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${logs}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": false,
+        "sortOrder": "Descending"
+      }
     }
   ]
 }

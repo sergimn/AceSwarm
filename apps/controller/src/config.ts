@@ -57,6 +57,10 @@ const stackName = z
   .regex(/^[a-z0-9][a-z0-9_-]*$/)
   .default("aceswarm");
 
+/** How much an engine logs (ENGINE_LOG_LEVEL), as engine/start-*.sh take it. */
+export const ENGINE_LOG_LEVELS = ["debug", "info", "error"] as const;
+export type EngineLogLevel = (typeof ENGINE_LOG_LEVELS)[number];
+
 const schema = z
   .object({
     PORT: envInt(8080),
@@ -103,6 +107,12 @@ const schema = z
     ENGINE_DISK_CACHE_MB: z.coerce.number().int().min(MIN_ENGINE_DISK_CACHE_MB).max(1_048_576).default(256),
     /** How often engine memory is sampled for the metrics. */
     ENGINE_STATS_SECONDS: envInt(15),
+    /**
+     * How much each engine logs: `debug` (all it has to say), `info` (the x86_64 engine's own
+     * default) or `error`. Every line says its level (engine/sitecustomize.py). Engines started after
+     * a change use it.
+     */
+    ENGINE_LOG_LEVEL: z.enum(ENGINE_LOG_LEVELS).default("debug"),
     ENGINE_EXTRA_FLAGS: z.string().default(""),
     /** DNS servers for engines, reached through the gateway like the rest of their traffic. */
     ENGINE_DNS: z.string().default("1.1.1.1,9.9.9.9"),
