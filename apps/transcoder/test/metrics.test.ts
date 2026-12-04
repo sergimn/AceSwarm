@@ -209,24 +209,46 @@ describe("the transcoder's metrics", () => {
     });
   });
 
-  test("says how long players waited for video at each layout change, from zero", async () => {
-    await manager.start("s1", "http://e1/play", false);
-    opened[0]?.layout(layoutOf(256));
-    const waits = (): Promise<Record<string, string>> => seriesOf("aceswarm_pipeline_layout_change_gap_seconds_count");
-    expect(await waits()).toEqual({ "": "0" });
+  /** How many layout gaps the first stream's players got, and how many seconds they waited in all. */
+  const waits = (): Promise<Record<string, string>> => seriesOf("aceswarm_pipeline_layout_change_gap_seconds_count");
+  const waited = (): Promise<Record<string, string>> => seriesOf("aceswarm_pipeline_layout_change_gap_seconds_sum");
+
+  /** The first stream's run plays, and the broadcast moves its streams: the same run reads on, and a gap ends. */
+  async function layoutGapEnds(): Promise<void> {
     // The run plays: players got a frame.
     const directory = join(hlsDir, "s1", "g1", "full");
     await mkdir(directory, { recursive: true });
     await writeFile(join(directory, "index.m3u8"), "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\nseg_000000.ts\n");
     await progress(0, "frame=50\nfps=25\nprogress=continue\n");
     await manager.get("s1")?.sync();
-    // The broadcast moves its streams, and the same run reads on: its next frame ends the wait.
+    // The same run reads on over the move: its next frame ends the wait.
     opened[0]?.move(layoutOf(211));
     await sleep(20);
     await progress(0, "frame=60\nfps=25\nprogress=continue\n");
+  }
+
+  test("says how long players waited for video at each layout change, from zero", async () => {
+    await manager.start("s1", "http://e1/play", false);
+    opened[0]?.layout(layoutOf(256));
+    expect(await waits()).toEqual({ "": "0" });
+    await layoutGapEnds();
     expect(await waits()).toEqual({ "": "1" });
-    const waited = Number((await seriesOf("aceswarm_pipeline_layout_change_gap_seconds_sum"))[""]);
-    expect(waited).toBeGreaterThanOrEqual(0.02);
-    expect(waited).toBeLessThan(5);
+    const seconds = Number((await waited())[""]);
+    expect(seconds).toBeGreaterThanOrEqual(0.02);
+    expect(seconds).toBeLessThan(5);
+  });
+
+  test("keeps what it counted of a stream's layout gaps when the stream stops and starts again", async () => {
+    await manager.start("s1", "http://e1/play", false);
+    opened[0]?.layout(layoutOf(256));
+    await layoutGapEnds();
+    expect(await waits()).toEqual({ "": "1" });
+    const before = await waited();
+
+    // The pipeline is made again after each stop (a restart, a disable and enable): it counts on from there.
+    await manager.stop("s1");
+    await manager.start("s1", "http://e1/play", false);
+    expect(await waits()).toEqual({ "": "1" });
+    expect(await waited()).toEqual(before);
   });
 });
