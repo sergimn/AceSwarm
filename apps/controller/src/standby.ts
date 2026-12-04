@@ -8,7 +8,7 @@ import { lookupFails } from "./path-start-health.ts";
 import { nextRecovery } from "./recovery.ts";
 import type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
 import { StandbyEngine, type StandbyEngineDeps } from "./standby-engine.ts";
-import { readerNote, standbyViews } from "./standby-view.ts";
+import { bySource, learnFromReaders, openSessions, standbyViews } from "./standby-view.ts";
 
 export { DEFAULT_STANDBY_SETTINGS } from "./standby-deps.ts";
 export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
@@ -94,6 +94,7 @@ export class StreamStandbys {
    */
   async maintain(context: StandbyContext): Promise<void> {
     const moves = this.moves;
+    this.markStreamThere(context.current);
     const wanted = this.dropUnwanted(context);
     if (wanted && context.known) {
       this.usable = context.usable;
@@ -141,10 +142,10 @@ export class StreamStandbys {
     if (this.standbys.size === 0) {
       return;
     }
-    const sessions = this.bySource(this.openSessions());
+    const sessions = bySource(openSessions(this.standbys));
     try {
       const readers = await this.deps.transcoder.standbyStatus(this.deps.streamId);
-      this.learn(sessions, readers ?? []);
+      learnFromReaders(sessions, readers ?? []);
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "could not reach the transcoder for the standbys");
     }
@@ -178,9 +179,49 @@ export class StreamStandbys {
     return standby?.isStable(this.deps.settings) === true ? this.take(standby) : undefined;
   }
 
-  /** The standby on `path` once its session is open, hot or not, taken out for a move there. */
-  takeOn(path: string): TakenStandby | undefined {
-    return this.take(this.ready().find((standby) => standby.path === path));
+  /**
+   * The standby on `path` once its session is open, hot or not, taken out for a move there. With
+   * `blocked`, also one that a failover to failed (see `restore`).
+   */
+  takeOn(path: string, blocked = false): TakenStandby | undefined {
+    return this.take(this.ready(blocked).find((standby) => standby.path === path));
+  }
+
+  /**
+   * The standby on `path`, taken out for a move to that path's shared engine. The stream must not
+   * open a session of its own there next to its standby's: the engine ends every session of a
+   * content on it when one of them stops, and the standby's stops once the stream plays there. So
+   * the move waits for what the standby is doing (opening its session, say) and takes its session,
+   * also from one that a failover failed to. Undefined when the standby has no session: `vacate`.
+   */
+  async claim(path: string): Promise<TakenStandby | undefined> {
+    const ready = this.takeOn(path);
+    if (ready !== undefined) {
+      return ready;
+    }
+    await this.settle((standby) => standby.path === path);
+    const taken = this.takeOn(path, true);
+    if (taken !== undefined) {
+      this.deps.metrics.secondSessionsAvoided.inc({ stream: this.deps.streamId, how: "took" });
+    }
+    return taken;
+  }
+
+  /**
+   * Removes the stream's standby on `path`, and waits until it, and any that went from there, is
+   * gone with its session stopped: the stream opens its own session on that shared engine next, and
+   * a stop that came after would end it (see `claim`).
+   */
+  async vacate(path: string): Promise<void> {
+    const standby = this.standbys.get(path);
+    const there = (other: StandbyEngine): boolean => other.path === path;
+    if (standby !== undefined || this.leaving.values().some(there)) {
+      this.deps.metrics.secondSessionsAvoided.inc({ stream: this.deps.streamId, how: "removed" });
+    }
+    if (standby !== undefined) {
+      this.drop(standby, "the stream moves to its path");
+    }
+    await this.settle(there);
   }
 
   /**
@@ -305,6 +346,16 @@ export class StreamStandbys {
   }
 
   // ---- checks ---------------------------------------------------------------------------------
+
+  /**
+   * Notes which standbys are on the shared engine the stream plays from, those that went and are not
+   * removed yet too: a stop of their sessions would end the stream's own (see `StandbyEngine.streamThere`).
+   */
+  private markStreamThere(current: string | null): void {
+    for (const standby of [...this.standbys.values(), ...this.leaving]) {
+      standby.streamThere = standby.shared && standby.path === current;
+    }
+  }
 
   private dropUnneeded(context: StandbyContext): void {
     // Standbys keep their paths over better ones: moving a standby starts it again from no peers.
@@ -595,8 +646,8 @@ export class StreamStandbys {
 
   /** Has the transcoder read every open standby session, and learns when each one last brought data. */
   private async syncReaders(): Promise<void> {
-    const open = this.openSessions();
-    const sessions = this.bySource(open);
+    const open = openSessions(this.standbys);
+    const sessions = bySource(open);
     // With its stat URL, only data that comes while its live edge moves counts.
     const stats: StandbySource[] = open.map(({ session }) => ({ source: session.playbackUrl, stat: session.statUrl }));
     const sources = sessions.keys().toArray();
@@ -614,43 +665,7 @@ export class StreamStandbys {
     this.readersSynced = status !== undefined;
     // A transcoder that reads standbys only for a stream with a pipeline reads nothing without one.
     this.readerSources = status === undefined ? [] : sources;
-    this.learn(sessions, status ?? []);
-  }
-
-  /** The standbys whose session is open and which are not busy starting or restarting it. */
-  private openSessions(): { standby: StandbyEngine; session: EngineSession }[] {
-    return this.standbys
-      .values()
-      .flatMap((standby) =>
-        standby.busy || standby.session === undefined ? [] : [{ standby, session: standby.session }],
-      )
-      .toArray();
-  }
-
-  private bySource(open: readonly { standby: StandbyEngine; session: EngineSession }[]): Map<string, StandbyEngine> {
-    return new Map(open.map(({ standby, session }) => [session.playbackUrl, standby]));
-  }
-
-  /** Notes when each standby's reader last got data, and what it says is wrong with the session. */
-  private learn(sessions: ReadonlyMap<string, StandbyEngine>, readers: readonly StandbyReaderStatus[]): void {
-    for (const reader of readers) {
-      const standby = sessions.get(reader.source);
-      if (standby !== undefined) {
-        standby.readerNote = readerNote(reader);
-      }
-      const at = reader.lastDataAt === null ? undefined : Date.parse(reader.lastDataAt);
-      // Data from before its session opened, or before a failed failover, doesn't count. Nor does
-      // data older than what a check already learned while this answer was on its way.
-      if (
-        standby !== undefined &&
-        at !== undefined &&
-        at >= (standby.openedAt ?? 0) &&
-        at >= (standby.lastDataAt ?? 0)
-      ) {
-        standby.lastDataAt = at;
-        standby.played = true;
-      }
-    }
+    learnFromReaders(sessions, status ?? []);
   }
 
   // ---- helpers --------------------------------------------------------------------------------
@@ -691,8 +706,8 @@ export class StreamStandbys {
     return Math.min(...this.standbys.keys().map((path) => (eligible(path) ? this.rank(path) : Infinity)));
   }
 
-  /** Standbys a failover can take, best path first. */
-  private ready(): StandbyEngine[] {
+  /** Standbys a failover can take, best path first; with `blocked`, also those a failover failed to. */
+  private ready(blocked = false): StandbyEngine[] {
     const now = this.deps.now();
     return this.standbys
       .values()
@@ -702,7 +717,7 @@ export class StreamStandbys {
           !standby.dropped &&
           standby.engine !== undefined &&
           standby.session !== undefined &&
-          now >= standby.blockedUntil,
+          (blocked || now >= standby.blockedUntil),
       )
       .toArray()
       .toSorted((a, b) => this.rank(a.path) - this.rank(b.path));

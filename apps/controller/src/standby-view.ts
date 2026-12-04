@@ -1,4 +1,5 @@
 import type { StandbyReaderStatus, StandbyView } from "@aceswarm/shared/api-types";
+import type { EngineSession } from "./acestream.ts";
 import type { StandbyEngine } from "./standby-engine.ts";
 
 const REASON_MAX_LENGTH = 60;
@@ -104,4 +105,43 @@ export function standbyViews(
   const paths =
     waiting === undefined ? [] : waitingViews(waiting.retries, waiting.ranking, (path) => standbys.has(path), room);
   return [...own, ...paths].toSorted((a, b) => a.path.localeCompare(b.path, "en"));
+}
+
+/** The standbys whose session is open and which are not busy starting or restarting it. */
+export function openSessions(
+  standbys: ReadonlyMap<string, StandbyEngine>,
+): { standby: StandbyEngine; session: EngineSession }[] {
+  return standbys
+    .values()
+    .flatMap((standby) =>
+      standby.busy || standby.session === undefined ? [] : [{ standby, session: standby.session }],
+    )
+    .toArray();
+}
+
+/** The standbys by the playback URL of their open session. */
+export function bySource(
+  open: readonly { standby: StandbyEngine; session: EngineSession }[],
+): Map<string, StandbyEngine> {
+  return new Map(open.map(({ standby, session }) => [session.playbackUrl, standby]));
+}
+
+/** Notes when each standby's reader last got data, and what it says is wrong with the session. */
+export function learnFromReaders(
+  sessions: ReadonlyMap<string, StandbyEngine>,
+  readers: readonly StandbyReaderStatus[],
+): void {
+  for (const reader of readers) {
+    const standby = sessions.get(reader.source);
+    if (standby !== undefined) {
+      standby.readerNote = readerNote(reader);
+    }
+    const at = reader.lastDataAt === null ? undefined : Date.parse(reader.lastDataAt);
+    // Data from before its session opened, or before a failed failover, doesn't count. Nor does
+    // data older than what a check already learned while this answer was on its way.
+    if (standby !== undefined && at !== undefined && at >= (standby.openedAt ?? 0) && at >= (standby.lastDataAt ?? 0)) {
+      standby.lastDataAt = at;
+      standby.played = true;
+    }
+  }
 }

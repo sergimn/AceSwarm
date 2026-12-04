@@ -359,15 +359,20 @@ export class StreamFailover {
 
   /**
    * A standby for a path move: a hot one on any path the stream may use, or else the one on
-   * `target`, hot or not. Undefined when hot standby is off or there is none.
+   * `target`, hot or not. Undefined when hot standby is off or there is none. With engines shared
+   * per path, the one on `target` is also one that is still opening its session or that a failover
+   * failed to (see `StreamStandbys.claim`).
    */
-  takeForMove(target: string | undefined): TakenStandby | undefined {
+  async takeForMove(target: string | undefined): Promise<TakenStandby | undefined> {
     if (!this.host.enabled()) {
       return undefined;
     }
     const { standbys } = this.engines;
     const hot = standbys.takeHot(this.eligible, this.freshAfter());
-    return hot ?? (target === undefined ? undefined : standbys.takeOn(target));
+    if (hot !== undefined || target === undefined) {
+      return hot;
+    }
+    return this.host.sharing() ? standbys.claim(target) : standbys.takeOn(target);
   }
 
   /**

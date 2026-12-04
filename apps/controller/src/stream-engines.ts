@@ -15,6 +15,7 @@ import {
 } from "./failover.ts";
 import { exitedPipeline, handOverTo, type HandoverTiming } from "./playback.ts";
 import { nextRecovery, type RecoveryPolicy, type RecoveryState } from "./recovery.ts";
+import { staysOn, zeroAvoided } from "./second-sessions.ts";
 import type { FailureReport, SharedEngines } from "./shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "./standby.ts";
 import type { MoveSlots } from "./stream-paths.ts";
@@ -138,6 +139,7 @@ export class StreamEngines {
     this.logger = deps.logger.child({ stream: streamId });
     this.now = deps.now ?? Date.now;
     this.gateway = new EnginePaths(deps.netgw);
+    zeroAvoided(deps.metrics, streamId);
     this.standbys = new StreamStandbys({
       streamId,
       engines: deps.engines,
@@ -364,6 +366,10 @@ export class StreamEngines {
     try {
       const engine = await this.forMove(move.from, move.target, move.shared, starting);
       ready = engine;
+      if (staysOn(move, engine)) {
+        this.deps.metrics.secondSessionsAvoided.inc({ stream: this.streamId, how: "stayed" });
+        return;
+      }
       const reused = await this.spareSession(engine);
       const session = reused ?? (await move.openSession(engine));
       opened = session;
@@ -620,6 +626,8 @@ export class StreamEngines {
   ): Promise<EngineHandle> {
     if (shared) {
       await this.dropSpare("the stream moves to the shared engine");
+      // Its standby's session there would end the stream's own when it stops (see `claim`).
+      await this.standbys.vacate(path);
       const handle = await this.required().acquire(path, this.streamId);
       starting.engine = handle;
       return handle;
