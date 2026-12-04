@@ -9,7 +9,7 @@
   },
   "dependencies": {
     "@aceswarm/shared": "0.1.0",
-    "@fastify/static": "10.1.9",
+    "@fastify/static": "10.1.10",
     "@prometheus-io/client": "0.16.1",
     "fastify": "5.12.8",
     "zod": "4.6.7"
