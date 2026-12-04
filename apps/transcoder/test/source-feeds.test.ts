@@ -44,6 +44,8 @@ function feeds(): {
       keyFramesBack: () => {
         backs.count += 1;
       },
+      started: () => undefined,
+      refused: () => undefined,
     },
     sources.open,
     createLogger("test", "silent"),

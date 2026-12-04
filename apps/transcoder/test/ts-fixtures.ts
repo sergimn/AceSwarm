@@ -17,6 +17,27 @@ export function tsPackets(count: number, pid = VIDEO_PID, flags = 0): Uint8Array
   return bytes;
 }
 
+/**
+ * One MPEG-TS packet on `pid` that carries a PCR of `ms` milliseconds (and a payload), as a
+ * broadcast sends its clock several times a second.
+ */
+export function pcrPacket(ms: number, pid = VIDEO_PID): Uint8Array {
+  const packet = tsPackets(1, pid);
+  const base = BigInt(Math.round(ms * 90));
+  // An adaptation field and a payload; the field has 7 bytes: its flags (a PCR) and the PCR.
+  packet[3] = 0x30;
+  packet[4] = 7;
+  packet[5] = 0x10;
+  packet[6] = Number((base >> 25n) & 0xffn);
+  packet[7] = Number((base >> 17n) & 0xffn);
+  packet[8] = Number((base >> 9n) & 0xffn);
+  packet[9] = Number((base >> 1n) & 0xffn);
+  // The base's last bit, six reserved bits, and no extension.
+  packet[10] = Number((base & 1n) << 7n) | 0x7e;
+  packet[11] = 0;
+  return packet;
+}
+
 /** Bytes that look like nothing in particular, the same on every run. */
 export function noise(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
