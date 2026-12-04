@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { PathStatus, StandbyView } from "@aceswarm/shared/api-types";
 import {
   countryHint,
+  formatBehind,
   formatDisabledCount,
   formatFreshness,
   formatLastUpdate,
@@ -21,6 +22,19 @@ import {
 
 const NOW = Date.parse("2026-11-04T12:00:00Z");
 const ago = (seconds: number): string => new Date(NOW - seconds * 1000).toISOString();
+
+describe("formatBehind", () => {
+  it("counts whole seconds, and minutes and seconds from a minute on", () => {
+    expect(formatBehind(0)).toBe("0s");
+    expect(formatBehind(0.4)).toBe("0s");
+    expect(formatBehind(12.6)).toBe("13s");
+    expect(formatBehind(59.4)).toBe("59s");
+    expect(formatBehind(59.6)).toBe("1m 0s");
+    expect(formatBehind(125)).toBe("2m 5s");
+    // An edge behind the position it serves from is the edge itself.
+    expect(formatBehind(-3)).toBe("0s");
+  });
+});
 
 describe("formatFreshness", () => {
   it('says "Now" under a minute, then minutes, hours and days', () => {

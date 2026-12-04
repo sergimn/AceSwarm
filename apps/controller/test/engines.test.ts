@@ -47,8 +47,11 @@ function setup(options: Partial<EngineManagerOptions>, state: State = RUNNING) {
       return Promise.resolve(name);
     },
     startContainer: (): Promise<void> => Promise.resolve(),
+    removeContainer: (): Promise<void> => Promise.resolve(),
   } as unknown as DockerClient;
-  const ace = { version: () => Promise.resolve("3.2.11") } as unknown as AcestreamClient;
+  const ace = {
+    version: () => Promise.resolve({ version: "3.2.11", platform: "linux" }),
+  } as unknown as AcestreamClient;
   const engines = new EngineManager(docker, ace, { ...OPTIONS, ...options }, createLogger("test", "silent"));
   return { engines, created };
 }
@@ -102,6 +105,17 @@ describe("EngineManager", () => {
     const { engines } = setup({}, { Running: false, Status: "exited", ExitCode: 1 });
 
     await expect(engines.create("s1", 1)).rejects.toThrow("engine exited with code 1");
+  });
+
+  it("keeps what each engine said about itself when it became ready, until it removes the engine", async () => {
+    const { engines } = setup({});
+    expect(engines.versionOf("aceswarm-engine-s1-1")).toBeUndefined();
+
+    const handle = await engines.create("s1", 1);
+    expect(engines.versionOf(handle.name)).toEqual({ version: "3.2.11", platform: "linux" });
+
+    await engines.remove(handle, "stopped");
+    expect(engines.versionOf(handle.name)).toBeUndefined();
   });
 
   it("starts a canary engine of no stream, labelled with the path it checks", async () => {

@@ -5,8 +5,10 @@ import { EngineError, type AcestreamClient, type EngineSession, type EngineStats
 import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
+import type { ControllerMetrics } from "./metrics.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
+import { SessionBytes } from "./session-bytes.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
 import { isUnnamed, type KeptTransportFile, type StreamConfig, type StreamStore } from "./stream-store.ts";
 import { StreamTitle } from "./stream-title.ts";
@@ -28,6 +30,8 @@ export interface StreamRecordDeps {
   gateway: EnginePaths;
   /** Records every try to open a session, per network path. */
   opens?: SessionOpens | undefined;
+  /** Where the stream data of the stream's sessions is counted (see `SessionBytes`); nowhere without it. */
+  metrics?: Pick<ControllerMetrics, "sessionBytes"> | undefined;
   /** Told the path when the stream's own session failed there, and whether its content did not load (see `openSession`). */
   failedToOpen?: ((path: string, loadFailed: boolean) => void) | undefined;
 }
@@ -52,6 +56,8 @@ export class StreamRecord {
   readonly playback: SavedPlayback;
   /** Keeps the stream's transport file, from the engines it plays from. */
   readonly transportFile: TransportFileKeeper;
+  /** Counts the stream data of the sessions the stream plays from. */
+  readonly bytes: SessionBytes;
   /** Names the stream after its broadcast while it has no name, from the engines it plays from. */
   readonly title: StreamTitle;
   private readonly deps: StreamRecordDeps;
@@ -74,6 +80,7 @@ export class StreamRecord {
     this.deps = deps;
     this.savedFrameAt = config.lastFrameAt;
     this.playback = new SavedPlayback(config.id, deps, deps.logger);
+    this.bytes = new SessionBytes(config.id, deps.metrics?.sessionBytes);
     this.transportFile = new TransportFileKeeper(config.id, {
       ace: deps.ace,
       store: deps.store,
@@ -318,8 +325,11 @@ export class StreamRecord {
   /**
    * The stream plays from `session` now, which a move or a failover opened: a start from the kept
    * file before it no longer plays, and says nothing more about the file (see `openSession`).
+   * `opened` when the move opened the session itself, rather than took a standby's or the spare's:
+   * its stream data then counts from its start (see `SessionBytes`).
    */
-  async movedTo(session: EngineSession): Promise<void> {
+  async movedTo(session: EngineSession, opened = false): Promise<void> {
+    this.bytes.playing(session, opened);
     this.moves += 1;
     this.fileStart = undefined;
     this.doubtedFile = undefined;

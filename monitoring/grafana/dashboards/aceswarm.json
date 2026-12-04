@@ -949,6 +949,122 @@
       "description": "Age of the newest data of each stream's broadcast that its engine knows of (livepos.last). It is stamped by the broadcaster's clock, which can be off, so a steady offset is no problem; one that keeps growing is a broadcast that stopped."
     },
     {
+      "type": "timeseries",
+      "title": "Engine serves this far behind live",
+      "id": 80,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How far behind the live edge of its broadcast each stream's engine serves it: the newest data the engine knows of minus where it serves from (livepos.last minus livepos.pos in its session's stats, aceswarm_stream_live_edge_behind_seconds). It is usually a few seconds and steady. An engine that drifts towards STALE_SOURCE_SECONDS (60 by default, the dashed line) is about to make its session stale while the broadcast goes on, and the stream then replaces it. No value while the session shows no live position.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "aceswarm_stream_live_edge_behind_seconds * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "dashed"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 60
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "state-timeline",
+      "title": "Engine session status",
+      "id": 76,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "What each stream's engine says the session the stream plays from is doing (status in its stats, aceswarm_stream_engine_status): Downloading (dl), Buffering (prebuf). Other: any other status, which the stream's row of the Ace Swarm streams dashboard names. No colour while the stream has no session, or no stats from it. A stream that goes back to buffering while it plays shows its engine running out of data.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 56
+      },
+      "targets": [
+        {
+          "expr": "max by (stream) (1 * aceswarm_stream_engine_status{status=\"dl\"} or 2 * aceswarm_stream_engine_status{status=\"prebuf\"} or 3 * aceswarm_stream_engine_status) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Downloading",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "Buffering",
+                  "color": "yellow"
+                },
+                "3": {
+                  "text": "Other",
+                  "color": "purple"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "rowHeight": 0.8
+      }
+    },
+    {
       "type": "state-timeline",
       "title": "Key frames only or every frame",
       "id": 46,
@@ -960,7 +1076,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 56
+        "y": 64
       },
       "targets": [
         {
@@ -1026,7 +1142,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 72
       },
       "targets": [
         {
@@ -1078,7 +1194,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 72
       },
       "targets": [
         {
@@ -1120,7 +1236,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 72
+        "y": 80
       },
       "panels": []
     },
@@ -1136,7 +1252,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 73
+        "y": 81
       },
       "targets": [
         {
@@ -1197,7 +1313,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 89
       },
       "targets": [
         {
@@ -1262,7 +1378,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 97
       },
       "targets": [
         {
@@ -1329,7 +1445,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 97
+        "y": 105
       },
       "targets": [
         {
@@ -1382,7 +1498,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 97
+        "y": 105
       },
       "interval": "1m",
       "targets": [
@@ -1430,7 +1546,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 105
+        "y": 113
       },
       "panels": [
         {
@@ -1445,7 +1561,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 106
+            "y": 114
           },
           "targets": [
             {
@@ -1487,7 +1603,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 106
+        "y": 114
       },
       "panels": []
     },
@@ -1503,7 +1619,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 107
+        "y": 115
       },
       "targets": [
         {
@@ -1539,7 +1655,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 107
+        "y": 115
       },
       "targets": [
         {
@@ -1575,7 +1691,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 115
+        "y": 123
       },
       "targets": [
         {
@@ -1621,7 +1737,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 115
+        "y": 123
       },
       "targets": [
         {
@@ -1657,7 +1773,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 123
+        "y": 131
       },
       "targets": [
         {
@@ -1694,7 +1810,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 123
+        "y": 131
       },
       "targets": [
         {
@@ -1731,7 +1847,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 131
+        "y": 139
       },
       "targets": [
         {
@@ -1805,7 +1921,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 131
+        "y": 139
       },
       "targets": [
         {
@@ -1873,6 +1989,161 @@
       }
     },
     {
+      "type": "bargauge",
+      "title": "Stream data in range",
+      "id": 77,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The stream data each stream's session downloaded from its peers (down, green) and uploaded to them (up, blue) in the dashboard's range, as the engine counts it: downloaded and uploaded in its stats, without headers (aceswarm_stream_session_bytes_total). Only the session the stream plays from counts: hot standbys are not counted (their engines' traffic is in Traffic with each peer in range). A peer on the engines' own network counts too, such as a hot standby that feeds the playing engine.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 149
+      },
+      "targets": [
+        {
+          "expr": "sum by (stream, direction) (increase(aceswarm_stream_session_bytes_total[$__range])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{name}}: {{direction}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "green"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/: up$/"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "color",
+        "namePlacement": "left",
+        "showUnfilled": true,
+        "sizing": "manual",
+        "minVizWidth": 8,
+        "minVizHeight": 16,
+        "maxVizHeight": 22,
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Stream data per hour",
+      "id": 78,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "The stream data the sessions of the streams picked above downloaded (down) and uploaded (up) in the hour before each point, all of them together, as their engines count it (aceswarm_stream_session_bytes_total). See Stream data in range for what counts.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 149
+      },
+      "targets": [
+        {
+          "expr": "sum by (direction) (increase(aceswarm_stream_session_bytes_total{stream=~\"$stream\"}[1h]))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{direction}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "down"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "up"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "type": "row",
       "title": "Engines",
       "id": 27,
@@ -1881,7 +2152,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 141
+        "y": 157
       },
       "panels": []
     },
@@ -1898,7 +2169,7 @@
         "h": 8,
         "w": 10,
         "x": 0,
-        "y": 142
+        "y": 158
       },
       "targets": [
         {
@@ -1982,7 +2253,7 @@
         "h": 8,
         "w": 10,
         "x": 10,
-        "y": 142
+        "y": 158
       },
       "targets": [
         {
@@ -2053,7 +2324,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 142
+        "y": 158
       },
       "targets": [
         {
@@ -2112,7 +2383,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 150
+        "y": 166
       },
       "targets": [
         {
@@ -2150,7 +2421,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 150
+        "y": 166
       },
       "targets": [
         {
@@ -2187,7 +2458,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 158
+        "y": 174
       },
       "targets": [
         {
@@ -2272,7 +2543,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 158
+        "y": 174
       },
       "targets": [
         {
@@ -2321,7 +2592,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 166
+        "y": 182
       },
       "targets": [
         {
@@ -2358,7 +2629,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 166
+        "y": 182
       },
       "targets": [
         {
@@ -2481,6 +2752,64 @@
     },
     {
       "type": "table",
+      "title": "Engine versions",
+      "id": 79,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many engines run each version, with the platform it was built for, as each engine said when it last became ready (get_version, aceswarm_engine_info). Every engine counts: the ones streams play from, standbys, kept engines, shared engines and canaries. Engines that started before an update of the engine image keep their version until they are replaced.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 190
+      },
+      "targets": [
+        {
+          "expr": "count by (version, platform) (aceswarm_engine_info)",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "version": 0,
+              "platform": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "version": "Version",
+              "platform": "Platform",
+              "Value": "Engines"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      }
+    },
+    {
+      "type": "table",
       "title": "Engines restarted or removed",
       "id": 49,
       "datasource": {
@@ -2490,9 +2819,9 @@
       "description": "Every time an engine was removed, restarted or exited in the dashboard's range, newest first: the engines of the streams picked above, and with All also the shared engines and the canary engines. An engine's name has its stream's id, or its path for a shared engine or a canary engine; the Ace Swarm streams dashboard has this table for each stream by name. From the controller's log, so it needs the logs data source. What: Removed, Restarted in its container by the controller, or Exited: the engine's process ended, and the container runtime starts it again. Why: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine goes for other reasons: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and a canary engine once it checked its path (checked). More: what the controller adds to the reason. Was: what the engine was for when it went (playing, standby, kept, starting, shared, canary or other), on the network path in Path; both are empty for an engine that went within seconds of its start. Ran for: from the engine's start, or its last restart, until then.",
       "gridPos": {
         "h": 8,
-        "w": 24,
-        "x": 0,
-        "y": 174
+        "w": 16,
+        "x": 8,
+        "y": 190
       },
       "targets": [
         {
@@ -2688,7 +3017,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 182
+        "y": 198
       },
       "panels": []
     },
@@ -2705,7 +3034,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 183
+        "y": 199
       },
       "targets": [
         {
@@ -2769,7 +3098,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 189
+        "y": 205
       },
       "targets": [
         {
@@ -2828,7 +3157,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 195
+        "y": 211
       },
       "targets": [
         {
@@ -2863,7 +3192,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 195
+        "y": 211
       },
       "targets": [
         {
@@ -2898,7 +3227,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 195
+        "y": 211
       },
       "targets": [
         {
@@ -2935,7 +3264,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 203
+        "y": 219
       },
       "targets": [
         {
@@ -2976,7 +3305,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 203
+        "y": 219
       },
       "targets": [
         {
@@ -3016,7 +3345,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 203
+        "y": 219
       },
       "targets": [
         {
@@ -3087,7 +3416,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 211
+        "y": 227
       },
       "panels": []
     },
@@ -3104,7 +3433,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 212
+        "y": 228
       },
       "targets": [
         {
@@ -3158,7 +3487,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 212
+        "y": 228
       },
       "targets": [
         {
@@ -3220,7 +3549,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 212
+        "y": 228
       },
       "targets": [
         {
@@ -3277,7 +3606,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 220
+        "y": 236
       },
       "targets": [
         {
@@ -3318,7 +3647,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 228
+        "y": 244
       },
       "panels": []
     },
@@ -3335,7 +3664,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 229
+        "y": 245
       },
       "targets": [
         {
@@ -3399,7 +3728,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 235
+        "y": 251
       },
       "targets": [
         {
@@ -3504,7 +3833,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 235
+        "y": 251
       },
       "targets": [
         {
@@ -3569,7 +3898,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 235
+        "y": 251
       },
       "targets": [
         {
@@ -3626,7 +3955,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 243
+        "y": 259
       },
       "targets": [
         {
@@ -3674,7 +4003,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 243
+        "y": 259
       },
       "targets": [
         {
@@ -3714,7 +4043,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 243
+        "y": 259
       },
       "targets": [
         {
@@ -3779,7 +4108,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 251
+        "y": 267
       },
       "panels": []
     },
@@ -3795,7 +4124,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 252
+        "y": 268
       },
       "targets": [
         {
@@ -3820,7 +4149,7 @@
     {
       "type": "timeseries",
       "title": "Engine log lines per minute",
-      "id": 76,
+      "id": 81,
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
@@ -3831,7 +4160,7 @@
         "h": 8,
         "w": 9,
         "x": 0,
-        "y": 262
+        "y": 278
       },
       "targets": [
         {
@@ -3965,7 +4294,7 @@
     {
       "type": "timeseries",
       "title": "Engine log volume per hour",
-      "id": 77,
+      "id": 82,
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
@@ -3976,7 +4305,7 @@
         "h": 8,
         "w": 9,
         "x": 9,
-        "y": 262
+        "y": 278
       },
       "targets": [
         {
@@ -4109,7 +4438,7 @@
     {
       "type": "stat",
       "title": "Engine logs in range",
-      "id": 78,
+      "id": 83,
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
@@ -4119,7 +4448,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 262
+        "y": 278
       },
       "targets": [
         {
@@ -4204,7 +4533,7 @@
     {
       "type": "logs",
       "title": "Engine warnings and errors",
-      "id": 79,
+      "id": 84,
       "datasource": {
         "type": "loki",
         "uid": "${logs}"
@@ -4214,7 +4543,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 270
+        "y": 286
       },
       "targets": [
         {
@@ -4249,7 +4578,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 280
+        "y": 296
       },
       "targets": [
         {

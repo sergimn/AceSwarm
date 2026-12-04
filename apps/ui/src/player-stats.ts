@@ -1,5 +1,6 @@
 import type { PathStatus, StreamState, StreamView } from "@aceswarm/shared/api-types";
 import {
+  formatBehind,
   formatFreshness,
   formatPeers,
   formatSpeed,
@@ -16,6 +17,7 @@ export const PLAYER_STATS = {
   "last-frame": "Last frame",
   peers: "Peers",
   speed: "Speed",
+  behind: "Behind live",
   path: "Path",
   standby: "Standby",
 } as const;
@@ -28,7 +30,8 @@ export type PlayerStatValues = Partial<Record<PlayerStatKey, string>>;
 /**
  * What the stats window says, with the state it shows (its line takes the state's colour). A
  * disabled stream has no engine: no peers, no speed, no path. A stream without a standby leaves
- * that line out.
+ * that line out, and so does one whose session shows no live position: how far behind the live
+ * edge of its broadcast the engine serves it says nothing then.
  */
 export function playerStats(
   stream: StreamView,
@@ -44,6 +47,10 @@ export function playerStats(
   if (state !== "stopped") {
     values.peers = formatPeers(stream.peers, state, stream.engine?.shared === true);
     values.speed = formatSpeed(stream.downloadKBps);
+    const behind = stream.liveEdge?.behindSeconds ?? null;
+    if (behind !== null) {
+      values.behind = formatBehind(behind);
+    }
     values.path = pathLabel(stream.path, paths);
     if (stream.standbys.length > 0) {
       // One standby to a line, each with why it is not hot when the controller knows.
