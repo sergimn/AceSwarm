@@ -59,8 +59,11 @@ logs() {
   compose exec -T netgw sh -c 'id; grep -E "^Cap(Eff|Bnd)" /proc/self/status; cat /proc/self/attr/current 2>/dev/null; echo; ls -land /run /run/aceswarm /run/wireguard /config/wireguard /config/wireguard/* 2>&1; grep -E " /(run|config)" /proc/self/mountinfo' || true
   local engine
   for engine in $(docker ps -aq --filter "label=aceswarm.stack=${ACESWARM_STACK_NAME}"); do
-    echo "--- engine $(docker inspect -f '{{.Name}}' "$engine")"
-    # Drops noise: a disk probe that fails in containers and crash-report retries.
+    # Drops noise: a disk probe that fails in containers and crash-report retries. Engines log at
+    # debug level, which soon pushes their other lines out of the last ones, so those come first.
+    echo "--- engine $(docker inspect -f '{{.Name}}' "$engine"), info and up"
+    docker logs "$engine" 2>&1 | grep -viE 'disk/by-id|raven|^[^|]*\|debug\|' | tail -60
+    echo "--- engine $(docker inspect -f '{{.Name}}' "$engine"), last lines"
     docker logs "$engine" 2>&1 | grep -vE 'disk/by-id|raven' | tail -60
   done
 }

@@ -100,6 +100,7 @@ function wired(act: { remove?: Act; restart?: Act } = {}) {
     memoryCacheMb: 128,
     cacheDir: "",
     diskCacheMb: 256,
+    logLevel: "debug" as const,
     extraFlags: "",
     dns: "1.1.1.1",
     readyTimeoutMs: 5000,

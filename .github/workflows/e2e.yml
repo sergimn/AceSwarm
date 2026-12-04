@@ -7,8 +7,9 @@
 #   stack-podman  the same on rootless Podman, set up like a host that runs `docker compose up` on
 #                 Podman (e2e/podman.sh)
 #   stack-arm64   the same on Docker on an arm64 runner, with the arm64 engine (the Raspberry Pi's),
-#                 running only the hot standby cases tagged @arm64 (e2e/tests/standby.spec.ts) and
-#                 the arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts)
+#                 running only the hot standby cases tagged @arm64 (e2e/tests/standby.spec.ts), the
+#                 arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts) and the engine log test
+#                 (e2e/tests/engine-logs.spec.ts)
 #
 # All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter to the mesh and the
 # Podman leg (see "The Podman stack runner" in e2e/README.md).
@@ -291,14 +292,15 @@ jobs:
         if: matrix.arch == 'arm64'
         timeout-minutes: 30
         run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64
-      - name: Run the arm64 disk cache test
-        # The first goal of this leg: the arm64 engine keeps its stream cache on disk, which
-        # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
-        # Also when the hot standby tests failed, which this test doesn't depend on, but not when
+      - name: Run the arm64 tests
+        # The first goals of this leg: the arm64 engine keeps its stream cache on disk, which
+        # e2e/tests/arm64-disk-cache.spec.ts checks, and its log lines say their level
+        # (e2e/tests/engine-logs.spec.ts). The other stack jobs run the whole suite instead.
+        # Also when the hot standby tests failed, which these tests don't depend on, but not when
         # a step before them did.
         if: ${{ !cancelled() && matrix.arch == 'arm64' && steps.standby.outcome != 'skipped' }}
-        timeout-minutes: 20
-        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts
+        timeout-minutes: 25
+        run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts e2e/tests/engine-logs.spec.ts
       - name: Tell the other runners the tests are done
         # Also after failed tests, but not in a cancelled run: the other jobs are being cancelled
         # too, so nobody would fetch the file and this step would wait out wait-fetched's limit.
