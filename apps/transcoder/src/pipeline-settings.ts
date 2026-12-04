@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import type { FfmpegPlan } from "./ffmpeg-args.ts";
 import type { LiveEdgeSettings, WatchLiveEdge } from "./live-edge.ts";
 import type { OnSegment } from "./playlist.ts";
-import type { OpenSource, SourceStart } from "./source-reader.ts";
+import type { OpenSource, SourceRefusal, SourceStart } from "./source-reader.ts";
 import type { MemoryReader, StuckLimits } from "./stuck-runs.ts";
 import type { LayoutChangeKind } from "./ts-tables.ts";
 
@@ -46,6 +46,8 @@ export interface PipelineEvents {
    * once for each time the pipeline opens a source.
    */
   sourceStarted?: (id: string, source: string, start: SourceStart) => void;
+  /** The engine turned a reader of `source` away before any of its stream came (see `SourceRefusal`), each time. */
+  sourceRefused?: (id: string, source: string, how: SourceRefusal) => void;
   /** The full output's playlist took a segment: players can get it from now on. */
   fullSegment?: OnSegment;
   /**

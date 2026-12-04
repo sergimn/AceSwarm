@@ -312,6 +312,9 @@ export class PipelineManager {
           sourceStarted: (stream, from, start) => {
             this.takeovers.started(stream, from, start);
           },
+          sourceRefused: (stream, from, how) => {
+            this.takeovers.refused(stream, from, how);
+          },
           fullSegment: this.segmentsTo(playlists.external),
           originalSegment: this.segmentsTo(playlists.original),
         },
@@ -335,7 +338,10 @@ export class PipelineManager {
     // may still refuse a new one for a moment, so the pipeline opens the source again if its run
     // fails before any video.
     const trail = await this.standbys.get(id)?.release(source);
-    this.takeovers.opening(id, source, trail);
+    // Not for a stream that was stopped while the reader let go: nothing forgets it after that.
+    if (this.pipelines.get(id) === pipeline) {
+      this.takeovers.opening(id, source, trail);
+    }
     await pipeline.start(source, handover, trail === undefined ? 0 : REOPENS_AFTER_RELEASE, stat);
     return pipeline.status();
   }
@@ -364,6 +370,8 @@ export class PipelineManager {
         this.decoder,
       );
       this.standbys.set(id, readers);
+      // A stream can start from a standby, before it has a pipeline: that takeover counts from zero too.
+      this.takeovers.track(id);
     }
     const result = readers.set(wanted);
     if (readers.size === 0) {

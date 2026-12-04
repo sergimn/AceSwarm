@@ -12,7 +12,7 @@ describe("the broadcast's clock in an MPEG-TS stream", () => {
     expect(pcrOf(pcrPacket(1000), 0)).toBe(1000);
     // Above 32 bits of ticks: the clock's base has 33.
     expect(pcrOf(pcrPacket(60_000_000), 0)).toBe(60_000_000);
-    // As ffmpeg's muxer writes it: a base of 126 000 ticks (1.4 s), with an extension.
+    // As ffmpeg's muxer writes it: a base of 126 000 ticks (1.4 s), with its reserved bits set.
     expect(pcrOf(packetOf("4741003007100000f6187e00"), 0)).toBe(1400);
     // At an offset, as in a chunk of several packets.
     const chunk = concatBytes(tsPackets(2), pcrPacket(2500));

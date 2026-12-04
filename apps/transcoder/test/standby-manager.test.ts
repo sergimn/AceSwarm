@@ -130,16 +130,17 @@ describe("standby readers of a stream", () => {
       await manager.start("s1", "http://e1/play", false);
       manager.setStandbys("s1", ["http://e2/play"]);
       // The stream's own start is no takeover: its source had no standby reader.
-      opened[0]?.request.onStart?.({ at: Date.now(), refusals: 0 });
+      opened[0]?.request.onRefused?.("text");
+      opened[0]?.request.onStart?.({ at: Date.now() });
       await manager.start("s1", "http://e2/play", true);
       expect(opened[1]?.request.source).toBe("http://e2/play");
-      // The engine refused the pipeline's reader once, then its stream came.
-      opened[1]?.request.onStart?.({ at: Date.now(), refusals: 1, pcr: { pid: 256, ms: 5000 } });
+      // The engine answered the pipeline's reader with text once, then its stream came.
+      opened[1]?.request.onRefused?.("text");
+      opened[1]?.request.onStart?.({ at: Date.now(), pcr: { pid: 256, ms: 5000 } });
       const lines = info.mock.calls.filter(([, message]) => message === "took over a standby's session");
       // The standby's reader never got a byte (its engine doesn't exist), so there is no gap to tell.
-      expect(lines).toEqual([
-        [{ stream: "s1", gapMs: null, streamJumpMs: null, refusals: 1 }, "took over a standby's session"],
-      ]);
+      const cost = { gapMs: null, streamJumpMs: null, refusals: 1, failedOpens: 0 };
+      expect(lines).toEqual([[{ stream: "s1", ...cost }, "took over a standby's session"]]);
     } finally {
       info.mockRestore();
     }

@@ -204,7 +204,8 @@ jobs:
             broadcasts: bc4,bc5,bc6
           # The Raspberry Pi's engine: the arm64 Android build, on an arm64 runner. Its job runs only the
           # hot standby cases tagged @arm64, which tell what a move to a standby costs with the arm64
-          # engine, and the arm64 disk cache test, which checks that it keeps its stream cache on disk.
+          # engine, the arm64 disk cache test, which checks that it keeps its stream cache on disk, and
+          # the engine log test.
           - runtime: docker
             role: stack-arm64
             arch: arm64
@@ -286,12 +287,22 @@ jobs:
       - name: Run the hot standby tests of the arm64 engine
         # The cases of e2e/tests/standby.spec.ts tagged @arm64: a stream with a hot standby fails over
         # and moves to it, and the job's log says what each change of reader cost and what the arm64
-        # engine answers a second reader of a session. About ten minutes. It runs before the disk
-        # cache test, which starts the stack again with other settings.
+        # engine answers a second reader of a session. About ten minutes; Playwright stops them at 25,
+        # before the step's limit, so their report is still written. It runs before the disk cache
+        # test, which starts the stack again with other settings.
         id: standby
         if: matrix.arch == 'arm64'
         timeout-minutes: 30
-        run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64
+        run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64 --global-timeout 1500000
+      - name: Keep what the failed hot standby tests left
+        # The tests of the next step write their own report and results over these, and start the
+        # controller again, which ends its log.
+        if: ${{ failure() && steps.standby.outcome == 'failure' }}
+        timeout-minutes: 5
+        run: |
+          mv playwright-report playwright-report-standby || true
+          mv test-results test-results-standby || true
+          e2e/stack.sh logs > e2e-stack-standby.log 2>&1 || true
       - name: Run the arm64 tests
         # The first goals of this leg: the arm64 engine keeps its stream cache on disk, which
         # e2e/tests/arm64-disk-cache.spec.ts checks, and its log lines say their level
@@ -329,6 +340,9 @@ jobs:
             playwright-report/
             test-results/
             e2e-stack.log
+            playwright-report-standby/
+            test-results-standby/
+            e2e-stack-standby.log
           retention-days: 14
       - name: Stop AceSwarm
         if: always()

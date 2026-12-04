@@ -3599,7 +3599,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "When a stream fails over or moves to a hot standby, the transcoder, which read the standby's session only to keep it hot, starts to read it for the players. This is how long nothing of that session came at the change of reader (aceswarm_pipeline_standby_takeover_gap_seconds): from the last bytes the standby's reader got to the first bytes the stream's ffmpeg got. It is the part of a failover that waits for the engine: an engine serves one reader of a broadcast at a time, and refuses a new one for a moment after the last one left. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
+      "description": "When a stream fails over to a hot standby, moves to one or starts from one, the transcoder, which read the standby's session only to keep it hot, starts to read it for the players. This is how long nothing of that session came at the change of reader (aceswarm_pipeline_standby_takeover_gap_seconds): from the last bytes the standby's reader got to the first bytes the stream's ffmpeg got. It is the part of a failover that waits for the engine: an engine serves one reader of a broadcast at a time, and turns a new one away for a moment after the last one left. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -3651,7 +3651,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How much of the broadcast no reader got when a stream took over its hot standby's session, by the broadcast's own clock (aceswarm_pipeline_standby_takeover_lost_seconds): from the last of it the standby's reader got to the first of it the stream's ffmpeg got. 0 when ffmpeg began where the standby's reader ended, or before. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
+      "description": "How much of the broadcast no reader of the standby's session got when a stream took that session over, by the broadcast's own clock (aceswarm_pipeline_standby_takeover_lost_seconds): from the last of it the standby's reader got to the first of it the stream's ffmpeg got. It is not what players missed: in a move of a stream that plays, the old source covers that time. It is known to the nearest clock reference of the broadcast, which come 40 to 100 ms apart, so a move that lost nothing shows that much, and 0 when ffmpeg began before where the standby's reader ended. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -3703,7 +3703,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many times, in the hour before each point, an engine refused a stream's ffmpeg as the reader of the hot standby's session it was taking over (aceswarm_pipeline_standby_takeover_refusals_total): the engine answered \"failed to seek\" instead of video, as it does while it still counts the standby's reader. ffmpeg's reader asks again a second later, so each refusal adds about a second to the move.",
+      "description": "How many times, in the hour before each point, an engine turned a stream's ffmpeg away as the reader of the hot standby's session it was taking over (aceswarm_pipeline_standby_takeover_refusals_total), as engines do while they still count the standby's reader, by how. text (orange): the engine answered with a short text in place of video (\"failed to seek\"), and the reader asked again a second later, so each adds about a second to the move. failed (red): the reader ended without a byte of the stream, as when the engine's answer is one the HTTP client rejects: each costs the ffmpeg run it was for, and the stream opens the source again with a new one. Hover to tell the streams apart.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -3712,10 +3712,10 @@
       },
       "targets": [
         {
-          "expr": "sum by (stream) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "expr": "sum by (stream, how) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
           "range": true,
           "instant": false,
-          "legendFormat": "{{name}}",
+          "legendFormat": "{{name}} ({{how}})",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -3730,13 +3730,45 @@
             "drawStyle": "bars",
             "fillOpacity": 60,
             "stacking": {
-              "mode": "normal"
+              "mode": "normal",
+              "group": "A"
             }
           },
           "decimals": 0,
           "min": 0
         },
-        "overrides": []
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(text\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(failed\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
       },
       "options": {}
     },

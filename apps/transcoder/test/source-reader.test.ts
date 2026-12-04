@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
-import { readSource, type Sink, type SourceEnd, type SourceStart } from "../src/source-reader.ts";
+import { readSource, type Sink, type SourceEnd, type SourceRefusal, type SourceStart } from "../src/source-reader.ts";
 import { describeLayout } from "../src/ts-tables.ts";
 import { fakeEngine, open, recordingSink } from "./reader-fixtures.ts";
 import { concatBytes, noise, NULL_PID, pcrPacket, tablePackets, tsPackets, type TableStream } from "./ts-fixtures.ts";
@@ -239,16 +239,19 @@ describe("readSource", () => {
     expect(sink.pids().filter((pid) => pid === 256)).toHaveLength(4);
   });
 
-  it("tells how the stream began: when, after how many refusals, and where in the broadcast", async () => {
+  it("tells how the stream began: when, and where in the broadcast, after each time the engine turned it away", async () => {
     const engine = fakeEngine();
     engine.answers.push(notReady(), notReady());
     const starts: SourceStart[] = [];
+    const refusals: SourceRefusal[] = [];
     const onStart = (start: SourceStart): void => void starts.push(start);
-    const { clock, feed } = open({ retryMs: 10, onStart }, engine);
+    const onRefused = (how: SourceRefusal): void => void refusals.push(how);
+    const { clock, feed } = open({ retryMs: 10, onStart, onRefused }, engine);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
-    // Nothing of the stream came yet.
+    // The engine answered with text twice, and nothing of the stream came yet.
+    expect(refusals).toEqual(["text", "text"]);
     expect(starts).toEqual([]);
     clock.now = 1_002_500;
     await feed(tablePackets(H264), tsPackets(4, 256));
@@ -256,41 +259,89 @@ describe("readSource", () => {
     expect(starts).toEqual([]);
     clock.now = 1_002_600;
     await feed(pcrPacket(90_000, 256), tsPackets(4, 256), pcrPacket(90_040, 256));
-    expect(starts).toEqual([{ at: 1_002_500, refusals: 2, pcr: { pid: 256, ms: 90_000 } }]);
+    expect(starts).toEqual([{ at: 1_002_500, pcr: { pid: 256, ms: 90_000 } }]);
     // Once: what comes later is the same stream.
     await feed(pcrPacket(90_080, 256), tsPackets(4, 256));
     expect(starts).toHaveLength(1);
+    expect(refusals).toHaveLength(2);
   });
 
   it("tells how a stream without a clock began: after its first megabyte, or when it ends", async () => {
     const starts: SourceStart[] = [];
+    const refusals: SourceRefusal[] = [];
     const onStart = (start: SourceStart): void => void starts.push(start);
-    const first = open({ onStart });
+    const onRefused = (how: SourceRefusal): void => void refusals.push(how);
+    const first = open({ onStart, onRefused });
     await first.feed(tablePackets(H264), tsPackets(3000, 256));
     expect(starts).toEqual([]);
     first.clock.now += 700;
     await first.feed(tsPackets(3000, 256));
-    expect(starts).toEqual([{ at: 1_000_000, refusals: 0 }]);
+    expect(starts).toEqual([{ at: 1_000_000 }]);
 
-    const second = open({ onStart });
+    const second = open({ onStart, onRefused });
     await second.feed(tablePackets(H264), tsPackets(4, 256));
     second.engine.bodies[0]?.close();
     await vi.waitFor(() => {
       expect(second.ends).toHaveLength(1);
     });
     expect(starts).toHaveLength(2);
-    expect(starts[1]).toEqual({ at: 1_000_000, refusals: 0 });
+    expect(starts[1]).toEqual({ at: 1_000_000 });
 
-    // A source that never brought a byte never began.
-    const third = open({ onStart });
+    // One whose connection breaks before it showed a clock began all the same.
+    const third = open({ onStart, onRefused });
+    await third.feed(tablePackets(H264), tsPackets(4, 256));
+    third.engine.bodies[0]?.error(new Error("connection reset"));
     await vi.waitFor(() => {
-      expect(third.engine.bodies).toHaveLength(1);
+      expect(third.ends).toEqual([{ reason: "connection reset" }]);
     });
-    third.engine.bodies[0]?.close();
+    expect(starts).toHaveLength(3);
+    // None of them was turned away.
+    expect(refusals).toEqual([]);
+  });
+
+  it("tells that the engine turned it away when it ends without a byte of the stream", async () => {
+    const starts: SourceStart[] = [];
+    const refusals: SourceRefusal[] = [];
+    const onStart = (start: SourceStart): void => void starts.push(start);
+    const onRefused = (how: SourceRefusal): void => void refusals.push(how);
+    // A stream that ends before it brought anything.
+    const empty = open({ onStart, onRefused });
     await vi.waitFor(() => {
-      expect(third.ends).toHaveLength(1);
+      expect(empty.engine.bodies).toHaveLength(1);
     });
-    expect(starts).toHaveLength(2);
+    empty.engine.bodies[0]?.close();
+    await vi.waitFor(() => {
+      expect(empty.ends).toHaveLength(1);
+    });
+    expect(refusals).toEqual(["failed"]);
+
+    // An answer the HTTP client rejects, as engines gave a reader they turned away: the request fails.
+    const notHttp = (): Promise<Response> => Promise.reject(new TypeError("fetch failed"));
+    const failed = open({ onStart, onRefused }, { ...fakeEngine(), fetch: notHttp });
+    await vi.waitFor(() => {
+      expect(failed.ends).toEqual([{ reason: "fetch failed" }]);
+    });
+    expect(refusals).toEqual(["failed", "failed"]);
+
+    // An error in place of the stream.
+    const engine = fakeEngine();
+    engine.answers.push(new Response("gone", { status: 404 }));
+    const refused = open({ onStart, onRefused }, engine);
+    await vi.waitFor(() => {
+      expect(refused.ends).toHaveLength(1);
+    });
+    expect(refusals).toEqual(["failed", "failed", "failed"]);
+
+    // A reader its owner stopped was not turned away.
+    const stopped = open({ onStart, onRefused });
+    await vi.waitFor(() => {
+      expect(stopped.engine.bodies).toHaveLength(1);
+    });
+    stopped.reader.stop();
+    await sleep(5);
+    expect(refusals).toHaveLength(3);
+    // None of them began.
+    expect(starts).toEqual([]);
   });
 
   it("gives up on an engine that is not ready for as long as it would wait for data", async () => {
@@ -302,6 +353,7 @@ describe("readSource", () => {
     }
     const clock = { now: 0 };
     const ends: SourceEnd[] = [];
+    const refusals: SourceRefusal[] = [];
     readSource(
       {
         source: "http://engine/play",
@@ -309,6 +361,7 @@ describe("readSource", () => {
         retryMs: 1,
         sink: recordingSink(),
         onLayout: () => undefined,
+        onRefused: (how) => void refusals.push(how),
         onEnd: (end) => {
           ends.push(end);
         },
@@ -324,6 +377,8 @@ describe("readSource", () => {
       expect(ends).toEqual([{ reason: 'the engine answered "failed to seek" instead of video' }]);
     });
     expect(engine.requests).toHaveLength(6);
+    // Each answer turned it away, and so did its end without a byte of the stream.
+    expect(refusals).toEqual([...Array.from({ length: 6 }, () => "text"), "failed"]);
   });
 
   it("tells of an engine that answers with an error", async () => {

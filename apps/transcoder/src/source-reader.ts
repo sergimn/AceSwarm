@@ -63,15 +63,22 @@ export interface SourceEnd {
   reason: string;
 }
 
-/** How a reader got to the engine's stream: what it took to get the first bytes of it. */
+/** How the engine's stream began to come to a reader. */
 export interface SourceStart {
   /** When the first bytes of the stream came. */
   at: number;
-  /** How many times the engine answered that it had no video to serve before that (see `EngineReader`). */
-  refusals: number;
   /** The first PCR of what the reader got, if it came within `START_PCR_PATIENCE_BYTES`: where in the broadcast it began. */
   pcr?: PcrReading;
 }
+
+/**
+ * How an engine turned a reader away before any of its stream came. `text`: it answered with text
+ * in place of video, and the reader asks again. `failed`: the reader ended without a byte of the
+ * stream (the connection failed, the HTTP client rejected the answer, or it gave up asking). An
+ * engine that still counts another reader of the broadcast was seen to do the second: its answer
+ * fails the request with "Response does not match the HTTP/1.1 protocol".
+ */
+export type SourceRefusal = "text" | "failed";
 
 export interface SourceRequest {
   /** The engine's playback URL. */
@@ -96,6 +103,8 @@ export interface SourceRequest {
   cutPoints?: CutPoints;
   /** The engine's stream began to come (see `SourceStart`). Told once, also to the sink of a later run. */
   onStart?: (start: SourceStart) => void;
+  /** The engine turned the reader away before any of its stream came (see `SourceRefusal`), each time it did. */
+  onRefused?: (how: SourceRefusal) => void;
   /** The reader is done: the engine ended the stream, the connection failed, or nothing came for too long. */
   onEnd: (end: SourceEnd) => void;
 }
@@ -189,10 +198,9 @@ class EngineReader implements SourceReader {
   private readonly watchingCuts = (): boolean => this.request.cutPoints?.watching() === true;
   private delivered = false;
   /** How the stream began to come, until the owner was told (see `SourceStart`). */
-  private start: { at: number; bytes: number; refusals: number; packets: TsPackets; pcr: FirstPcr } | undefined = {
+  private start: { at: number; bytes: number; packets: TsPackets; pcr: FirstPcr } | undefined = {
     at: 0,
     bytes: 0,
-    refusals: 0,
     packets: new TsPackets(),
     pcr: new FirstPcr(),
   };
@@ -220,12 +228,12 @@ class EngineReader implements SourceReader {
     let reason: string;
     try {
       reason = await this.read();
-      // A stream that ended before it showed a PCR began all the same.
-      this.started(new Uint8Array(0), true);
+      this.began();
       // What was held back for a decision that never came is all there is: ffmpeg gets to try it.
       await this.release();
     } catch (error) {
       reason = describeError(error);
+      this.began();
     }
     if (!this.stopped()) {
       this.request.onEnd({ reason });
@@ -275,9 +283,7 @@ class EngineReader implements SourceReader {
         return { ready: true, reason: `the engine answered ${String(response.status)}` };
       }
       if (/^text\//i.test(response.headers.get("content-type") ?? "")) {
-        if (this.start !== undefined) {
-          this.start.refusals += 1;
-        }
+        this.request.onRefused?.("text");
         return { ready: false, reason: `the engine answered "${await answerOf(response)}" instead of video` };
       }
       for await (const chunk of response.body) {
@@ -304,6 +310,17 @@ class EngineReader implements SourceReader {
   }
 
   /**
+   * The reader is done with the engine: a stream that ended before it showed a PCR began all the
+   * same, and one that never brought a byte was turned away.
+   */
+  private began(): void {
+    if (this.start?.bytes === 0 && !this.stopped()) {
+      this.request.onRefused?.("failed");
+    }
+    this.started(new Uint8Array(0), true);
+  }
+
+  /**
    * Tells the owner how the stream began to come, once: with the first PCR of it, or without one
    * when none came in the first `START_PCR_PATIENCE_BYTES` (`last`: or when the stream ended).
    */
@@ -322,7 +339,7 @@ class EngineReader implements SourceReader {
       return;
     }
     this.start = undefined;
-    this.request.onStart?.({ at: start.at, refusals: start.refusals, ...(reading !== undefined && { pcr: reading }) });
+    this.request.onStart?.({ at: start.at, ...(reading !== undefined && { pcr: reading }) });
   }
 
   private async take(chunk: Uint8Array): Promise<void> {

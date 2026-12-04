@@ -114,8 +114,9 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   const said = [
     `no reader got anything for ${String(takeover.gapMs)} ms`,
     `${String(takeover.streamJumpMs)} ms of the broadcast reached no reader (below zero: came twice)`,
-    `the engine refused the new reader ${String(takeover.refusals)} times`,
-    `the last handover took ${String(handover)} ms`,
+    `the engine answered the new reader with text ${String(takeover.refusals)} times`,
+    `${String(takeover.failedOpens)} of its opens ended without a byte`,
+    `the new source's run took ${String(handover)} ms to its first segment`,
   ];
   const description = `${what} (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "standby takeover", description });
@@ -124,6 +125,7 @@ async function noteTakeover(what: string, seen: number): Promise<StandbyTakeover
   expect(takeover.gapMs).toBeGreaterThanOrEqual(0);
   expect(takeover.gapMs).toBeLessThan(60_000);
   expect(takeover.refusals).toBeGreaterThanOrEqual(0);
+  expect(takeover.failedOpens).toBeGreaterThanOrEqual(0);
   return takeover;
 }
 
@@ -250,21 +252,23 @@ test("a second reader of the session the stream plays from", { tag: "@arm64" }, 
   const starts = pipelineStarts(run.streamId);
 
   // What the engine answers one more reader of the session ffmpeg reads: by default it serves one
-  // reader of a broadcast at a time, and refuses the next with a few bytes of text and no error.
+  // reader of a broadcast at a time, and turns the next away.
   const second = readFromTranscoder(source!, 5000);
-  const head = JSON.stringify(second.head.slice(0, 40));
-  const said =
-    `HTTP ${String(second.status)}, ${String(second.contentType)}, ${String(second.bytes)} bytes, ` +
-    `${second.ended ? "ended by the engine" : "still open after 5 s"}, begins with ${head}`;
-  const description = `a second reader of a session with a reader (${process.arch}): ${said}`;
+  const said = [
+    `answered ${second.answers.map((answer) => JSON.stringify(answer)).join(", then ")}`,
+    `${String(second.bytes)} bytes`,
+    second.ended ? "ended by the engine" : "still open after 5 s",
+    `error ${String(second.error)}`,
+    `begins with ${JSON.stringify(second.head.slice(0, 300))}`,
+  ];
+  const description = `a second reader of a session with a reader (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "second reader", description });
   process.stdout.write(`[second reader] ${description}\n`);
-  expect(second.error).toBeNull();
-  expect(second.status).toBe(200);
   if (process.arch === "x64") {
-    // Known for the x86_64 engine. What the arm64 engine answers is only noted, until a run tells.
+    // The x86_64 engine says "failed to seek" in place of video. How it frames that is what the
+    // line above is for: the transcoder's HTTP client rejected the answer an engine gave its reader
+    // right after another one left. What the arm64 engine says is only noted, until a run tells.
     expect(second.head).toContain("failed to seek");
-    expect(second.ended).toBe(true);
   }
 
   // The reader it has is not disturbed: the stream plays on from the same ffmpeg run.
@@ -319,6 +323,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
 
   // Back to the VPN, where the tests after this one expect it: the engine it left has to get hot
   // as a standby first, and stay so for 20 s.
+  const takeoversOnDirect = standbyTakeovers(run.streamId).length;
   await vpn.click();
   await expect(vpn).toHaveAttribute("aria-pressed", "true");
   await expect
@@ -330,7 +335,7 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
       { timeout: 300_000, intervals: [2000] },
     )
     .toBe(`${VPN_PATH} playing`);
-  await noteTakeover("move back to its standby on the VPN", takeovers + 1);
+  await noteTakeover("move back to its standby on the VPN", takeoversOnDirect);
   expect((await stream(request)).recoveries).toBe(before.recoveries);
   expect(engineContainers(run.streamId).toSorted((a, b) => a.localeCompare(b, "en"))).toEqual(engines);
 

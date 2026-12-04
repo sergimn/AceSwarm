@@ -3,7 +3,15 @@ import { CutPointWatch, type CutPointTimes } from "./cut-point-watch.ts";
 import type { FullMode } from "./ffmpeg-args.ts";
 import { killProcess, type Connection, type Generation } from "./generation.ts";
 import type { CutPoint } from "./h264-cut-points.ts";
-import type { LayoutChange, LayoutMove, OpenSource, Sink, SourceEnd, SourceStart } from "./source-reader.ts";
+import type {
+  LayoutChange,
+  LayoutMove,
+  OpenSource,
+  Sink,
+  SourceEnd,
+  SourceRefusal,
+  SourceStart,
+} from "./source-reader.ts";
 import { changeKind, describeLayout, videoCodecOfLayout, type Layout, type LayoutChangeKind } from "./ts-tables.ts";
 
 /** Browsers only decode H.264 reliably, so other codecs are re-encoded for the full output. */
@@ -61,6 +69,8 @@ export interface FeedHost {
   keyFramesBack: () => void;
   /** The engine's stream began to come for the run that `source` was opened for (see `SourceStart`). */
   started: (source: string, start: SourceStart) => void;
+  /** The engine turned a reader of `source` away before any of its stream came (see `SourceRefusal`). */
+  refused: (source: string, how: SourceRefusal) => void;
 }
 
 /**
@@ -216,6 +226,9 @@ export class SourceFeeds {
       },
       onStart: (start) => {
         this.host.started(run.source, start);
+      },
+      onRefused: (how) => {
+        this.host.refused(run.source, how);
       },
       onEnd: (end) => {
         this.onEnd(connection, end);

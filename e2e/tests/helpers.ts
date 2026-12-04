@@ -623,20 +623,20 @@ export interface EngineRunEnded {
 }
 
 /**
- * The JSON lines a service logged with the message `msg`, oldest first. The services log one JSON
- * object a line, which compose prints after a prefix of its own.
+ * The JSON lines a service logged with one of the `messages`, oldest first. The services log one
+ * JSON object a line, which compose prints after a prefix of its own.
  */
-function loggedLines<T>(service: string, msg: string): T[] {
+function loggedLines<T>(service: string, ...messages: string[]): T[] {
   // The whole log of a long run is more than the megabyte a command's output may have by default.
   const log = execFileSync("docker", ["compose", "-p", PROJECT, "logs", "--no-color", service], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 256 * 1024 * 1024,
   });
-  const marker = `"msg":${JSON.stringify(msg)}`;
+  const markers = messages.map((msg) => `"msg":${JSON.stringify(msg)}`);
   const lines: T[] = [];
   for (const line of log.split("\n")) {
-    if (line.includes(marker)) {
+    if (markers.some((marker) => line.includes(marker))) {
       // After the prefix compose puts before each line.
       const json = line.slice(Math.max(0, line.indexOf("{")));
       lines.push(JSON.parse(json) as T);
@@ -650,10 +650,9 @@ function loggedLines<T>(service: string, msg: string): T[] {
  * both dashboards list as "Engines restarted or removed".
  */
 export function engineRunsEnded(streamId: string): EngineRunEnded[] {
-  return ["engine removed", "engine restarted", "engine exited"]
-    .flatMap((msg) => loggedLines<EngineRunEnded & { time: string }>("controller", msg))
-    .filter((entry) => entry.stream === streamId)
-    .toSorted((a, b) => a.time.localeCompare(b.time, "en"));
+  return loggedLines<EngineRunEnded>("controller", "engine removed", "engine restarted", "engine exited").filter(
+    (entry) => entry.stream === streamId,
+  );
 }
 
 /**
@@ -661,15 +660,15 @@ export function engineRunsEnded(streamId: string): EngineRunEnded[] {
  * standby's reader (see `Takeover` in the transcoder): what that change of reader cost.
  */
 export interface StandbyTakeover {
-  /** When it was logged (ISO 8601). */
-  time: string;
   stream: string;
   /** How long no reader got anything of the session, in ms. */
   gapMs: number | null;
   /** How much of the broadcast reached no reader, in ms of its own clock; below zero, how much came twice. */
   streamJumpMs: number | null;
-  /** How many times the engine refused the pipeline's reader before it served it. */
+  /** How many times the engine answered the pipeline's reader with text in place of video. */
   refusals: number;
+  /** How many of the pipeline's readers ended without a byte of the stream, each with its ffmpeg run. */
+  failedOpens: number;
 }
 
 /** The takeovers of the stream's standby sessions so far, oldest first, from the transcoder's log. */
@@ -681,8 +680,7 @@ export function standbyTakeovers(streamId: string): StandbyTakeover[] {
 
 /**
  * How long each handover of the stream took that the transcoder completed, in ms, oldest first:
- * from its start to the new source's first segment, which is how long players waited for the new
- * source's video once the stream began to move.
+ * from the start of the new source's ffmpeg run to its first segment.
  */
 export function handoversCompleted(streamId: string): number[] {
   return loggedLines<{ stream: string; tookMs: number }>("transcoder", "handover complete")
@@ -692,44 +690,74 @@ export function handoversCompleted(streamId: string): number[] {
 
 /** What a reader got from a URL it read inside the transcoder's container (see `readFromTranscoder`). */
 export interface ReadFromTranscoder {
-  status: number;
-  contentType: string | null;
-  bytes: number;
-  /** The answer ended by itself, before the time was up. */
-  ended: boolean;
-  /** Its first bytes, as text (at most 200). */
+  /** The first line of each answer, in order: one for each redirect it followed, then the last answer's. */
+  answers: string[];
+  /** The first bytes of the last answer as they came, head and body, as text (at most 600). */
   head: string;
-  /** Whether it begins with an MPEG-TS sync byte, as a stream of packets does. */
-  startsWithSync: boolean;
+  /** How many bytes the last answer brought, its head included. */
+  bytes: number;
+  /** The engine ended the last answer by itself, before the time was up. */
+  ended: boolean;
+  /** What went wrong with the connection, if anything did. */
   error: string | null;
 }
 
 /**
  * Reads a URL from inside the transcoder's container for up to `ms`, following redirects, as one
  * more reader of an engine's session would: the engines only answer on their own network, which
- * the transcoder is on. It blocks the spec meanwhile.
+ * the transcoder is on. It speaks HTTP over a plain socket and keeps the bytes as they come, so an
+ * answer that is not HTTP shows too, where a client would only say that the request failed. It
+ * blocks the spec meanwhile.
  */
 export function readFromTranscoder(url: string, ms: number): ReadFromTranscoder {
-  const script = `
-    const [url, ms] = process.argv.slice(1);
-    const out = { status: 0, contentType: null, bytes: 0, ended: false, head: "", startsWithSync: false, error: null };
-    const head = [];
-    try {
-      const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(Number(ms)) });
-      out.status = response.status;
-      out.contentType = response.headers.get("content-type");
-      for await (const chunk of response.body ?? []) {
-        if (out.bytes < 200) head.push(Buffer.from(chunk));
-        out.bytes += chunk.byteLength;
-      }
-      out.ended = true;
-    } catch (error) {
-      // The time is up for a stream that goes on: that is no error.
-      out.error = error?.name === "TimeoutError" ? null : String(error);
+  // No `${}` in the script: it is raw, so that its own escapes reach node as they are.
+  const script = String.raw`
+    import net from "node:net";
+    const [first, ms] = process.argv.slice(1);
+    const deadline = Date.now() + Number(ms);
+    const read = (url) =>
+      new Promise((resolve) => {
+        const { hostname, port, pathname, search, host } = new URL(url);
+        const chunks = [];
+        const answer = { head: "", bytes: 0, ended: false, error: null };
+        const socket = net.connect({ host: hostname, port: Number(port || 80) });
+        const done = () => {
+          clearTimeout(timer);
+          socket.destroy();
+          answer.head = Buffer.concat(chunks).subarray(0, 600).toString("latin1");
+          resolve(answer);
+        };
+        const timer = setTimeout(done, Math.max(0, deadline - Date.now()));
+        socket.on("connect", () => {
+          const head = ["GET " + pathname + search + " HTTP/1.1", "Host: " + host, "Accept: */*", "Connection: close"];
+          socket.write(head.join("\r\n") + "\r\n\r\n");
+        });
+        socket.on("data", (chunk) => {
+          if (answer.bytes < 600) chunks.push(chunk);
+          answer.bytes += chunk.length;
+          // A redirect is over once its head came.
+          const soFar = Buffer.concat(chunks).toString("latin1");
+          if (/^HTTP\/1\.[01] 30\d/.test(soFar) && soFar.includes("\r\n\r\n")) done();
+        });
+        socket.on("end", () => {
+          answer.ended = true;
+          done();
+        });
+        socket.on("error", (error) => {
+          answer.error = String(error);
+          done();
+        });
+      });
+    const out = { answers: [] };
+    let url = first;
+    for (let hop = 0; hop < 5; hop += 1) {
+      const answer = await read(url);
+      Object.assign(out, answer);
+      out.answers.push(answer.head.split(/\r?\n/)[0]);
+      const location = /^HTTP\/1\.[01] 30\d[^]*?\r\nlocation: *([^\r\n]+)/i.exec(answer.head)?.[1];
+      if (location === undefined) break;
+      url = new URL(location, url).href;
     }
-    const first = Buffer.concat(head).subarray(0, 200);
-    out.head = first.toString("latin1");
-    out.startsWithSync = first[0] === 0x47;
     console.log(JSON.stringify(out));
   `;
   const args = ["compose", "-p", PROJECT, "exec", "-T", "transcoder", "node", "--input-type=module", "-e", script];

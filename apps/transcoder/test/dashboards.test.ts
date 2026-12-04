@@ -133,5 +133,6 @@ test("the overview's row on moves to a hot standby shows what each takeover of a
     expect(query).toContain(`increase(${String(metric)}_count[$__rate_interval])) > 0`);
   }
   expect(inRow.slice(0, 2).map(({ interval }) => interval)).toEqual(["1m", "1m"]);
-  expect(refusals).toContain("increase(aceswarm_pipeline_standby_takeover_refusals_total[1h])");
+  // By how the engine turned the reader away, which the two engines do differently.
+  expect(refusals).toContain("sum by (stream, how) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h]))");
 });

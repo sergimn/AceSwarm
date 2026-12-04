@@ -21,7 +21,7 @@ import type { PipelineEvents, PipelineOptions, PipelineSettings, Spawner } from 
 import { Published } from "./published.ts";
 import { makeRunDirectory, makeRunDirectoryNow, removeStreamFiles } from "./run-files.ts";
 import { SourceFeeds, type Succession } from "./source-feeds.ts";
-import { readSource, type SourceStart } from "./source-reader.ts";
+import { readSource, type SourceRefusal, type SourceStart } from "./source-reader.ts";
 import { DEFAULT_STUCK_LIMITS, StuckRuns } from "./stuck-runs.ts";
 import { describeLayout, videoCodecOfLayout } from "./ts-tables.ts";
 
@@ -124,9 +124,8 @@ export class Pipeline {
         }
       },
       keyFramesBack: this.keyFrames.back,
-      started: (source: string, start: SourceStart) => {
-        this.events.sourceStarted?.(id, source, start);
-      },
+      started: (source: string, start: SourceStart) => this.events.sourceStarted?.(id, source, start),
+      refused: (source: string, how: SourceRefusal) => this.events.sourceRefused?.(id, source, how),
     };
     const stuck = settings.stuck ?? DEFAULT_STUCK_LIMITS;
     const openSource = options.openSource ?? readSource;
@@ -454,7 +453,8 @@ export class Pipeline {
     if (previous !== undefined) {
       this.retire(previous);
     }
-    // How long players waited for the new source's video once the handover began.
+    // From the start of the new source's run to its first segment. A standby's reader that had the
+    // source let go of it before that (see `PipelineManager.start`), which this leaves out.
     const tookMs = this.now() - pending.handoverSince;
     this.logger.info({ generation: pending.number, tookMs }, "handover complete");
     this.events.handover(this.id, "promoted");
