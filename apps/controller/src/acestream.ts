@@ -52,10 +52,11 @@ export interface EngineStats {
 }
 
 /**
- * The engine's cache figures in a session's stat answer (`disk_cache_stats`), in bytes. They are the
- * engine's, not the session's: every session on the engine has the same. They mean something only
- * for an engine with its cache on disk (ENGINE_CACHE_DIR): one with its cache in memory answers
- * with figures of a cache it doesn't use.
+ * The engine's cache figures in a session's stat answer (`disk_cache_stats`), in bytes. They are
+ * about the engine's one cache, which all its sessions share, so they are kept by engine (two
+ * sessions on one engine with its cache on disk were not measured). They mean something only for
+ * an engine with its cache on disk (ENGINE_CACHE_DIR): one with its cache in memory answers with
+ * figures of a cache it doesn't use.
  */
 export interface EngineDiskCache {
   /** Stream data in the cache that the engine counts as active (`active_inuse`). */

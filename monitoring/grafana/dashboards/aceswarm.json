@@ -2556,7 +2556,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Stream data each engine with its cache on disk (ENGINE_CACHE_DIR) keeps there, as the engine says in its stats (disk_cache_stats, what it counts as active and inactive added up), at most its limit (dashed, ENGINE_DISK_CACHE_MB). A full cache is normal: the engine then drops its oldest data. The controller reads it with every check of a stream that plays from the engine, so engines that no stream plays from (hot standbys, kept engines, the canary) don't show, and neither do engines with their cache in memory (Engine memory cache, above). One line for each place an engine has, as in Engine memory above.",
+      "description": "Stream data each engine with its cache on disk (ENGINE_CACHE_DIR) keeps there, as the engine says in its stats (disk_cache_stats, what it counts as active and inactive added up), at most its limit (dashed, ENGINE_DISK_CACHE_MB). A full cache is normal: the engine then drops its oldest data. The controller reads it with every check of a stream that plays from the engine and keeps it for up to 30 s after the last check that gave it, so engines that no stream plays from (hot standbys, kept engines, the canary) show for at most that long, and engines with their cache in memory don't show (Engine memory cache, above). One line for each place an engine has, as in Engine memory above.",
       "gridPos": {
         "h": 8,
         "w": 8,

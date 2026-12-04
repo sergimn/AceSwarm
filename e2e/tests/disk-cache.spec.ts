@@ -8,6 +8,7 @@ import {
   docker,
   engineContainers,
   engineExec,
+  metricValue,
   resetStack,
   stackUp,
   waitForPlaying,
@@ -48,11 +49,9 @@ async function scrape(request: APIRequestContext): Promise<string> {
   return await (await request.get("/metrics")).text();
 }
 
-/** The value of one of the stream's engine series in a scrape (the first, with `extra` labels at the end). */
-function engineValue(text: string, metric: string, stream: string, extra = ""): number | undefined {
-  const series = new RegExp(String.raw`^${metric}\{stream="${stream}",engine="[^"]+"[^}]*${extra}\} (\S+)$`, "m");
-  const value = series.exec(text)?.[1];
-  return value === undefined ? undefined : Number(value);
+/** The value of one of the stream's engine series in a scrape, with `state` when it has one. */
+function engineValue(text: string, metric: string, stream: string, state?: string): number | undefined {
+  return metricValue(text, metric, `stream="${stream}"${state === undefined ? "" : `[^}]*,state="${state}"`}`);
 }
 
 async function controllerIsUp(request: APIRequestContext): Promise<void> {
@@ -196,18 +195,23 @@ test("an engine keeps its stream cache in a folder of its own under ENGINE_CACHE
   process.stdout.write(`${description}\n`);
 
   // What the engine says of its cache on disk, which comes with the stats of the session the stream
-  // plays from: its limit, what it holds, and the free space on the runner's disk.
+  // plays from: its limit, what it holds, and the free space on the runner's disk (more than the
+  // limit: a figure that is no disk's would say 1 byte).
   const diskCache = (state: string): number | undefined =>
-    engineValue(text, "aceswarm_engine_disk_cache_bytes", stream.id, `,state="${state}"`);
+    engineValue(text, "aceswarm_engine_disk_cache_bytes", stream.id, state);
   await expect
     .poll(async () => engineValue(await metrics(), "aceswarm_engine_disk_cache_limit_bytes", stream.id), {
       timeout: 60_000,
     })
     .toBe(DISK_CACHE_BYTES);
+  await expect
+    .poll(async () => engineValue(await metrics(), "aceswarm_engine_disk_cache_bytes", stream.id, "active"), {
+      timeout: 60_000,
+    })
+    .toBeGreaterThan(1024 * 1024);
   text = await metrics();
-  expect(diskCache("active")).toBeGreaterThan(1024 * 1024);
   expect(diskCache("inactive")).toBeGreaterThanOrEqual(0);
-  expect(engineValue(text, "aceswarm_engine_disk_cache_free_bytes", stream.id)).toBeGreaterThan(0);
+  expect(engineValue(text, "aceswarm_engine_disk_cache_free_bytes", stream.id)).toBeGreaterThan(DISK_CACHE_BYTES);
   const inMb = (bytes: number | undefined): string => String(Math.round(Number(bytes) / 1024 / 1024));
   const saidDescription =
     `the engine says its disk cache holds ${inMb(diskCache("active"))} MB active and ` +
@@ -259,7 +263,7 @@ test("without ENGINE_CACHE_DIR a new engine keeps its cache in memory again", as
   expect(commands).toContain("--live-cache-type memory");
   expect(commands).not.toContain("--disk-cache-limit");
 
-  // It answers with figures of a disk cache too, which the controller doesn't export for it.
+  // The controller exports no disk cache figures for it, whatever its stats say of one.
   await expect
     .poll(async () => engineValue(await scrape(request), "aceswarm_engine_memory_bytes", stream.id), {
       timeout: 60_000,

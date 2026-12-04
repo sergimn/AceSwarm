@@ -76,8 +76,8 @@ export function engineGauges(registers: Registry[]): EngineGauges {
         "Stream data in the cache of each engine with its cache on disk (ENGINE_CACHE_DIR), as the engine says in " +
         "the stats of the sessions streams play from (disk_cache_stats), by what the engine counts it as: active " +
         "(active_inuse) or inactive (inactive_inuse). Read with every check of a stream that plays from the " +
-        "engine; no value for an engine no stream plays from (a hot standby, a kept engine, the canary), nor for " +
-        "one with its cache in memory",
+        "engine, and kept for up to 30 s after the last check that gave them: an engine no stream plays from (a " +
+        "hot standby, a kept engine, the canary) has no value after that, and one with its cache in memory none",
       labelNames: [...ENGINE_LABELS, "state"],
       registers,
     }),

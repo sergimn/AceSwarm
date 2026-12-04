@@ -23,7 +23,7 @@ import type { SharedEngineView } from "./shared-engines.ts";
 import { setCountries, setFrameAge, setKeptAt, setLiveEdgeGauges, setSessionGauges } from "./stream-gauges.ts";
 
 /** More sources for the gauges, read at scrape time. */
-export interface MetricSources extends EngineSources {
+export interface MetricSources extends Omit<EngineSources, "engineDiskCache"> {
   viewers?: () => ViewerView[];
   /** The network paths with whether sessions start on each (see `Orchestrator.pathViews`); none without it. */
   paths?: () => PathView[];
@@ -108,7 +108,7 @@ function setEngineGauges(
   peers: PeerMetrics,
   engines: readonly EngineMemory[],
   streams: readonly StreamView[],
-  sources: MetricSources,
+  sources: MetricSources & EngineSources,
 ): void {
   const places = sources.enginePlaces?.(engines, streams) ?? [];
   const traffic: EnginePeers[] = [];
@@ -259,7 +259,7 @@ export class ControllerMetrics {
         const current = snapshot();
         const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
-        const ofEngines = Object.values(engine);
+        const ofEngines = Object.values(engineFigures);
         const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
@@ -313,7 +313,7 @@ export class ControllerMetrics {
           sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
-          engine,
+          engineFigures,
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
           current.streams,
@@ -430,7 +430,7 @@ export class ControllerMetrics {
       registers,
     });
 
-    const engine = engineGauges(registers);
+    const engineFigures = engineGauges(registers);
     // A counter that is filled anew at every scrape, like the gauges, so a peer that left takes its
     // series with it. What it says is counted in `PeerBytesByPlace`, from the gateway's totals.
     const peerBytesByPlace = new PeerBytesByPlace();

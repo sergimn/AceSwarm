@@ -110,9 +110,9 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
   expect(scrape).not.toContain('aceswarm_engine_memory_cache_limit_bytes{stream="",engine="e2"');
 });
 
-/** A reading of an engine of stream s1. */
 const MB = 1024 * 1024;
 
+/** A reading of an engine of stream s1. */
 const sample = (engine: string, ip = "172.31.250.130"): EngineMemory => ({
   stream: "s1",
   engine,
