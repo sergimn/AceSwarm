@@ -106,6 +106,8 @@ describe("standby readers of a stream", () => {
       return child;
     };
     const standbys = { idleTimeoutMs: 60_000, retryMs: 60_000 };
+    // No standby reader asks the network: an engine that sends nothing answers each, unless a test feeds it.
+    fakeEngines();
     const sources = fakeSources();
     opened = sources.opened;
     const options = { openSource: sources.open };
@@ -183,7 +185,7 @@ describe("standby readers of a stream", () => {
       opened[1]?.request.onRefused?.("text");
       opened[1]?.request.onStart?.({ at: Date.now(), pcr: { pid: 256, ms: 5000 } });
       const lines = info.mock.calls.filter(([, message]) => message === "took over a standby's session");
-      // The standby's reader never got a byte (its engine doesn't exist), so there is no gap to tell.
+      // The standby's reader never got a byte (its engine sent none), so there is no gap to tell.
       const cost = { how: "released", gapMs: null, streamJumpMs: null, textAnswers: 1, failedOpens: 0 };
       expect(lines).toEqual([[{ stream: "s1", ...cost }, "took over a standby's session"]]);
     } finally {
