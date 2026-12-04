@@ -8,7 +8,8 @@ import type { EngineHandle } from "./engines.ts";
 import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
-import type { KeptTransportFile, StreamConfig, StreamStore } from "./stream-store.ts";
+import { isUnnamed, type KeptTransportFile, type StreamConfig, type StreamStore } from "./stream-store.ts";
+import { StreamTitle } from "./stream-title.ts";
 import { newestFrame } from "./stream-view.ts";
 import { TransportFileKeeper } from "./transport-file.ts";
 
@@ -27,6 +28,8 @@ export interface StreamRecordDeps {
   gateway: EnginePaths;
   /** Records every try to open a session, per network path. */
   opens?: SessionOpens | undefined;
+  /** Told the path when the stream's own session failed there, and whether its content did not load (see `openSession`). */
+  failedToOpen?: ((path: string, loadFailed: boolean) => void) | undefined;
 }
 
 /** A start of the stream from its kept transport file, on `engine`. */
@@ -49,6 +52,8 @@ export class StreamRecord {
   readonly playback: SavedPlayback;
   /** Keeps the stream's transport file, from the engines it plays from. */
   readonly transportFile: TransportFileKeeper;
+  /** Names the stream after its broadcast while it has no name, from the engines it plays from. */
+  readonly title: StreamTitle;
   private readonly deps: StreamRecordDeps;
   /** The last frame time the store has, and when it was last saved there. */
   private savedFrameAt: string | null;
@@ -75,6 +80,14 @@ export class StreamRecord {
       logger: deps.logger,
       kept: (transportFile) => {
         this.config = { ...this.config, transportFile };
+      },
+    });
+    this.title = new StreamTitle(config.id, {
+      ace: deps.ace,
+      store: deps.store,
+      logger: deps.logger,
+      named: ({ name }) => {
+        this.config = { ...this.config, name };
       },
     });
   }
@@ -106,6 +119,8 @@ export class StreamRecord {
   ): Promise<void> {
     if (source !== undefined) {
       this.transportFile.saw(source.engine, source.stats?.infohash, this.keptFile());
+      this.takeStoredTitle();
+      this.title.saw(source.engine, source.stats?.infohash);
       const fileStart = this.fileStart;
       if (fileStart !== undefined && pipeline?.source === fileStart.playbackUrl && pipeline.lastFrameAt !== null) {
         this.fileStart = undefined;
@@ -167,6 +182,18 @@ export class StreamRecord {
   }
 
   /**
+   * Takes the name the store has while this record still has the stream's first name: an ask of an
+   * earlier run of the stream (disabled and enabled again meanwhile) may have named it after this
+   * run began, and this run's own asks stop once the store has a name (see `StreamTitle`).
+   */
+  private takeStoredTitle(): void {
+    const stored = this.deps.store.get(this.config.id);
+    if (stored !== undefined && isUnnamed(this.config) && !isUnnamed(stored)) {
+      this.config = { ...this.config, name: stored.name };
+    }
+  }
+
+  /**
    * The stream's next session can open from its kept transport file, so a path whose lookup fails
    * starts it too (see `openSession`): not while a start from it has brought no video yet, nor
    * once one brought none, until the stream plays again or keeps another file.
@@ -190,8 +217,24 @@ export class StreamRecord {
    * the broadcast started over under another infohash: so after a start from it that never brought
    * video, the stream's next start goes by its identifier alone, and the file is replaced once the
    * stream plays a new infohash. Meanwhile the stream doesn't count on the file to choose its path.
+   *
+   * When the stream's own session fails, `failedToOpen` is told the path the engine had as the open
+   * began (a standby that started the stream meanwhile took the engine over), and whether the engine
+   * could not load the content.
    */
   async openSession(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const path = engine.sharedPath ?? this.deps.gateway.pathOf(engine.ip);
+    try {
+      return await this.open(engine, by);
+    } catch (error) {
+      if (by === "stream" && path !== undefined) {
+        this.deps.failedToOpen?.(path, failedOpenResult(error) === "load-failed");
+      }
+      throw error;
+    }
+  }
+
+  private async open(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const file = this.keptFile();
     const moves = this.moves;
     const unplayed = by === "stream" ? this.fileStart : undefined;

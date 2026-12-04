@@ -101,6 +101,48 @@ describe("AcestreamClient.transportFile", () => {
   });
 });
 
+describe("AcestreamClient.contentName", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks get_media_files about the infohash, without its file, and gives the name as the engine sent it", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(
+        Response.json({ result: { infohash: "c".repeat(40), name: "Channel One HD", type: "live" } }),
+      );
+    });
+    await expect(new AcestreamClient().contentName("http://engine:6878", "c".repeat(40))).resolves.toBe(
+      "Channel One HD",
+    );
+    const url = new URL(asked[0] ?? "");
+    expect(url.pathname).toBe("/server/api");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      api_version: "3",
+      method: "get_media_files",
+      infohash: "c".repeat(40),
+    });
+  });
+
+  it("gives what the answer has in place of a name, which the caller checks", async () => {
+    answer({ result: { infohash: "c".repeat(40), type: "live" } });
+    await expect(new AcestreamClient().contentName("http://engine:6878", "c".repeat(40))).resolves.toBeUndefined();
+  });
+
+  it("fails with the engine's words when it does not know the content", async () => {
+    answer({ error: { code: 0, message: "failed to load content" } });
+    await expect(new AcestreamClient().contentName("http://engine:6878", "c".repeat(40))).rejects.toThrow(
+      "content name: failed to load content",
+    );
+    answer({ result: null, error: "not found" });
+    await expect(new AcestreamClient().contentName("http://engine:6878", "c".repeat(40))).rejects.toThrow(
+      "content name: not found",
+    );
+  });
+});
+
 describe("AcestreamClient.startSessionFromFile", () => {
   afterEach(() => {
     vi.unstubAllGlobals();

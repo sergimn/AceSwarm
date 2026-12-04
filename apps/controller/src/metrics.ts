@@ -205,11 +205,15 @@ export class ControllerMetrics {
   readonly recoveries: Counter<"stream" | "action">;
   readonly recoveriesSucceeded: Counter<"stream" | "action">;
   readonly pathSwitches: Counter<"stream" | "from" | "to">;
+  /** Starts that a hot standby made (see `StreamFailover.startFrom`), by the path and why it could. */
+  readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
   readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
   /** How long each run of an engine lasted, by kind of engine and why it ended (see `EngineRuns`). */
   readonly engineLifetime: Histogram<"kind" | "reason">;
+  /** How long streams took from their start to their first video, by where it came from (see `StartClock`). */
+  readonly streamStarts: Histogram<"from">;
   /** Whether sessions start on each network path, and every try to open one. */
   readonly pathStarts: PathStartMetrics;
 
@@ -238,6 +242,15 @@ export class ControllerMetrics {
       name: "aceswarm_stream_path_switches_total",
       help: "Network path switches per stream",
       labelNames: ["stream", "from", "to"],
+      registers,
+    });
+    this.startsFromStandby = new Counter({
+      name: "aceswarm_stream_starts_from_standby_total",
+      help:
+        "Stream starts that a hot standby made instead of the stream's own session, per path it started on and " +
+        "choice: best (the best-ranked path that had a standby) or stable (a lower path, once it had delivered " +
+        "steadily for FAVOURITE_PATH_STABLE_SECONDS)",
+      labelNames: ["stream", "path", "choice"],
       registers,
     });
     this.engineStarts = new Counter({
@@ -269,6 +282,21 @@ export class ControllerMetrics {
       buckets: [30, 60, 120, 300, 900, 3600, 21_600, 86_400, 604_800, 2_592_000],
       registers,
     });
+    this.streamStarts = new Histogram({
+      name: "aceswarm_stream_start_seconds",
+      help:
+        "Time from a stream's start (added, enabled, or the controller started) to its first video, by where " +
+        "that came from: its own session (own) or a hot standby on another path (standby)",
+      labelNames: ["from"],
+      // A stream on a path that delivers starts within seconds; one that fails on a path tries again
+      // after 45 to 90 seconds, and one whose broadcast is off waits for it.
+      buckets: [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1800],
+      registers,
+    });
+    // From zero, so that a dashboard sees the first start of each kind as an increase.
+    for (const from of ["own", "standby"]) {
+      this.streamStarts.zero({ from });
+    }
     // From zero, so that the first run that ends for a reason shows as an increase.
     for (const [kind, reasons] of Object.entries(ENGINE_END_REASONS)) {
       for (const reason of reasons) {
@@ -477,8 +505,7 @@ export class ControllerMetrics {
         "0 when it is not, as it last answered (asked every minute); no value before its first answer, nor after " +
         "an ask it did not answer. The engine is connected when it can open a TCP connection to port 443 of " +
         "www.google.com, www.wikipedia.org, www.amazon.com or www.microsoft.com, so this says nothing of " +
-        "Acestream's lookup servers. The arm64 engine says 0 at all times for now: it looks those names up " +
-        "through its Android C library, which finds none outside Android",
+        "Acestream's lookup servers",
       labelNames: ENGINE_LABELS,
       registers,
     });

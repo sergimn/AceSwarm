@@ -63,7 +63,8 @@ export PYTHONPATH="/usr/local/lib/aceswarm/python${PYTHONPATH:+:$PYTHONPATH}"
 # cache_flags, cache_limit, log_flags and ACESWARM_ENGINE_FLAGS hold space separated engine options,
 # so they are split on purpose. None of them holds a value with a space: the entrypoint names the
 # cache folder. ACESWARM_ENGINE_FLAGS comes last, so an option there wins over the same one before.
-# The shim answers the disk-space calls and then runs the engine's main.py with these options.
+# The shim looks host names up for the engine's socket calls, answers the disk-space calls in the disk
+# mode, and then runs the engine's main.py with these options.
 # shellcheck disable=SC2086
 exec python /usr/local/lib/aceswarm/arm64-shim.py \
   --bind-all \

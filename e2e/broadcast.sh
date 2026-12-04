@@ -18,7 +18,8 @@
 #   broadcast.sh input N [LAYOUT]     starts broadcast N's input again with this layout (see
 #                                     start_input): default, moved or hevc
 #   broadcast.sh wait                 waits until every broadcast is live and prints them as JSON:
-#                                     [{"name": "bc1", "infohash": "...", "contentId": "..."}, ...]
+#                                     [{"name": "bc1", "title": "AceSwarm E2E 1", "infohash": "...",
+#                                       "contentId": "..."}, ...]
 #   broadcast.sh logs                 prints the logs of every part
 #   broadcast.sh stop
 #
@@ -36,6 +37,9 @@ here="$(cd "$(dirname "$0")" && pwd)"
 log() { printf '[broadcast %s] %s\n' "$(date +%T)" "$*" >&2; }
 
 count() { cat "$BC_DIR/count" 2>/dev/null || echo 0; }
+
+# Broadcast N's title, which an engine that has it gives as its name.
+title() { echo "AceSwarm E2E $1"; }
 
 start() {
   local host="$1" total="${2:-3}" n
@@ -61,7 +65,7 @@ start_one() {
   # the engine's RSA key generation (the broadcast's signing key) relies on.
   docker run -d --name "$ENGINE-$n" --network host -e PYCRYPTODOME_INTEGER=native \
     -v "$dir:/broadcast" --entrypoint /app/start-engine "$ENGINE_IMAGE" \
-    --stream-source --name "bc$n" --title "AceSwarm E2E $n" --quality SD --category entertaining \
+    --stream-source --name "bc$n" --title "$(title "$n")" --quality SD --category entertaining \
     --source "http://127.0.0.1:$((18000 + n))/live.ts" --bitrate 175000 \
     --skip-internal-tracker --tracker "http://$host:7700/announce" --port "$((7763 + n))" \
     --publish-dir /broadcast/publish --cache-dir /broadcast/cache --state-dir /broadcast/state \
@@ -139,8 +143,8 @@ describe() {
       return 1
     fi
     log "bc$n live: infohash $ih, content ID $cid"
-    jq -n --arg name "bc$n" --arg infohash "$ih" --arg contentId "$cid" \
-      '{name: $name, infohash: $infohash, contentId: $contentId}'
+    jq -n --arg name "bc$n" --arg title "$(title "$n")" --arg infohash "$ih" --arg contentId "$cid" \
+      '{name: $name, title: $title, infohash: $infohash, contentId: $contentId}'
   done | jq -s .
 }
 

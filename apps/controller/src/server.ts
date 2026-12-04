@@ -14,13 +14,13 @@ import { z } from "zod";
 import { externalPlaylistStream } from "./hls-urls.ts";
 import { iptvPlaylist, requestOrigin } from "./iptv.ts";
 import { NetworkPolicyError, UnknownPathError, type Orchestrator } from "./orchestrator.ts";
-import { DuplicateStreamError, type NewStream } from "./stream-store.ts";
+import { DuplicateStreamError, STREAM_NAME_MAX_LENGTH, type NewStream } from "./stream-store.ts";
 import { describeDevice } from "./viewers.ts";
 import { InvalidProfileError } from "./wireguard-store.ts";
 
 const newStreamSchema = z.object({
   aceId: z.string().min(1).max(300),
-  name: z.string().max(80).optional(),
+  name: z.string().max(STREAM_NAME_MAX_LENGTH).optional(),
 });
 
 const bulkStreamsSchema = z
@@ -35,7 +35,7 @@ const RESULT_TEXT_LENGTH = 200;
 
 const patchStreamSchema = z
   .object({
-    name: z.string().trim().min(1).max(80).optional(),
+    name: z.string().trim().min(1).max(STREAM_NAME_MAX_LENGTH).optional(),
     enabled: z.boolean().optional(),
   })
   .strict();
