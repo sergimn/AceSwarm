@@ -134,6 +134,8 @@ export class ControllerMetrics {
   readonly pathSwitches: Counter<"stream" | "from" | "to">;
   /** Starts that a hot standby made (see `StreamFailover.startFrom`), by the path and why it could. */
   readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
+  /** Moves to a shared engine that opened no second session of the stream's content there (see `StreamStandbys.claim`). */
+  readonly secondSessionsAvoided: Counter<"stream" | "how">;
   readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
@@ -182,6 +184,16 @@ export class ControllerMetrics {
         "choice: best (the best-ranked path that had a standby) or stable (a lower path, once it had delivered " +
         "steadily for FAVOURITE_PATH_STABLE_SECONDS)",
       labelNames: ["stream", "path", "choice"],
+      registers,
+    });
+    this.secondSessionsAvoided = new Counter({
+      name: "aceswarm_stream_second_sessions_avoided_total",
+      help:
+        "Moves of a stream to a path's shared engine that opened no second session of its content there, by how: " +
+        "took (the stream took the session its standby had, or was still opening, on that engine), removed (the " +
+        "standby's session was stopped first, and then the stream opened its own) or stayed (the engine was the " +
+        "one the stream plays from). A stop of one session of a content ends every session of it on that engine",
+      labelNames: ["stream", "how"],
       registers,
     });
     this.engineStarts = new Counter({

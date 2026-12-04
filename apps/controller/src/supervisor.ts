@@ -557,7 +557,7 @@ export class StreamSupervisor {
     const from = this.stream.path ?? "none";
     const target = this.paths.switchTarget(from);
     // A standby already pulls the stream there: a hot one anywhere, or else the one on the target.
-    const standby = this.failover.takeForMove(target);
+    const standby = await this.failover.takeForMove(target);
     if (standby !== undefined) {
       await this.failover.moveTo(engine, standby, "moving to the standby");
       return;

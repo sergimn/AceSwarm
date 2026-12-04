@@ -74,6 +74,18 @@ test("a standby adopted while the stream's session opens, and removed before it 
   expect(stopped).toEqual([session.commandUrl]);
 });
 
+test("a standby that went because the stream plays on its engine leaves its sessions to the engine", async () => {
+  const { standby, opening, stopped } = adoptedWhileOpening();
+  standby.session = session;
+  standby.streamThere = true;
+  await standby.dispose("the stream plays on its path now");
+  opening.resolve({ ...session, commandUrl: `${engine.baseUrl}/cmd-opening` });
+  await new Promise((resolve) => setImmediate(resolve));
+  // A stop would end the stream's session of the same content on that engine too.
+  expect(stopped).toEqual([]);
+  expect(standby.session).toBeUndefined();
+});
+
 test("a standby being removed still owns its engine until the container is gone", async () => {
   const removal = Promise.withResolvers<undefined>();
   const removed: string[] = [];

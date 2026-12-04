@@ -71,6 +71,13 @@ export class StandbyEngine {
   /** It went while busy: whatever its background work leaves is removed once that ends. */
   dropped = false;
   /**
+   * It went because the stream plays, or starts, on its path, and so on the same shared engine. A
+   * stop of its session would end the stream's own (the engine ends every session of a content on
+   * it when one of them stops), so the session is left to the engine, which ends one that nobody
+   * reads or asks about by itself.
+   */
+  streamThere = false;
+  /**
    * The session the stream still opened on the engine when a standby on another path delivered
    * first, which becomes this standby's (see `adopted`).
    */
@@ -240,7 +247,7 @@ export class StandbyEngine {
     const opening = this.opening;
     this.opening = undefined;
     // Nobody waits for it: the session stops once it opens.
-    void opening?.then(async (session) => this.deps.ace.stopSession(session.commandUrl)).catch(() => undefined);
+    void opening?.then(async (session) => this.stop(session)).catch(() => undefined);
     await this.stopSession();
     const engine = this.engine;
     this.engine = undefined;
@@ -271,6 +278,13 @@ export class StandbyEngine {
     const session = this.session;
     this.session = undefined;
     if (session !== undefined) {
+      await this.stop(session);
+    }
+  }
+
+  /** Stops a session of the standby, unless the stream plays on the same engine (see `streamThere`). */
+  private async stop(session: EngineSession): Promise<void> {
+    if (!this.streamThere) {
       await this.deps.ace.stopSession(session.commandUrl).catch(() => undefined);
     }
   }

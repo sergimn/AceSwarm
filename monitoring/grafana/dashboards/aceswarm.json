@@ -3850,6 +3850,98 @@
       "options": {}
     },
     {
+      "type": "timeseries",
+      "title": "Second sessions avoided per hour, by how",
+      "id": 93,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Moves of a stream to a path's shared engine, in the hour before each point, that opened no second session of its content there (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own or its standby's cuts the stream as soon as either goes. took (green): the stream's standby on that path had a session open, or was still opening one, or a failover to it had failed, and the move took that session over instead of opening one next to it. removed (orange): the standby had none to take, so it was removed first, its session stopped, and only then did the stream open its own. stayed (blue): the engine the move ended on was the one the stream plays from, with its session, so there was nothing to move. Only engines shared per path have these, so a stack without 'One engine per path' shows nothing. Hover to tell the streams apart.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 244
+      },
+      "targets": [
+        {
+          "expr": "sum by (stream, how) (increase(aceswarm_stream_second_sessions_avoided_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}} ({{how}})",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(took\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(removed\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".* \\(stayed\\)"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
       "type": "row",
       "title": "How fast streams start",
       "id": 75,
@@ -3858,7 +3950,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 244
+        "y": 252
       },
       "panels": []
     },
@@ -3875,7 +3967,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 245
+        "y": 253
       },
       "targets": [
         {
@@ -3929,7 +4021,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 245
+        "y": 253
       },
       "targets": [
         {
@@ -3991,7 +4083,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 245
+        "y": 253
       },
       "targets": [
         {
@@ -4048,7 +4140,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 253
+        "y": 261
       },
       "targets": [
         {
@@ -4089,7 +4181,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 261
+        "y": 269
       },
       "panels": []
     },
@@ -4106,7 +4198,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 262
+        "y": 270
       },
       "targets": [
         {
@@ -4170,7 +4262,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 268
+        "y": 276
       },
       "targets": [
         {
@@ -4275,7 +4367,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 268
+        "y": 276
       },
       "targets": [
         {
@@ -4340,7 +4432,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 268
+        "y": 276
       },
       "targets": [
         {
@@ -4397,7 +4489,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 276
+        "y": 284
       },
       "targets": [
         {
@@ -4445,7 +4537,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 276
+        "y": 284
       },
       "targets": [
         {
@@ -4485,7 +4577,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 276
+        "y": 284
       },
       "targets": [
         {
@@ -4550,7 +4642,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 284
+        "y": 292
       },
       "panels": []
     },
@@ -4566,7 +4658,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 285
+        "y": 293
       },
       "targets": [
         {
@@ -4602,7 +4694,7 @@
         "h": 8,
         "w": 9,
         "x": 0,
-        "y": 295
+        "y": 303
       },
       "targets": [
         {
@@ -4747,7 +4839,7 @@
         "h": 8,
         "w": 9,
         "x": 9,
-        "y": 295
+        "y": 303
       },
       "targets": [
         {
@@ -4890,7 +4982,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 295
+        "y": 303
       },
       "targets": [
         {
@@ -4985,7 +5077,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 303
+        "y": 311
       },
       "targets": [
         {
@@ -5020,7 +5112,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 313
+        "y": 321
       },
       "targets": [
         {
