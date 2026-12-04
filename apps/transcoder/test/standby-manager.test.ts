@@ -9,7 +9,7 @@ import { createService } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PipelineSettings } from "../src/pipeline.ts";
 import { PipelineManager } from "../src/server.ts";
-import { fakeSources } from "./fake-source.ts";
+import { fakeSources, type FakeSource } from "./fake-source.ts";
 
 const logger = createLogger("test", "silent");
 
@@ -31,6 +31,8 @@ describe("standby readers of a stream", () => {
   let manager: PipelineManager;
   /** Every ffmpeg process, in order. */
   const children: ChildProcess[] = [];
+  /** Every source a pipeline opened, in order. */
+  let opened: FakeSource[];
 
   beforeEach(async () => {
     children.length = 0;
@@ -59,7 +61,9 @@ describe("standby readers of a stream", () => {
       return child;
     };
     const standbys = { idleTimeoutMs: 60_000, retryMs: 60_000 };
-    const options = { openSource: fakeSources().open };
+    const sources = fakeSources();
+    opened = sources.opened;
+    const options = { openSource: sources.open };
     manager = new PipelineManager(
       createService({ name: "test", logger }),
       settings,
@@ -118,6 +122,27 @@ describe("standby readers of a stream", () => {
       { timeout: 5000 },
     );
     expect(manager.get("s1")?.status().pendingSource).toBe("http://e2/play");
+  });
+
+  test("logs what it cost to take a standby's source over from its reader", async () => {
+    const info = vi.spyOn(logger, "info");
+    try {
+      await manager.start("s1", "http://e1/play", false);
+      manager.setStandbys("s1", ["http://e2/play"]);
+      // The stream's own start is no takeover: its source had no standby reader.
+      opened[0]?.request.onStart?.({ at: Date.now(), refusals: 0 });
+      await manager.start("s1", "http://e2/play", true);
+      expect(opened[1]?.request.source).toBe("http://e2/play");
+      // The engine refused the pipeline's reader once, then its stream came.
+      opened[1]?.request.onStart?.({ at: Date.now(), refusals: 1, pcr: { pid: 256, ms: 5000 } });
+      const lines = info.mock.calls.filter(([, message]) => message === "took over a standby's session");
+      // The standby's reader never got a byte (its engine doesn't exist), so there is no gap to tell.
+      expect(lines).toEqual([
+        [{ stream: "s1", gapMs: null, streamJumpMs: null, refusals: 1 }, "took over a standby's session"],
+      ]);
+    } finally {
+      info.mockRestore();
+    }
   });
 
   test("gives up at once on a source that had no standby reader when ffmpeg fails", async () => {

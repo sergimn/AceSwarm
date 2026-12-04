@@ -7,7 +7,8 @@
 #   stack-podman  the same on rootless Podman, set up like a host that runs `docker compose up` on
 #                 Podman (e2e/podman.sh)
 #   stack-arm64   the same on Docker on an arm64 runner, with the arm64 engine (the Raspberry Pi's),
-#                 running only the arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts)
+#                 running only the hot standby cases tagged @arm64 (e2e/tests/standby.spec.ts) and
+#                 the arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts)
 #
 # All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter to the mesh and the
 # Podman leg (see "The Podman stack runner" in e2e/README.md).
@@ -201,7 +202,8 @@ jobs:
             os: ubuntu-26.04
             broadcasts: bc4,bc5,bc6
           # The Raspberry Pi's engine: the arm64 Android build, on an arm64 runner. Its job runs only the
-          # arm64 disk cache test, which checks that the arm64 engine keeps its stream cache on disk.
+          # hot standby cases tagged @arm64, which tell what a move to a standby costs with the arm64
+          # engine, and the arm64 disk cache test, which checks that it keeps its stream cache on disk.
           - runtime: docker
             role: stack-arm64
             arch: arm64
@@ -280,10 +282,21 @@ jobs:
         if: matrix.arch != 'arm64'
         timeout-minutes: 50
         run: npm run e2e
-      - name: Run the arm64 disk cache test
-        # The goal of this leg: the arm64 engine keeps its stream cache on disk, which
-        # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
+      - name: Run the hot standby tests of the arm64 engine
+        # The cases of e2e/tests/standby.spec.ts tagged @arm64: a stream with a hot standby fails over
+        # and moves to it, and the job's log says what each change of reader cost and what the arm64
+        # engine answers a second reader of a session. About ten minutes. It runs before the disk
+        # cache test, which starts the stack again with other settings.
+        id: standby
         if: matrix.arch == 'arm64'
+        timeout-minutes: 30
+        run: npm run e2e -- e2e/tests/standby.spec.ts --grep @arm64
+      - name: Run the arm64 disk cache test
+        # The first goal of this leg: the arm64 engine keeps its stream cache on disk, which
+        # e2e/tests/arm64-disk-cache.spec.ts checks. The other stack jobs run the whole suite instead.
+        # Also when the hot standby tests failed, which this test doesn't depend on, but not when
+        # a step before them did.
+        if: ${{ !cancelled() && matrix.arch == 'arm64' && steps.standby.outcome != 'skipped' }}
         timeout-minutes: 20
         run: npm run e2e -- e2e/tests/arm64-disk-cache.spec.ts
       - name: Tell the other runners the tests are done

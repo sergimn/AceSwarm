@@ -21,7 +21,7 @@ import type { PipelineEvents, PipelineOptions, PipelineSettings, Spawner } from 
 import { Published } from "./published.ts";
 import { makeRunDirectory, makeRunDirectoryNow, removeStreamFiles } from "./run-files.ts";
 import { SourceFeeds, type Succession } from "./source-feeds.ts";
-import { readSource } from "./source-reader.ts";
+import { readSource, type SourceStart } from "./source-reader.ts";
 import { DEFAULT_STUCK_LIMITS, StuckRuns } from "./stuck-runs.ts";
 import { describeLayout, videoCodecOfLayout } from "./ts-tables.ts";
 
@@ -124,6 +124,9 @@ export class Pipeline {
         }
       },
       keyFramesBack: this.keyFrames.back,
+      started: (source: string, start: SourceStart) => {
+        this.events.sourceStarted?.(id, source, start);
+      },
     };
     const stuck = settings.stuck ?? DEFAULT_STUCK_LIMITS;
     const openSource = options.openSource ?? readSource;
@@ -451,7 +454,9 @@ export class Pipeline {
     if (previous !== undefined) {
       this.retire(previous);
     }
-    this.logger.info({ generation: pending.number }, "handover complete");
+    // How long players waited for the new source's video once the handover began.
+    const tookMs = this.now() - pending.handoverSince;
+    this.logger.info({ generation: pending.number, tookMs }, "handover complete");
     this.events.handover(this.id, "promoted");
   }
 

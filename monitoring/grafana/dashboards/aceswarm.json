@@ -3549,6 +3549,168 @@
     },
     {
       "type": "row",
+      "title": "Moves to a hot standby",
+      "id": 84,
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 235
+      },
+      "panels": []
+    },
+    {
+      "type": "timeseries",
+      "title": "Wait for the standby's stream at each move",
+      "id": 85,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "When a stream fails over or moves to a hot standby, the transcoder, which read the standby's session only to keep it hot, starts to read it for the players. This is how long nothing of that session came at the change of reader (aceswarm_pipeline_standby_takeover_gap_seconds): from the last bytes the standby's reader got to the first bytes the stream's ffmpeg got. It is the part of a failover that waits for the engine: an engine serves one reader of a broadcast at a time, and refuses a new one for a moment after the last one left. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 236
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "expr": "(sum by (stream) (increase(aceswarm_pipeline_standby_takeover_gap_seconds_sum[$__rate_interval])) / (sum by (stream) (increase(aceswarm_pipeline_standby_takeover_gap_seconds_count[$__rate_interval])) > 0)) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 9,
+            "showPoints": "always"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Broadcast skipped at each move to a standby",
+      "id": 86,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How much of the broadcast no reader got when a stream took over its hot standby's session, by the broadcast's own clock (aceswarm_pipeline_standby_takeover_lost_seconds): from the last of it the standby's reader got to the first of it the stream's ffmpeg got. 0 when ffmpeg began where the standby's reader ended, or before. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 236
+      },
+      "interval": "1m",
+      "targets": [
+        {
+          "expr": "(sum by (stream) (increase(aceswarm_pipeline_standby_takeover_lost_seconds_sum[$__rate_interval])) / (sum by (stream) (increase(aceswarm_pipeline_standby_takeover_lost_seconds_count[$__rate_interval])) > 0)) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 9,
+            "showPoints": "always"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Engine refusals at moves to a standby per hour",
+      "id": 87,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many times, in the hour before each point, an engine refused a stream's ffmpeg as the reader of the hot standby's session it was taking over (aceswarm_pipeline_standby_takeover_refusals_total): the engine answered \"failed to seek\" instead of video, as it does while it still counts the standby's reader. ffmpeg's reader asks again a second later, so each refusal adds about a second to the move.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 236
+      },
+      "targets": [
+        {
+          "expr": "sum by (stream) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "normal"
+            }
+          },
+          "decimals": 0,
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "row",
       "title": "How fast streams start",
       "id": 75,
       "collapsed": false,
@@ -3556,7 +3718,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 235
+        "y": 244
       },
       "panels": []
     },
@@ -3573,7 +3735,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 236
+        "y": 245
       },
       "targets": [
         {
@@ -3627,7 +3789,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 236
+        "y": 245
       },
       "targets": [
         {
@@ -3689,7 +3851,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 236
+        "y": 245
       },
       "targets": [
         {
@@ -3746,7 +3908,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 244
+        "y": 253
       },
       "targets": [
         {
@@ -3787,7 +3949,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 252
+        "y": 261
       },
       "panels": []
     },
@@ -3804,7 +3966,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 253
+        "y": 262
       },
       "targets": [
         {
@@ -3868,7 +4030,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 259
+        "y": 268
       },
       "targets": [
         {
@@ -3973,7 +4135,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 259
+        "y": 268
       },
       "targets": [
         {
@@ -4038,7 +4200,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 259
+        "y": 268
       },
       "targets": [
         {
@@ -4095,7 +4257,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 267
+        "y": 276
       },
       "targets": [
         {
@@ -4143,7 +4305,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 267
+        "y": 276
       },
       "targets": [
         {
@@ -4183,7 +4345,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 267
+        "y": 276
       },
       "targets": [
         {
@@ -4248,7 +4410,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 275
+        "y": 284
       },
       "panels": []
     },
@@ -4264,7 +4426,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 276
+        "y": 285
       },
       "targets": [
         {
@@ -4298,7 +4460,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 286
+        "y": 295
       },
       "targets": [
         {

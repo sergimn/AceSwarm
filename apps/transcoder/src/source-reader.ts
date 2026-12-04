@@ -3,6 +3,7 @@ import { describeError } from "@aceswarm/shared/http";
 import { CutPointHold, type HeldUnit } from "./cut-point-hold.ts";
 import { FollowBrake } from "./follow-brake.ts";
 import type { CutPoint } from "./h264-cut-points.ts";
+import { FirstPcr, type PcrReading } from "./pcr.ts";
 import { PidMoves, type PacketVerdict } from "./pid-moves.ts";
 import { PACKET_BYTES, TsPackets } from "./ts-packets.ts";
 import { streamPids, TsTables, type Layout } from "./ts-tables.ts";
@@ -62,6 +63,16 @@ export interface SourceEnd {
   reason: string;
 }
 
+/** How a reader got to the engine's stream: what it took to get the first bytes of it. */
+export interface SourceStart {
+  /** When the first bytes of the stream came. */
+  at: number;
+  /** How many times the engine answered that it had no video to serve before that (see `EngineReader`). */
+  refusals: number;
+  /** The first PCR of what the reader got, if it came within `START_PCR_PATIENCE_BYTES`: where in the broadcast it began. */
+  pcr?: PcrReading;
+}
+
 export interface SourceRequest {
   /** The engine's playback URL. */
   source: string;
@@ -83,6 +94,8 @@ export interface SourceRequest {
   onMove?: (change: LayoutMove) => void;
   /** Looks for where a copy of the run's video can begin (see `CutPoints`), while it says so. */
   cutPoints?: CutPoints;
+  /** The engine's stream began to come (see `SourceStart`). Told once, also to the sink of a later run. */
+  onStart?: (start: SourceStart) => void;
   /** The reader is done: the engine ended the stream, the connection failed, or nothing came for too long. */
   onEnd: (end: SourceEnd) => void;
 }
@@ -109,6 +122,11 @@ const TABLES_PATIENCE_BYTES = 2 * 1024 * 1024;
 const NULL_PID = 0x1f_ff;
 /** What an engine says instead of video is short; more than this of it tells nothing. */
 const MAX_ANSWER_BYTES = 200;
+/**
+ * How much of a stream a reader looks through for its first PCR before it tells how it started
+ * without one (see `SourceStart`). A broadcast sends its clock at least ten times a second.
+ */
+const START_PCR_PATIENCE_BYTES = 1024 * 1024;
 
 type Piece = { sink: Sink; bytes: Uint8Array } | { sink: Sink; end: true };
 
@@ -170,6 +188,14 @@ class EngineReader implements SourceReader {
   private readonly cuts = new CutPointHold();
   private readonly watchingCuts = (): boolean => this.request.cutPoints?.watching() === true;
   private delivered = false;
+  /** How the stream began to come, until the owner was told (see `SourceStart`). */
+  private start: { at: number; bytes: number; refusals: number; packets: TsPackets; pcr: FirstPcr } | undefined = {
+    at: 0,
+    bytes: 0,
+    refusals: 0,
+    packets: new TsPackets(),
+    pcr: new FirstPcr(),
+  };
 
   constructor(request: SourceRequest, fetchImpl: Fetch, now: () => number) {
     this.request = request;
@@ -194,6 +220,8 @@ class EngineReader implements SourceReader {
     let reason: string;
     try {
       reason = await this.read();
+      // A stream that ended before it showed a PCR began all the same.
+      this.started(new Uint8Array(0), true);
       // What was held back for a decision that never came is all there is: ffmpeg gets to try it.
       await this.release();
     } catch (error) {
@@ -247,11 +275,15 @@ class EngineReader implements SourceReader {
         return { ready: true, reason: `the engine answered ${String(response.status)}` };
       }
       if (/^text\//i.test(response.headers.get("content-type") ?? "")) {
+        if (this.start !== undefined) {
+          this.start.refusals += 1;
+        }
         return { ready: false, reason: `the engine answered "${await answerOf(response)}" instead of video` };
       }
       for await (const chunk of response.body) {
         // While ffmpeg is taking the data, the engine isn't the one keeping us waiting.
         clearTimeout(timer);
+        this.started(chunk as Uint8Array);
         await this.take(chunk as Uint8Array);
         if (this.stopped()) {
           break;
@@ -269,6 +301,28 @@ class EngineReader implements SourceReader {
       this.closed.signal.removeEventListener("abort", abort);
       attempt.abort();
     }
+  }
+
+  /**
+   * Tells the owner how the stream began to come, once: with the first PCR of it, or without one
+   * when none came in the first `START_PCR_PATIENCE_BYTES` (`last`: or when the stream ended).
+   */
+  private started(chunk: Uint8Array, last = false): void {
+    const { start } = this;
+    if (start === undefined || this.stopped()) {
+      return;
+    }
+    if (start.bytes === 0 && chunk.byteLength > 0) {
+      start.at = this.now();
+    }
+    start.bytes += chunk.byteLength;
+    start.packets.push(chunk, start.pcr.packet);
+    const { reading } = start.pcr;
+    if (start.bytes === 0 || (reading === undefined && start.bytes < START_PCR_PATIENCE_BYTES && !last)) {
+      return;
+    }
+    this.start = undefined;
+    this.request.onStart?.({ at: start.at, refusals: start.refusals, ...(reading !== undefined && { pcr: reading }) });
   }
 
   private async take(chunk: Uint8Array): Promise<void> {

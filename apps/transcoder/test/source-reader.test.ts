@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
-import { readSource, type Sink, type SourceEnd } from "../src/source-reader.ts";
+import { readSource, type Sink, type SourceEnd, type SourceStart } from "../src/source-reader.ts";
 import { describeLayout } from "../src/ts-tables.ts";
 import { fakeEngine, open, recordingSink } from "./reader-fixtures.ts";
-import { concatBytes, noise, NULL_PID, tablePackets, tsPackets, type TableStream } from "./ts-fixtures.ts";
+import { concatBytes, noise, NULL_PID, pcrPacket, tablePackets, tsPackets, type TableStream } from "./ts-fixtures.ts";
 
 const H264: TableStream[] = [
   { pid: 256, type: 0x1b },
@@ -237,6 +237,60 @@ describe("readSource", () => {
     expect(engine.requests).toHaveLength(3);
     expect(ends).toEqual([]);
     expect(sink.pids().filter((pid) => pid === 256)).toHaveLength(4);
+  });
+
+  it("tells how the stream began: when, after how many refusals, and where in the broadcast", async () => {
+    const engine = fakeEngine();
+    engine.answers.push(notReady(), notReady());
+    const starts: SourceStart[] = [];
+    const onStart = (start: SourceStart): void => void starts.push(start);
+    const { clock, feed } = open({ retryMs: 10, onStart }, engine);
+    await vi.waitFor(() => {
+      expect(engine.bodies).toHaveLength(1);
+    });
+    // Nothing of the stream came yet.
+    expect(starts).toEqual([]);
+    clock.now = 1_002_500;
+    await feed(tablePackets(H264), tsPackets(4, 256));
+    // Its first bytes came, but not its clock yet.
+    expect(starts).toEqual([]);
+    clock.now = 1_002_600;
+    await feed(pcrPacket(90_000, 256), tsPackets(4, 256), pcrPacket(90_040, 256));
+    expect(starts).toEqual([{ at: 1_002_500, refusals: 2, pcr: { pid: 256, ms: 90_000 } }]);
+    // Once: what comes later is the same stream.
+    await feed(pcrPacket(90_080, 256), tsPackets(4, 256));
+    expect(starts).toHaveLength(1);
+  });
+
+  it("tells how a stream without a clock began: after its first megabyte, or when it ends", async () => {
+    const starts: SourceStart[] = [];
+    const onStart = (start: SourceStart): void => void starts.push(start);
+    const first = open({ onStart });
+    await first.feed(tablePackets(H264), tsPackets(3000, 256));
+    expect(starts).toEqual([]);
+    first.clock.now += 700;
+    await first.feed(tsPackets(3000, 256));
+    expect(starts).toEqual([{ at: 1_000_000, refusals: 0 }]);
+
+    const second = open({ onStart });
+    await second.feed(tablePackets(H264), tsPackets(4, 256));
+    second.engine.bodies[0]?.close();
+    await vi.waitFor(() => {
+      expect(second.ends).toHaveLength(1);
+    });
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toEqual({ at: 1_000_000, refusals: 0 });
+
+    // A source that never brought a byte never began.
+    const third = open({ onStart });
+    await vi.waitFor(() => {
+      expect(third.engine.bodies).toHaveLength(1);
+    });
+    third.engine.bodies[0]?.close();
+    await vi.waitFor(() => {
+      expect(third.ends).toHaveLength(1);
+    });
+    expect(starts).toHaveLength(2);
   });
 
   it("gives up on an engine that is not ready for as long as it would wait for data", async () => {

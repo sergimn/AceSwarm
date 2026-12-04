@@ -623,29 +623,123 @@ export interface EngineRunEnded {
 }
 
 /**
- * The runs of the stream's engines that ended, oldest first, from the controller's log: the lines
- * both dashboards list as "Engines restarted or removed".
+ * The JSON lines a service logged with the message `msg`, oldest first. The services log one JSON
+ * object a line, which compose prints after a prefix of its own.
  */
-export function engineRunsEnded(streamId: string): EngineRunEnded[] {
-  const ended: EngineRunEnded[] = [];
+function loggedLines<T>(service: string, msg: string): T[] {
   // The whole log of a long run is more than the megabyte a command's output may have by default.
-  const log = execFileSync("docker", ["compose", "-p", PROJECT, "logs", "--no-color", "controller"], {
+  const log = execFileSync("docker", ["compose", "-p", PROJECT, "logs", "--no-color", service], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     maxBuffer: 256 * 1024 * 1024,
   });
+  const marker = `"msg":${JSON.stringify(msg)}`;
+  const lines: T[] = [];
   for (const line of log.split("\n")) {
-    // After the prefix compose puts before each line.
-    const json = line.slice(Math.max(0, line.indexOf("{")));
-    if (!/"msg":"engine (?:removed|restarted|exited)"/.test(json)) {
-      continue;
-    }
-    const entry = JSON.parse(json) as EngineRunEnded;
-    if (entry.stream === streamId) {
-      ended.push(entry);
+    if (line.includes(marker)) {
+      // After the prefix compose puts before each line.
+      const json = line.slice(Math.max(0, line.indexOf("{")));
+      lines.push(JSON.parse(json) as T);
     }
   }
-  return ended;
+  return lines;
+}
+
+/**
+ * The runs of the stream's engines that ended, oldest first, from the controller's log: the lines
+ * both dashboards list as "Engines restarted or removed".
+ */
+export function engineRunsEnded(streamId: string): EngineRunEnded[] {
+  return ["engine removed", "engine restarted", "engine exited"]
+    .flatMap((msg) => loggedLines<EngineRunEnded & { time: string }>("controller", msg))
+    .filter((entry) => entry.stream === streamId)
+    .toSorted((a, b) => a.time.localeCompare(b.time, "en"));
+}
+
+/**
+ * What the transcoder logs when a stream's pipeline took a standby's session over from the
+ * standby's reader (see `Takeover` in the transcoder): what that change of reader cost.
+ */
+export interface StandbyTakeover {
+  /** When it was logged (ISO 8601). */
+  time: string;
+  stream: string;
+  /** How long no reader got anything of the session, in ms. */
+  gapMs: number | null;
+  /** How much of the broadcast reached no reader, in ms of its own clock; below zero, how much came twice. */
+  streamJumpMs: number | null;
+  /** How many times the engine refused the pipeline's reader before it served it. */
+  refusals: number;
+}
+
+/** The takeovers of the stream's standby sessions so far, oldest first, from the transcoder's log. */
+export function standbyTakeovers(streamId: string): StandbyTakeover[] {
+  return loggedLines<StandbyTakeover>("transcoder", "took over a standby's session").filter(
+    (entry) => entry.stream === streamId,
+  );
+}
+
+/**
+ * How long each handover of the stream took that the transcoder completed, in ms, oldest first:
+ * from its start to the new source's first segment, which is how long players waited for the new
+ * source's video once the stream began to move.
+ */
+export function handoversCompleted(streamId: string): number[] {
+  return loggedLines<{ stream: string; tookMs: number }>("transcoder", "handover complete")
+    .filter((entry) => entry.stream === streamId)
+    .map((entry) => entry.tookMs);
+}
+
+/** What a reader got from a URL it read inside the transcoder's container (see `readFromTranscoder`). */
+export interface ReadFromTranscoder {
+  status: number;
+  contentType: string | null;
+  bytes: number;
+  /** The answer ended by itself, before the time was up. */
+  ended: boolean;
+  /** Its first bytes, as text (at most 200). */
+  head: string;
+  /** Whether it begins with an MPEG-TS sync byte, as a stream of packets does. */
+  startsWithSync: boolean;
+  error: string | null;
+}
+
+/**
+ * Reads a URL from inside the transcoder's container for up to `ms`, following redirects, as one
+ * more reader of an engine's session would: the engines only answer on their own network, which
+ * the transcoder is on. It blocks the spec meanwhile.
+ */
+export function readFromTranscoder(url: string, ms: number): ReadFromTranscoder {
+  const script = `
+    const [url, ms] = process.argv.slice(1);
+    const out = { status: 0, contentType: null, bytes: 0, ended: false, head: "", startsWithSync: false, error: null };
+    const head = [];
+    try {
+      const response = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(Number(ms)) });
+      out.status = response.status;
+      out.contentType = response.headers.get("content-type");
+      for await (const chunk of response.body ?? []) {
+        if (out.bytes < 200) head.push(Buffer.from(chunk));
+        out.bytes += chunk.byteLength;
+      }
+      out.ended = true;
+    } catch (error) {
+      // The time is up for a stream that goes on: that is no error.
+      out.error = error?.name === "TimeoutError" ? null : String(error);
+    }
+    const first = Buffer.concat(head).subarray(0, 200);
+    out.head = first.toString("latin1");
+    out.startsWithSync = first[0] === 0x47;
+    console.log(JSON.stringify(out));
+  `;
+  const args = ["compose", "-p", PROJECT, "exec", "-T", "transcoder", "node", "--input-type=module", "-e", script];
+  const output = execFileSync("docker", [...args, url, String(ms)], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: ms + 30_000,
+    killSignal: "SIGKILL",
+  });
+  return JSON.parse(output) as ReadFromTranscoder;
 }
 
 /**
