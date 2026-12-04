@@ -17,7 +17,7 @@ export default defineConfig({
   // Real engines buffer, and recovering a stream climbs a ladder of restarts before a path move.
   timeout: 480_000,
   // In CI the whole run stops at 60 minutes, before the workflow step's own limit, so the report of
-  // a stuck run is still written and uploaded. A full run takes 38 to 43 minutes on the x86_64
+  // a stuck run is still written and uploaded. A full run takes 36 to 43 minutes on the x86_64
   // runners, so this leaves room for a slower one and for the suite to grow; see "Time limits" in
   // e2e/README.md before raising it again.
   globalTimeout: process.env["CI"] === undefined ? 0 : 3_600_000,

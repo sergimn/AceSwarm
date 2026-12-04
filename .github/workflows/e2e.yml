@@ -277,7 +277,7 @@ jobs:
           e2e/mesh.sh wait-file source broadcasts.json
           e2e/stack.sh check
       - name: Run the tests
-        # 38 to 43 minutes on an x86_64 runner. Playwright stops at 60 minutes (globalTimeout) and
+        # 36 to 43 minutes on an x86_64 runner. Playwright stops at 60 minutes (globalTimeout) and
         # still writes its report, before this limit.
         if: matrix.arch != 'arm64'
         timeout-minutes: 65
