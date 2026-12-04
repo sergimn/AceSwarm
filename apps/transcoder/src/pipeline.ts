@@ -68,6 +68,8 @@ export class Pipeline {
   private pending: Generation | undefined;
   /** Runs that were retired and whose files are still to be removed (see `retire`). */
   private readonly retiredRuns = new Set<Generation>();
+  /** Runs whose directories are being made: the stop removes the stream's files after them (see `stop`). */
+  private readonly makingDirectories = new Set<Promise<void>>();
   private nextNumber = 1;
   /** Reads the sources, and knows what the full output does with their video. */
   private readonly feeds: SourceFeeds;
@@ -265,6 +267,10 @@ export class Pipeline {
    * moments ago and still stop, and for the ones that still write out what they had when a
    * layout change ended their input (see `SourceFeeds.drain`). The stop does not fail over files
    * that could not be removed (see `removeStreamFiles`).
+   *
+   * A run that is making its directories finishes that first: removed at the same time, they would
+   * fail to be made (ENOENT, which fails the start that asked for the run), or be made again once
+   * the files are gone and stay, empty, under the stream's directory.
    */
   async stop(): Promise<void> {
     this.stopped = true;
@@ -277,6 +283,7 @@ export class Pipeline {
     this.feeds.stop();
     this.active = undefined;
     this.pending = undefined;
+    await Promise.allSettled(this.makingDirectories);
     await removeStreamFiles(this.root, this.logger);
   }
 
@@ -555,7 +562,9 @@ export class Pipeline {
 
   /** Starts the generation's ffmpeg on its source, unless it was retired or the pipeline stopped meanwhile. */
   private async run(generation: Generation, reason: string): Promise<void> {
-    await makeRunDirectory(generation.directory);
+    const making = makeRunDirectory(generation.directory);
+    this.makingDirectories.add(making);
+    await making.finally(() => this.makingDirectories.delete(making));
     if (generation.retired || this.stopped) {
       generation.state = "exited";
       return;

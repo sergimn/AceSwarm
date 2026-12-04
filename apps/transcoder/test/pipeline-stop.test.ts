@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,9 +17,15 @@ import { fakeSources, layoutOf, type FakeSource } from "./fake-source.ts";
 /**
  * How removing files goes in these tests: paths whose removal fails, as when ffmpeg keeps writing
  * into a directory that is going, and paths whose removal takes a while, as when it has to try
- * again. `order` tells what happened when: a slow path removed, an ffmpeg started.
+ * again. `order` tells what happened when: a slow path removed, an ffmpeg started. With `slowMakes`,
+ * making a directory takes a while, as on a busy disk.
  */
-const removal = vi.hoisted(() => ({ stuck: new Set<string>(), slow: new Set<string>(), order: [] as string[] }));
+const removal = vi.hoisted(() => ({
+  stuck: new Set<string>(),
+  slow: new Set<string>(),
+  slowMakes: false,
+  order: [] as string[],
+}));
 
 vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof FsPromises>();
@@ -35,7 +42,13 @@ vi.mock("node:fs/promises", async (original) => {
       removal.order.push("removed");
     }
   };
-  return { ...real, rm: rmAsTold };
+  const mkdirAsTold = (async (path, options) => {
+    if (removal.slowMakes) {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    }
+    return real.mkdir(path, options);
+  }) as typeof real.mkdir;
+  return { ...real, rm: rmAsTold, mkdir: mkdirAsTold };
 });
 
 const events = {
@@ -90,6 +103,7 @@ describe("stopping a stream, and starting it again", () => {
     hlsDir = await mkdtemp(join(tmpdir(), "pipeline-stop-test-"));
     removal.stuck.clear();
     removal.slow.clear();
+    removal.slowMakes = false;
     removal.order.length = 0;
     vi.spyOn(logger, "child").mockReturnValue(streamLogger as never);
     settings = {
@@ -114,6 +128,7 @@ describe("stopping a stream, and starting it again", () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     removal.stuck.clear();
+    removal.slowMakes = false;
     await rm(hlsDir, { recursive: true, force: true });
   });
 
@@ -130,6 +145,21 @@ describe("stopping a stream, and starting it again", () => {
       { err: expect.objectContaining({ code: "ENOTEMPTY" }) as unknown },
       "could not remove all of the stream's files",
     );
+  });
+
+  it("leaves nothing of the stream when it stops as a run makes its directories", async () => {
+    const pipeline = new Pipeline("stream1", settings, logger, events, options());
+    await pipeline.start("http://engine/play", false);
+    removal.slowMakes = true;
+    // The restart's run is making its directories (each takes a while) when the stream stops.
+    const restarting = pipeline.start("http://engine/play-again", false);
+    await nextTurn();
+
+    await pipeline.stop();
+
+    // The restart ends without failing, and the run made its directories before the removal, not after it.
+    await expect(restarting).resolves.toBeUndefined();
+    expect(existsSync(join(hlsDir, "stream1"))).toBe(false);
   });
 
   it("starts a run on an empty directory, whatever an earlier pipeline of the stream left there", async () => {
