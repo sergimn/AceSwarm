@@ -47,6 +47,25 @@ export interface EngineStats {
    * `SessionBytes`), and leaves it out until it has them.
    */
   uploadGrew?: boolean;
+  /** What the engine says of its cache on disk; absent when the answer has none of it. */
+  diskCache?: EngineDiskCache;
+}
+
+/**
+ * The engine's cache figures in a session's stat answer (`disk_cache_stats`), in bytes. They are the
+ * engine's, not the session's: every session on the engine has the same. They mean something only
+ * for an engine with its cache on disk (ENGINE_CACHE_DIR): one with its cache in memory answers
+ * with figures of a cache it doesn't use.
+ */
+export interface EngineDiskCache {
+  /** Stream data in the cache that the engine counts as active (`active_inuse`). */
+  activeBytes: number;
+  /** Stream data in the cache that the engine counts as inactive (`inactive_inuse`). */
+  inactiveBytes: number;
+  /** Its limit (`disk_cache_limit`): ENGINE_DISK_CACHE_MB. */
+  limitBytes: number;
+  /** Free space on the disk the cache is on (`avail`). */
+  freeBytes: number;
 }
 
 /** What an engine says about itself (`get_version`). */
@@ -76,6 +95,7 @@ interface RawStats {
   downloaded?: number;
   uploaded?: number;
   infohash?: unknown;
+  disk_cache_stats?: unknown;
 }
 
 /**
@@ -101,6 +121,26 @@ const INFOHASH = /^[0-9a-f]{40}$/;
 function infohashOf(value: unknown): { infohash?: string } {
   const infohash = typeof value === "string" ? value.toLowerCase() : undefined;
   return infohash !== undefined && INFOHASH.test(infohash) ? { infohash } : {};
+}
+
+/** A size the engine gave in bytes, when it is one. */
+function bytesOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** The stat answer's cache figures, when it has all of them (it sometimes answers `{}`). */
+function diskCacheOf(value: unknown): { diskCache?: EngineDiskCache } {
+  if (typeof value !== "object" || value === null) {
+    return {};
+  }
+  const raw = value as Record<string, unknown>;
+  const activeBytes = bytesOf(raw["active_inuse"]);
+  const inactiveBytes = bytesOf(raw["inactive_inuse"]);
+  const limitBytes = bytesOf(raw["disk_cache_limit"]);
+  const freeBytes = bytesOf(raw["avail"]);
+  return activeBytes === undefined || inactiveBytes === undefined || limitBytes === undefined || freeBytes === undefined
+    ? {}
+    : { diskCache: { activeBytes, inactiveBytes, limitBytes, freeBytes } };
 }
 
 function unwrap<T>(envelope: Envelope<T>, what: string): T {
@@ -179,6 +219,7 @@ export class AcestreamClient {
       downloaded: stats.downloaded ?? null,
       uploaded: stats.uploaded ?? null,
       ...infohashOf(stats.infohash),
+      ...diskCacheOf(stats.disk_cache_stats),
     };
   }
 

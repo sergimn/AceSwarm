@@ -6,7 +6,14 @@ import {
   type ViewerView,
 } from "@aceswarm/shared/api-types";
 import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client";
-import type { EngineVersion } from "./acestream.ts";
+import { EngineDiskCaches } from "./engine-disk-caches.ts";
+import {
+  ENGINE_LABELS,
+  engineGauges,
+  setEngineFigures,
+  type EngineGauges,
+  type EngineSources,
+} from "./engine-gauges.ts";
 import type { EngineCount, EngineMemory } from "./engine-resources.ts";
 import type { EnginePlace } from "./engine-places.ts";
 import { ENGINE_END_REASONS } from "./engine-runs.ts";
@@ -16,7 +23,7 @@ import type { SharedEngineView } from "./shared-engines.ts";
 import { setCountries, setFrameAge, setKeptAt, setLiveEdgeGauges, setSessionGauges } from "./stream-gauges.ts";
 
 /** More sources for the gauges, read at scrape time. */
-export interface MetricSources {
+export interface MetricSources extends EngineSources {
   viewers?: () => ViewerView[];
   /** The network paths with whether sessions start on each (see `Orchestrator.pathViews`); none without it. */
   paths?: () => PathView[];
@@ -36,14 +43,6 @@ export interface MetricSources {
    * it, there are no peer series.
    */
   peerTraffic?: (engineIp: string) => readonly PeerTraffic[] | undefined;
-  /** What the engine with this container name said about itself; undefined while unknown. No info series without it. */
-  engineVersion?: (engine: string) => EngineVersion | undefined;
-  /**
-   * Whether the engine of this container said it is connected to the Internet when it was last
-   * asked (see `EngineConnections.of`); undefined when it gave no answer. Without it, engines have no
-   * such series.
-   */
-  engineConnected?: (engine: string) => boolean | undefined;
 }
 
 /** Every kind of engine, even when there are none of one, so their sum is there as soon as it is known. */
@@ -65,20 +64,6 @@ function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: Str
     }
   }
 }
-
-/**
- * The labels of the engine gauges. `engine` is the container's name, which every new engine
- * changes; `role` and `path` say what the engine is for (see `EngineRole`) and stay the same from
- * one engine to the next, so a dashboard that leaves `engine` out draws one line for each place.
- */
-const ENGINE_LABELS = ["stream", "engine", "role", "path"] as const;
-
-type EngineGauges = Record<
-  "memory" | "memoryLimit" | "cache" | "cacheLimit" | "connected",
-  Gauge<(typeof ENGINE_LABELS)[number]>
-> & {
-  info: Gauge<(typeof ENGINE_LABELS)[number] | "version" | "platform">;
-};
 
 /**
  * The labels of an engine's traffic with one peer: the engine's, so the peers of a stream's engines
@@ -130,20 +115,7 @@ function setEngineGauges(
   for (const [index, engine] of engines.entries()) {
     const place = places[index];
     const labels = { stream: engine.stream, engine: engine.engine, role: place?.role ?? "", path: place?.path ?? "" };
-    gauges.memory.set(labels, engine.usedBytes);
-    gauges.memoryLimit.set(labels, engine.limitBytes);
-    gauges.cache.set(labels, engine.cacheBytes);
-    if (engine.cacheLimitBytes !== null) {
-      gauges.cacheLimit.set(labels, engine.cacheLimitBytes);
-    }
-    const version = sources.engineVersion?.(engine.engine);
-    if (version !== undefined) {
-      gauges.info.set({ ...labels, version: version.version, platform: version.platform ?? "" }, 1);
-    }
-    const connected = sources.engineConnected?.(engine.engine);
-    if (connected !== undefined) {
-      gauges.connected.set(labels, connected ? 1 : 0);
-    }
+    setEngineFigures(gauges, engine, labels, sources);
     // An engine without an address on the engines network is none the gateway knows peers of.
     if (engine.ip !== "" && sources.peerTraffic !== undefined) {
       traffic.push({ ip: engine.ip, labels, peers: sources.peerTraffic(engine.ip) });
@@ -173,6 +145,8 @@ export class ControllerMetrics {
   readonly pathStarts: PathStartMetrics;
   /** The stream data of the session each stream plays from, as its engine counts it (see `SessionBytes`). */
   readonly sessionBytes: Counter<"stream" | "direction">;
+  /** What the engines said of their cache, which the engine gauges show for those with it on disk. */
+  readonly engineDiskCaches = new EngineDiskCaches();
 
   constructor(
     registry: Registry,
@@ -285,7 +259,7 @@ export class ControllerMetrics {
         const current = snapshot();
         const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
-        const ofEngines = [memory, memoryLimit, cache, cacheLimit, connected, engineInfo];
+        const ofEngines = Object.values(engine);
         const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
@@ -339,11 +313,11 @@ export class ControllerMetrics {
           sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
-          { memory, memoryLimit, cache, cacheLimit, connected, info: engineInfo },
+          engine,
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
           current.streams,
-          sources,
+          { ...sources, engineDiskCache: (name) => this.engineDiskCaches.of(name) },
         );
         total.set(current.streams.length);
       },
@@ -456,49 +430,7 @@ export class ControllerMetrics {
       registers,
     });
 
-    const memory = new Gauge({
-      name: "aceswarm_engine_memory_bytes",
-      help: "Memory used by each engine container, without reclaimable page cache. role and path: what the engine is for",
-      labelNames: ENGINE_LABELS,
-      registers,
-    });
-    const memoryLimit = new Gauge({
-      name: "aceswarm_engine_memory_limit_bytes",
-      help: "Memory limit of each engine container",
-      labelNames: ENGINE_LABELS,
-      registers,
-    });
-    const cache = new Gauge({
-      name: "aceswarm_engine_memory_cache_bytes",
-      help: "Estimated stream data in each engine's memory cache: its memory above an idle engine's, at most the cap; 0 with the cache on disk",
-      labelNames: ENGINE_LABELS,
-      registers,
-    });
-    const cacheLimit = new Gauge({
-      name: "aceswarm_engine_memory_cache_limit_bytes",
-      help: "Memory cache cap of each engine (ENGINE_MEMORY_CACHE_MB when it started); missing when it has none, or keeps its cache on disk",
-      labelNames: ENGINE_LABELS,
-      registers,
-    });
-    const engineInfo = new Gauge({
-      name: "aceswarm_engine_info",
-      help:
-        "What each engine said about itself when it last became ready (value is always 1): its version and the " +
-        "platform it was built for (empty when it doesn't say). role and path: what the engine is for",
-      labelNames: [...ENGINE_LABELS, "version", "platform"],
-      registers,
-    });
-    const connected = new Gauge({
-      name: "aceswarm_engine_connected",
-      help:
-        "Whether each engine says it is connected to the Internet (get_network_connection_status): 1 when it is, " +
-        "0 when it is not, as it last answered (asked every minute); no value before its first answer, nor after " +
-        "an ask it did not answer. The engine is connected when it can open a TCP connection to port 443 of " +
-        "www.google.com, www.wikipedia.org, www.amazon.com or www.microsoft.com, so this says nothing of " +
-        "Acestream's lookup servers",
-      labelNames: ENGINE_LABELS,
-      registers,
-    });
+    const engine = engineGauges(registers);
     // A counter that is filled anew at every scrape, like the gauges, so a peer that left takes its
     // series with it. What it says is counted in `PeerBytesByPlace`, from the gateway's totals.
     const peerBytesByPlace = new PeerBytesByPlace();

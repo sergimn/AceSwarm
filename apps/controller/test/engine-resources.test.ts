@@ -206,6 +206,7 @@ describe("EngineResourceMonitor", () => {
         limitBytes: 768 * MB,
         cacheLimitBytes: null,
         cacheBytes: 0,
+        cacheOnDisk: true,
       },
     ]);
   });

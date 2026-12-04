@@ -273,6 +273,11 @@ export class StreamEngines {
       this.deps.ace.stats(session.statUrl),
       this.deps.netgw.peers(engine.ip),
     ]);
+    // The engine's, whether or not the stream still plays from it.
+    this.deps.metrics.engineDiskCaches.saw(
+      engine.name,
+      stats.status === "fulfilled" ? stats.value.diskCache : undefined,
+    );
     return {
       // A missing pipeline (for example after a transcoder restart) counts as exited.
       pipeline:

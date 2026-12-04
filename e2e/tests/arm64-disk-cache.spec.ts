@@ -187,6 +187,28 @@ test("the arm64 engine keeps its stream cache in a folder under ENGINE_CACHE_DIR
   process.stdout.write(`${description}\n`);
   expect(usedMb).toBeLessThan(MAX_ENGINE_MB);
 
+  // What the engine says of its cache on disk, which the controller exports: its limit, what it
+  // holds, and the free space on the runner's disk.
+  const diskSeries = (text: string, metric: string, extra = ""): number => {
+    const line = new RegExp(String.raw`^${metric}\{stream="${stream.id}",engine="[^"]+"[^}]*${extra}\} (\S+)$`, "m");
+    return Number(line.exec(text)?.[1] ?? "NaN");
+  };
+  await expect
+    .poll(async () => diskSeries(await metrics(), "aceswarm_engine_disk_cache_limit_bytes"), { timeout: 60_000 })
+    .toBe(CACHE_BYTES);
+  const text = await metrics();
+  const active = diskSeries(text, "aceswarm_engine_disk_cache_bytes", ',state="active"');
+  const inactive = diskSeries(text, "aceswarm_engine_disk_cache_bytes", ',state="inactive"');
+  const said =
+    `the arm64 engine says its disk cache holds ${String(Math.round(active / 1024 / 1024))} MB active and ` +
+    `${String(Math.round(inactive / 1024 / 1024))} MB inactive, with ` +
+    `${String(Math.round(cachedBytes(engine!, folder) / 1024 / 1024))} MB in the cache file`;
+  test.info().annotations.push({ type: "disk cache stats", description: said });
+  process.stdout.write(`${said}\n`);
+  expect(active).toBeGreaterThan(1024 * 1024);
+  expect(inactive).toBeGreaterThanOrEqual(0);
+  expect(diskSeries(text, "aceswarm_engine_disk_cache_free_bytes")).toBeGreaterThan(0);
+
   // The stream plays through the whole run.
   await waitForPlaying(request, stream.id);
 });
