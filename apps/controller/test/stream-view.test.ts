@@ -63,6 +63,12 @@ function live(speedUp: number | undefined, uploading: number | null, pipeline?: 
   };
 }
 
+/** A stream whose engine reads no upload speed, with whether its session's upload total grew. */
+function grew(uploadGrew: boolean): LiveStream {
+  const base = live(0, 1);
+  return { ...base, stats: { ...base.stats!, uploadGrew } };
+}
+
 describe("streamView", () => {
   it("has a second address for external players only while the transcoder keeps the broadcast's own video apart", () => {
     /** The addresses of a stream whose pipeline says this of itself, if it has one. */
@@ -88,6 +94,18 @@ describe("streamView", () => {
     // Without engine stats, the gateway's count stands; without accounting, it stays unknown.
     expect(streamView(stream, 0, live(undefined, 1)).peers.uploading).toBe(1);
     expect(streamView(stream, 0, live(0, null)).peers.uploading).toBeNull();
+  });
+
+  it("counts the gateway's uploading peers when the session's upload total grew, though its speed reads 0", () => {
+    // A short upload between two polls: the speed of the moment misses it, the total doesn't.
+    expect(streamView(stream, 0, grew(true)).peers.uploading).toBe(1);
+    expect(streamView(stream, 0, grew(false)).peers.uploading).toBe(0);
+  });
+
+  it("says what the engine says its session is doing, and nothing without a session or its stats", () => {
+    expect(streamView(stream, 0, live(0, 1)).engineStatus).toBe("dl");
+    expect(streamView(stream, 0, live(undefined, 1)).engineStatus).toBeNull();
+    expect(streamView({ ...stream, enabled: false }, 0).engineStatus).toBeNull();
   });
 
   it("counts connected peers as the engine does, and none while the engine hasn't answered", () => {

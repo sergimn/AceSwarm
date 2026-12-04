@@ -88,6 +88,8 @@ export interface MovedStream {
   engine: EngineHandle;
   session: EngineSession;
   pipeline: PipelineStatus | undefined;
+  /** The move opened `session` itself, rather than took a standby's or the spare's (see `SessionBytes`). */
+  opened?: boolean;
 }
 
 export interface EngineMove {
@@ -369,7 +371,7 @@ export class StreamEngines {
       if (this.spare?.engine.containerId === engine.containerId) {
         this.clearSpare();
       }
-      await this.finish(move, { engine, session, pipeline });
+      await this.finish(move, { engine, session, pipeline, opened: reused === undefined });
     } catch (error) {
       if (starting.engine !== undefined) {
         await this.abandon(ready ?? starting.engine, ready !== undefined, opened, move);

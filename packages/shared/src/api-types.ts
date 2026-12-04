@@ -79,6 +79,12 @@ export interface StreamView {
   downloadKBps: number | null;
   uploadKBps: number | null;
   /**
+   * What the engine says its session of the stream is doing, as it says it: "prebuf" while it
+   * buffers and "dl" while it downloads, in the engines tested. Null while the stream has no session,
+   * or without its stats.
+   */
+  engineStatus: string | null;
+  /**
    * Network path of the stream's engine ("direct" or "wg:<profile>"), or the one it used last
    * while the stream has no engine; null before it has one, and while the stream is disabled.
    */

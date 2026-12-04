@@ -409,7 +409,8 @@ export class StreamSupervisor {
     this.pipeline = polled.pipeline;
     // Before the step goes on: a recovery replaces the pipeline, and its video with it.
     await this.record.sawVideo(this.pipeline, this.now(), { engine, stats: polled.stats });
-    this.stats = polled.stats;
+    // With what its session's stream data grew by counted.
+    this.stats = this.record.bytes.saw(session, polled.stats);
     this.peers = polled.peers;
   }
 
@@ -509,7 +510,7 @@ export class StreamSupervisor {
     // here: the old engine goes once the commit is done, and a poll would hold that up.
     this.stats = undefined;
     this.peers = undefined;
-    await this.record.movedTo(moved.session);
+    await this.record.movedTo(moved.session, moved.opened);
     this.attemptStartedAt = this.now();
     await this.record.persistPath(target);
     if (switchingPath) {
@@ -634,6 +635,8 @@ export class StreamSupervisor {
     if (session === undefined) {
       return;
     }
+    // One this start opened counts its stream data from its start (see `SessionBytes`).
+    this.record.bytes.playing(session, running === undefined);
     this.session = session;
     this.attemptStartedAt = running?.startedAt ?? this.now();
     this.stats = running?.stats;

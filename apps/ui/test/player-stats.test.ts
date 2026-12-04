@@ -42,6 +42,16 @@ const standby = (path: string, state: StandbyView["state"], reason: string | nul
   reason,
 });
 
+/** A live edge that the engine serves `behindSeconds` behind. */
+function edge(behindSeconds: number | null): StreamView["liveEdge"] {
+  return { state: "live", edgeAt: ago(10), advancedAt: ago(1), quietSince: ago(1), behindSeconds };
+}
+
+/** What the stats window says of how far behind live the engine serves the stream, if anything. */
+function behindLine(liveEdge: StreamView["liveEdge"], over: Partial<StreamView> = {}): string | undefined {
+  return playerStats(stream({ ...over, liveEdge }), paths, LIVE).values.behind;
+}
+
 describe("playerStats", () => {
   it("lists a playing stream's state, last frame, peers, speed and path", () => {
     expect(playerStats(stream({}), paths, LIVE)).toEqual({
@@ -93,8 +103,19 @@ describe("playerStats", () => {
     expect(playerStats(shared, paths, LIVE).values.peers).toBe("14 connected · 9 sending on the shared engine");
   });
 
+  it("says how far behind the live edge of its broadcast the engine serves, when the session shows it", () => {
+    expect(behindLine(edge(7.4))).toBe("7s");
+    expect(behindLine(edge(0))).toBe("0s");
+    expect(behindLine(edge(65))).toBe("1m 5s");
+    // No live position, no session, or no engine: no line.
+    expect(behindLine(edge(null))).toBeUndefined();
+    expect(behindLine(null)).toBeUndefined();
+    expect(behindLine(edge(7), { enabled: false })).toBeUndefined();
+  });
+
   it("only uses keys the stats window has a line for", () => {
-    const { values } = playerStats(stream({ standbys: [standby("direct", "hot")] }), paths, LIVE);
+    const live = { state: "live", edgeAt: ago(5), advancedAt: ago(1), quietSince: ago(1), behindSeconds: 4 } as const;
+    const { values } = playerStats(stream({ standbys: [standby("direct", "hot")], liveEdge: live }), paths, LIVE);
     expect(Object.keys(values)).toEqual(Object.keys(PLAYER_STATS));
   });
 });

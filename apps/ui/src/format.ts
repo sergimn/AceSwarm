@@ -26,6 +26,15 @@ export function formatDuration(seconds: number): string {
   return `${String(Math.floor(seconds / DAY))}d`;
 }
 
+/**
+ * How far behind the live edge of its broadcast the engine serves a stream, in whole seconds: "0s"
+ * when it serves the edge itself, "1m 5s" from a minute on.
+ */
+export function formatBehind(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return whole < MINUTE ? `${String(whole)}s` : `${String(Math.floor(whole / MINUTE))}m ${String(whole % MINUTE)}s`;
+}
+
 /** An age in whole units, such as "12s ago" (see `formatDuration`). */
 function ago(seconds: number): string {
   return `${formatDuration(seconds)} ago`;

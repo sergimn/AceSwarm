@@ -58,6 +58,7 @@ function stopped(stream: StreamConfig): LiveFields {
     peers: { connected: null, active: null, uploading: null, countries: [] },
     downloadKBps: null,
     uploadKBps: null,
+    engineStatus: null,
     recoveries: 0,
     engine: null,
     standbys: [],
@@ -65,13 +66,15 @@ function stopped(stream: StreamConfig): LiveFields {
 }
 
 /**
- * Peers the gateway saw the engine send stream data to. The engine's own upload speed counts only
- * stream data, so while it is 0 whatever the gateway saw is the engine's other traffic to its peers,
- * and none of them counts.
+ * Peers the gateway saw the engine send stream data to. The engine's own upload figures count only
+ * stream data, so while its upload speed is 0 and its session's upload total did not grow since the
+ * poll before, whatever the gateway saw is the engine's other traffic to its peers, and none of
+ * them counts. The total catches an upload too short for the speed of the moment to show.
  */
 function uploadingPeers(stats: EngineStats | undefined, peers: PeerStats | undefined): number | null {
   const uploading = peers?.uploading ?? null;
-  return uploading !== null && stats?.speedUp === 0 ? 0 : uploading;
+  const engineIdle = stats?.speedUp === 0 && stats.uploadGrew !== true;
+  return uploading !== null && engineIdle ? 0 : uploading;
 }
 
 function running(live: LiveStream): LiveFields {
@@ -92,6 +95,7 @@ function running(live: LiveStream): LiveFields {
     },
     downloadKBps: stats?.speedDown ?? null,
     uploadKBps: stats?.speedUp ?? null,
+    engineStatus: stats?.status ?? null,
     recoveries: live.recoveries,
     engine: engine === undefined ? null : { name: engine.name, shared: engine.sharedPath !== null },
     standbys: live.standbys,

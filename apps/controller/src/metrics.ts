@@ -6,12 +6,14 @@ import {
   type ViewerView,
 } from "@aceswarm/shared/api-types";
 import { Counter, Gauge, Histogram, type Registry } from "@prometheus-io/client";
+import type { EngineVersion } from "./acestream.ts";
 import type { EngineCount, EngineMemory } from "./engine-resources.ts";
 import type { EnginePlace } from "./engine-places.ts";
 import { ENGINE_END_REASONS } from "./engine-runs.ts";
 import { PathStartMetrics } from "./path-start-metrics.ts";
 import { PeerBytesByPlace, type EnginePeers } from "./peer-traffic.ts";
 import type { SharedEngineView } from "./shared-engines.ts";
+import { setCountries, setFrameAge, setKeptAt, setLiveEdgeGauges, setSessionGauges } from "./stream-gauges.ts";
 
 /** More sources for the gauges, read at scrape time. */
 export interface MetricSources {
@@ -34,6 +36,8 @@ export interface MetricSources {
    * it, there are no peer series.
    */
   peerTraffic?: (engineIp: string) => readonly PeerTraffic[] | undefined;
+  /** What the engine with this container name said about itself; undefined while unknown. No info series without it. */
+  engineVersion?: (engine: string) => EngineVersion | undefined;
   /**
    * Whether the engine of this container said it is connected to the Internet when it was last
    * asked (see `EngineConnections.of`); undefined when it gave no answer. Without it, engines have no
@@ -62,61 +66,6 @@ function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: Str
   }
 }
 
-/** When the stream's transport file was kept, for a stream that has one. */
-function setKeptAt(kept: Gauge<"stream">, stream: StreamView): void {
-  if (stream.transportFileKeptAt !== null) {
-    kept.set({ stream: stream.id }, Date.parse(stream.transportFileKeptAt) / 1000);
-  }
-}
-
-/**
- * How long ago players could last get a new frame of a stream. A stopped stream keeps that time for
- * the UI, but it isn't expected to have video, so it has no age here. Nor has a stream that was
- * started (`since`) after its last frame: the time it spent disabled, or the stack spent down, is
- * no outage, and would dwarf every other stream's age until its first new frame.
- */
-function setFrameAge(gauge: Gauge<"stream">, stream: StreamView, now: number, since = 0): void {
-  if (stream.lastFrameAt === null || stream.state === "stopped") {
-    return;
-  }
-  const lastFrameAt = Date.parse(stream.lastFrameAt);
-  if (lastFrameAt >= since) {
-    gauge.set({ stream: stream.id }, Math.max(0, (now - lastFrameAt) / 1000));
-  }
-}
-
-/** The countries of the peers sending the stream's engine data, with the engine they are the peers of. */
-function setCountries(gauge: Gauge<"stream" | "engine" | "country">, stream: StreamView): void {
-  for (const country of stream.peers.countries) {
-    gauge.set({ stream: stream.id, engine: stream.engine?.name ?? "", country: country.code }, country.count);
-  }
-}
-
-/**
- * The live edge of the session a stream plays from: how old its newest data is, since when that
- * session's edge is the same, and for how long the broadcast sent nothing new. The last one is the
- * stream's, not the session's: it goes on when a retry opens a new session, whose own edge starts
- * over (see `LiveEdgeView.quietSince`).
- */
-function setLiveEdgeGauges(
-  gauges: Record<"age" | "unchanged" | "quiet", Gauge<"stream">>,
-  stream: StreamView,
-  now: number,
-): void {
-  const edgeAt = stream.liveEdge?.edgeAt ?? null;
-  const advancedAt = stream.liveEdge?.advancedAt ?? null;
-  const quietSince = stream.liveEdge?.quietSince ?? null;
-  if (edgeAt !== null) {
-    gauges.age.set({ stream: stream.id }, (now - Date.parse(edgeAt)) / 1000);
-  }
-  if (advancedAt !== null) {
-    gauges.unchanged.set({ stream: stream.id }, Math.max(0, (now - Date.parse(advancedAt)) / 1000));
-  }
-  if (quietSince !== null) {
-    gauges.quiet.set({ stream: stream.id }, Math.max(0, (now - Date.parse(quietSince)) / 1000));
-  }
-}
-
 /**
  * The labels of the engine gauges. `engine` is the container's name, which every new engine
  * changes; `role` and `path` say what the engine is for (see `EngineRole`) and stay the same from
@@ -127,7 +76,9 @@ const ENGINE_LABELS = ["stream", "engine", "role", "path"] as const;
 type EngineGauges = Record<
   "memory" | "memoryLimit" | "cache" | "cacheLimit" | "connected",
   Gauge<(typeof ENGINE_LABELS)[number]>
->;
+> & {
+  info: Gauge<(typeof ENGINE_LABELS)[number] | "version" | "platform">;
+};
 
 /**
  * The labels of an engine's traffic with one peer: the engine's, so the peers of a stream's engines
@@ -185,6 +136,10 @@ function setEngineGauges(
     if (engine.cacheLimitBytes !== null) {
       gauges.cacheLimit.set(labels, engine.cacheLimitBytes);
     }
+    const version = sources.engineVersion?.(engine.engine);
+    if (version !== undefined) {
+      gauges.info.set({ ...labels, version: version.version, platform: version.platform ?? "" }, 1);
+    }
     const connected = sources.engineConnected?.(engine.engine);
     if (connected !== undefined) {
       gauges.connected.set(labels, connected ? 1 : 0);
@@ -216,6 +171,8 @@ export class ControllerMetrics {
   readonly streamStarts: Histogram<"from">;
   /** Whether sessions start on each network path, and every try to open one. */
   readonly pathStarts: PathStartMetrics;
+  /** The stream data of the session each stream plays from, as its engine counts it (see `SessionBytes`). */
+  readonly sessionBytes: Counter<"stream" | "direction">;
 
   constructor(
     registry: Registry,
@@ -257,6 +214,17 @@ export class ControllerMetrics {
       name: "aceswarm_engine_starts_total",
       help: "Engine containers created per stream",
       labelNames: ["stream"],
+      registers,
+    });
+    this.sessionBytes = new Counter({
+      name: "aceswarm_stream_session_bytes_total",
+      help:
+        "Stream data the engine session each stream plays from downloaded from its peers (direction down) and " +
+        "uploaded to them (up), as the engine counts it (downloaded and uploaded in its stats), headers left out. " +
+        "Counted at every check: a session the stream opened and then played from counts from its start, any " +
+        "other (a previous run's, a standby's, a kept one) from the first check once the stream plays from it. " +
+        "Standbys are not counted",
+      labelNames: ["stream", "direction"],
       registers,
     });
     this.engineOomKills = new Counter({
@@ -315,9 +283,9 @@ export class ControllerMetrics {
       registers,
       collect: () => {
         const current = snapshot();
-        const liveEdge = [liveEdgeAge, liveEdgeStill, sourceQuiet];
-        const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, path];
-        const ofEngines = [memory, memoryLimit, cache, cacheLimit, connected];
+        const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
+        const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
+        const ofEngines = [memory, memoryLimit, cache, cacheLimit, connected, engineInfo];
         const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
@@ -337,7 +305,8 @@ export class ControllerMetrics {
             up.set(labels, stream.state === "playing" ? 1 : 0);
           }
           setFrameAge(frameAge, stream, now, sources.runningSince?.(stream.id));
-          setLiveEdgeGauges({ age: liveEdgeAge, unchanged: liveEdgeStill, quiet: sourceQuiet }, stream, now);
+          const edgeGauges = { age: liveEdgeAge, unchanged: liveEdgeStill, behind: liveEdgeBehind, quiet: sourceQuiet };
+          setLiveEdgeGauges(edgeGauges, stream, now);
           if (stream.peers.connected !== null) {
             peers.set({ ...labels, kind: "connected" }, stream.peers.connected);
           }
@@ -348,12 +317,7 @@ export class ControllerMetrics {
             peers.set({ ...labels, kind: "uploading" }, stream.peers.uploading);
           }
           setCountries(countries, stream);
-          if (stream.downloadKBps !== null) {
-            speed.set({ ...labels, direction: "down" }, stream.downloadKBps);
-          }
-          if (stream.uploadKBps !== null) {
-            speed.set({ ...labels, direction: "up" }, stream.uploadKBps);
-          }
+          setSessionGauges({ speed, status: engineStatus }, stream);
           if (stream.path !== null) {
             path.set({ ...labels, path: stream.path }, 1);
           }
@@ -375,7 +339,7 @@ export class ControllerMetrics {
           sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
-          { memory, memoryLimit, cache, cacheLimit, connected },
+          { memory, memoryLimit, cache, cacheLimit, connected, info: engineInfo },
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
           current.streams,
@@ -435,6 +399,15 @@ export class ControllerMetrics {
       labelNames: ["stream"],
       registers,
     });
+    const liveEdgeBehind = new Gauge({
+      name: "aceswarm_stream_live_edge_behind_seconds",
+      help:
+        "How far behind the live edge of its broadcast the engine serves each stream (livepos.last minus livepos.pos " +
+        "in its session's stats), in seconds. Past STALE_SOURCE_SECONDS that session is stale, and the engine is " +
+        "replaced while the broadcast goes on. No value while the stream's session shows no live position",
+      labelNames: ["stream"],
+      registers,
+    });
     const sourceQuiet = new Gauge({
       name: "aceswarm_stream_source_quiet_seconds",
       help:
@@ -467,6 +440,15 @@ export class ControllerMetrics {
       labelNames: ["stream", "direction"],
       registers,
     });
+    const engineStatus = new Gauge({
+      name: "aceswarm_stream_engine_status",
+      help:
+        "What the engine says the session each stream plays from is doing (value is always 1), by its status " +
+        "as the engine says it: prebuf while it buffers and dl while it downloads in the engines tested, other " +
+        "for an answer that is no short word. No value while the stream has no session, or without its stats",
+      labelNames: ["stream", "status"],
+      registers,
+    });
     const path = new Gauge({
       name: "aceswarm_stream_path",
       help: "Network path used by the stream (value is always 1)",
@@ -496,6 +478,14 @@ export class ControllerMetrics {
       name: "aceswarm_engine_memory_cache_limit_bytes",
       help: "Memory cache cap of each engine (ENGINE_MEMORY_CACHE_MB when it started); missing when it has none, or keeps its cache on disk",
       labelNames: ENGINE_LABELS,
+      registers,
+    });
+    const engineInfo = new Gauge({
+      name: "aceswarm_engine_info",
+      help:
+        "What each engine said about itself when it last became ready (value is always 1): its version and the " +
+        "platform it was built for (empty when it doesn't say). role and path: what the engine is for",
+      labelNames: [...ENGINE_LABELS, "version", "platform"],
       registers,
     });
     const connected = new Gauge({

@@ -195,6 +195,8 @@ interface Fakes {
   failPathUpdates?: { on: boolean };
   /** The number of peers an engine session's stats report, by its stat URL (1 by default). */
   peersOf?: (statUrl: string) => number;
+  /** The stream data an engine session's stats report it moved, by its stat URL (none by default). */
+  totals?: Map<string, { downloaded: number; uploaded: number }>;
 }
 
 /** What the fakes hold up until a test lets them go, to keep a supervision step waiting. */
@@ -327,8 +329,8 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         peers,
         speedDown: 0,
         speedUp: 0,
-        downloaded: 0,
-        uploaded: 0,
+        downloaded: fakes.totals?.get(statUrl)?.downloaded ?? 0,
+        uploaded: fakes.totals?.get(statUrl)?.uploaded ?? 0,
         ...(fakes.infohash !== undefined && { infohash: fakes.infohash }),
       };
     },
@@ -591,6 +593,14 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   };
 }
 
+/** The stream data counted for the stream's sessions, by direction (see `SessionBytes`). */
+async function sessionBytes(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
+  const { values } = await fake.metrics.sessionBytes.get();
+  return Object.fromEntries(
+    values.map(({ labels, value }) => [(labels as { direction?: string }).direction ?? "", value]),
+  );
+}
+
 /** The stream's recoveries that brought video back, by the step that counted (see `RecoverySteps`). */
 async function succeeded(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
   const { values } = await fake.metrics.recoveriesSucceeded.get();
@@ -661,6 +671,21 @@ test("keeps the transport file of what it plays, from the engine it plays from",
   await fake.instance.tick();
   await setImmediate();
   expect(fake.transportFileAsks).toHaveLength(1);
+});
+
+test("counts the stream data of the session it opened from the session's start", async () => {
+  const totals = new Map<string, { downloaded: number; uploaded: number }>();
+  const fake = supervisor([direct], { video: { on: true }, totals });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 0, up: 0 });
+  // The first check after the start sees what the session got since it opened.
+  totals.set(`${engine.baseUrl}/stat`, { downloaded: 12_000_000, uploaded: 0 });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 12_000_000, up: 0 });
+  totals.set(`${engine.baseUrl}/stat`, { downloaded: 13_000_000, uploaded: 65_536 });
+  await fake.instance.tick();
+  expect(await sessionBytes(fake)).toEqual({ down: 13_000_000, up: 65_536 });
+  expect(fake.instance.view().engineStatus).toBe("dl");
 });
 
 test("names a stream added without a name after its broadcast, from the engine it plays from", async () => {
@@ -1224,6 +1249,17 @@ describe("taking over the playback after a controller restart", () => {
     expect(await timedStarts(fake)).toEqual({});
   });
 
+  test("counts its session's stream data from the first check, not what the previous run counted", async () => {
+    const totals = new Map([[session.statUrl, { downloaded: 900_000_000, uploaded: 0 }]]);
+    const fake = supervisor([direct], { ...restarted, video: { on: true }, totals });
+    await fake.instance.tick();
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 0, up: 0 });
+    totals.set(session.statUrl, { downloaded: 901_000_000, uploaded: 0 });
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
+  });
+
   test("on a shared engine too", async () => {
     const shared: EngineHandle = { ...engine, containerId: "shared-1", streamId: "", sharedPath: "direct" };
     const pool = {
@@ -1452,6 +1488,30 @@ describe("moving a stream to another path", () => {
     expect(fake.instance.assignments()).toEqual([{ ip: replacement.ip, path: "wg:a" }]);
     expect(fake.updates).toContainEqual({ ownEngine: replacement.name });
     expect(fake.assignedWhenReady).toHaveLength(2);
+  });
+
+  test("counts the stream data of the session a move opened from its start, and of the kept engine's from its first check", async () => {
+    const stat = `${replacement.baseUrl}/stat`;
+    const totals = new Map([[stat, { downloaded: 40_000_000, uploaded: 0 }]]);
+    const handover: { value: "delivers" | "stops" } = { value: "stops" };
+    const fake = await moveOffDirect({ handover, video: { on: false }, totals });
+    // The kept engine's session downloaded on its own while the stream stayed where it was.
+    handover.value = "delivers";
+    await untilMoves(fake, 2);
+    expect(fake.instance.path).toBe("wg:a");
+    await fake.instance.tick();
+    totals.set(stat, { downloaded: 41_000_000, uploaded: 0 });
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
+  });
+
+  test("counts the stream data of the session a move opened from its start", async () => {
+    const totals = new Map([[`${replacement.baseUrl}/stat`, { downloaded: 5_000_000, uploaded: 0 }]]);
+    const fake = await moveOffDirect({ handover: "delivers", video: { on: false }, totals });
+    await untilMoves(fake, 1);
+    expect(fake.instance.path).toBe("wg:a");
+    await fake.instance.tick();
+    expect(await sessionBytes(fake)).toEqual({ down: 5_000_000, up: 0 });
   });
 
   test("removes the kept engine after its third failed move, and the next try starts a new one", async () => {
@@ -3128,6 +3188,54 @@ describe("hot standby on the other paths", () => {
         { ip: main.ip, path: "direct" },
       ]);
       expect(fake.creates()).toBe(2);
+    });
+
+    test("counts the stream data of the session its own engine kept for a standby from the first check after a failover to it", async () => {
+      const ownStat = `${main.baseUrl}/stat`;
+      const standbyStat = `${standbyEngine.baseUrl}/stat`;
+      const totals = new Map([
+        [ownStat, { downloaded: 3_000_000_000, uploaded: 1_000_000 }],
+        [standbyStat, { downloaded: 50_000_000, uploaded: 0 }],
+      ]);
+      const gate = latch();
+      const sources = new Set([play(main), play(standbyEngine)]);
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine, own(3), own(4)],
+        sources,
+        hotStandby: { on: true },
+        hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
+        totals,
+      });
+      // The standby wins the start, and the session the stream opened stays on its engine, as the
+      // standby on the direct path.
+      const step = fake.instance.tick();
+      await settle();
+      await fake.instance.observe();
+      await settle();
+      await fake.instance.observe();
+      await step;
+      gate.open();
+      await settle();
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a" });
+      expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", state: "hot" }]);
+      // The standby's session counts from the stream's first check of it.
+      totals.set(standbyStat, { downloaded: 51_000_000, uploaded: 0 });
+      await fake.instance.tick();
+      expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
+
+      sources.delete(play(standbyEngine));
+      fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+      await fake.instance.tick();
+      expect(fake.instance.path).toBe("direct");
+      await fake.instance.tick();
+      await settle();
+      // What it downloaded as a standby was never played: the count goes on from its first check.
+      totals.set(ownStat, { downloaded: 3_002_000_000, uploaded: 1_000_000 });
+      await fake.instance.tick();
+      expect(await sessionBytes(fake)).toEqual({ down: 3_000_000, up: 0 });
     });
 
     test("holds it against the path when its own session there could not load its content after the standby started it", async () => {
