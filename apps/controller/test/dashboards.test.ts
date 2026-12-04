@@ -154,7 +154,7 @@ test("the per-stream dashboard only asks for metrics the controller exports", ()
 test("the dashboards draw engines by their place, never by their container", () => {
   for (const file of ["aceswarm.json", "aceswarm-streams.json"]) {
     const ofEngines = queries(file).filter((query) =>
-      /aceswarm_engine_(?:memory(?:_cache)?(?:_limit)?_bytes|connected)/.test(query),
+      /aceswarm_engine_(?:memory(?:_cache)?(?:_limit)?_bytes|connected|disk_cache(?:_limit|_free)?_bytes)/.test(query),
     );
     expect(ofEngines.length).toBeGreaterThan(0);
     // Every one aggregates the engine gauges, which leaves the container's name out of the legend.

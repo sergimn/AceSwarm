@@ -89,6 +89,7 @@ ENGINE_CACHE_DIR=/mnt/ssd/aceswarm-cache
 - **Each engine keeps at most `ENGINE_DISK_CACHE_MB` (256).** It makes a folder of its own, and once that is full it writes over its oldest data. Count the size for every engine: one per stream and one per hot standby, or with **One engine per path** one per network path, which keeps at least 50 MB for each of its streams. The folder of an engine that is gone is removed when the next engine starts.
 - **It applies to engines started after the change.** Run `docker compose up -d`, then Disable and Enable a stream (or with **One engine per path**, press **Restart** on one stream of each path).
 - With the cache on disk, `ENGINE_MEMORY_CACHE_MB` no longer matters and `ENGINE_MEMORY_MB` may go down to 256.
+- **The overview dashboard shows it.** "Engine disk cache" has what each engine that a stream plays from says its cache on disk holds, against its limit, and "Free space for the disk cache" the room left on the folder's disk.
 
 `.env.example` has the details, and [docs/architecture.md](docs/architecture.md#engine-image) says how it works.
 

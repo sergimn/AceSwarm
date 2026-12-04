@@ -2422,7 +2422,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Stream data each engine keeps in its memory cache. Engines don't report it, so this is the engine's memory above its lowest reading (at most 145 MiB, an idle engine), at most the cap (dashed, ENGINE_MEMORY_CACHE_MB). A full cache is normal: the engine then drops its oldest data, and its memory stays flat. Where an idle engine uses less than 145 MiB, a full cache can read a few MiB under the cap. An engine that keeps its cache on disk (ENGINE_CACHE_DIR) shows 0. One line for each place an engine has, as in Engine memory above.",
+      "description": "Stream data each engine keeps in its memory cache. Engines don't report it, so this is the engine's memory above its lowest reading (at most 145 MiB, an idle engine), at most the cap (dashed, ENGINE_MEMORY_CACHE_MB). A full cache is normal: the engine then drops its oldest data, and its memory stays flat. Where an idle engine uses less than 145 MiB, a full cache can read a few MiB under the cap. An engine that keeps its cache on disk (ENGINE_CACHE_DIR) shows 0: Engine disk cache, below, shows its cache. One line for each place an engine has, as in Engine memory above.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2507,7 +2507,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How full each engine's memory cache is (estimated, see the panel on the left). Engines without a cap (ENGINE_MEMORY_CACHE_MB=0) and engines that keep their cache on disk (ENGINE_CACHE_DIR) don't show here.",
+      "description": "How full each engine's memory cache is (estimated, see the panel on the left). Engines without a cap (ENGINE_MEMORY_CACHE_MB=0) and engines that keep their cache on disk (ENGINE_CACHE_DIR, see Engine disk cache, share of the limit, below) don't show here.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -2550,6 +2550,177 @@
     },
     {
       "type": "timeseries",
+      "title": "Engine disk cache",
+      "id": 81,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Stream data each engine with its cache on disk (ENGINE_CACHE_DIR) keeps there, as the engine says in its stats (disk_cache_stats, what it counts as active and inactive added up), at most its limit (dashed, ENGINE_DISK_CACHE_MB). A full cache is normal: the engine then drops its oldest data. The controller reads it with every check of a stream that plays from the engine and keeps it for up to 30 s after the last check that gave it, so engines that no stream plays from (hot standbys, kept engines, the canary) show for at most that long, and engines with their cache in memory don't show (Engine memory cache, above). One line for each place an engine has, as in Engine memory above.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 182
+      },
+      "targets": [
+        {
+          "expr": "max by (stream, role, path) (sum without (state) (aceswarm_engine_disk_cache_bytes)) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}: {{role}} {{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "max by (path) (sum without (state) (aceswarm_engine_disk_cache_bytes{stream=\"\"}))",
+          "range": true,
+          "instant": false,
+          "legendFormat": "shared {{path}}",
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "max(aceswarm_engine_disk_cache_limit_bytes{stream=~\"$stream\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Limit",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Limit"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              },
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    10,
+                    10
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Engine disk cache, share of the limit",
+      "id": 82,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How full each engine's cache on disk is: its stream data there over its limit (ENGINE_DISK_CACHE_MB), as the engine says (see the panel on the left). The same engines show here as there.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 182
+      },
+      "targets": [
+        {
+          "expr": "max by (stream, role, path) (sum without (state) (aceswarm_engine_disk_cache_bytes) / aceswarm_engine_disk_cache_limit_bytes) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "range": true,
+          "instant": false,
+          "legendFormat": "{{name}}: {{role}} {{path}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        },
+        {
+          "expr": "max by (path) (sum without (state) (aceswarm_engine_disk_cache_bytes{stream=\"\"}) / aceswarm_engine_disk_cache_limit_bytes{stream=\"\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "shared {{path}}",
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
+      "title": "Free space for the disk cache",
+      "id": 83,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Free space on the disk that holds the engines' cache folder (ENGINE_CACHE_DIR), as the engines with their cache on disk say (avail in their stats). They all use that folder, so they say the same. Every engine there fills its own cache up to its limit (ENGINE_DISK_CACHE_MB), so each engine that starts can take up to that much more. No value while no stream plays from such an engine.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 182
+      },
+      "targets": [
+        {
+          "expr": "min(aceswarm_engine_disk_cache_free_bytes)",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Free space",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "type": "timeseries",
       "title": "Engines restarted or removed per hour",
       "id": 47,
       "datasource": {
@@ -2561,7 +2732,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 182
+        "y": 190
       },
       "targets": [
         {
@@ -2598,7 +2769,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 182
+        "y": 190
       },
       "targets": [
         {
@@ -2732,7 +2903,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 190
+        "y": 198
       },
       "targets": [
         {
@@ -2790,7 +2961,7 @@
         "h": 8,
         "w": 16,
         "x": 8,
-        "y": 190
+        "y": 198
       },
       "targets": [
         {
@@ -2986,7 +3157,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 198
+        "y": 206
       },
       "panels": []
     },
@@ -3003,7 +3174,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 199
+        "y": 207
       },
       "targets": [
         {
@@ -3067,7 +3238,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 205
+        "y": 213
       },
       "targets": [
         {
@@ -3126,7 +3297,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 211
+        "y": 219
       },
       "targets": [
         {
@@ -3161,7 +3332,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 211
+        "y": 219
       },
       "targets": [
         {
@@ -3196,7 +3367,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 211
+        "y": 219
       },
       "targets": [
         {
@@ -3233,7 +3404,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 219
+        "y": 227
       },
       "targets": [
         {
@@ -3274,7 +3445,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 219
+        "y": 227
       },
       "targets": [
         {
@@ -3314,7 +3485,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 219
+        "y": 227
       },
       "targets": [
         {
@@ -3385,7 +3556,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 227
+        "y": 235
       },
       "panels": []
     },
@@ -3402,7 +3573,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 228
+        "y": 236
       },
       "targets": [
         {
@@ -3456,7 +3627,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 228
+        "y": 236
       },
       "targets": [
         {
@@ -3518,7 +3689,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 228
+        "y": 236
       },
       "targets": [
         {
@@ -3575,7 +3746,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 236
+        "y": 244
       },
       "targets": [
         {
@@ -3616,7 +3787,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 244
+        "y": 252
       },
       "panels": []
     },
@@ -3633,7 +3804,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 245
+        "y": 253
       },
       "targets": [
         {
@@ -3697,7 +3868,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 251
+        "y": 259
       },
       "targets": [
         {
@@ -3802,7 +3973,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 251
+        "y": 259
       },
       "targets": [
         {
@@ -3867,7 +4038,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 251
+        "y": 259
       },
       "targets": [
         {
@@ -3924,7 +4095,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -3972,7 +4143,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -4012,7 +4183,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -4077,7 +4248,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 267
+        "y": 275
       },
       "panels": []
     },
@@ -4093,7 +4264,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 268
+        "y": 276
       },
       "targets": [
         {
@@ -4127,7 +4298,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 278
+        "y": 286
       },
       "targets": [
         {

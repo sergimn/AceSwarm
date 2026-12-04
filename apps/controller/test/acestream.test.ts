@@ -58,6 +58,35 @@ describe("AcestreamClient.stats, the infohash", () => {
   });
 });
 
+describe("AcestreamClient.stats, the cache figures", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reads them, in bytes", async () => {
+    // An engine with a 64 MiB cache on disk (ENGINE_DISK_CACHE_MB=64).
+    const disk = { avail: 52_613_349_376, disk_cache_limit: 67_108_864, active_inuse: 41_943_040, inactive_inuse: 0 };
+    answer({ response: { status: "dl", disk_cache_stats: disk }, error: null });
+    await expect(new AcestreamClient().stats("http://engine/stat")).resolves.toMatchObject({
+      diskCache: { activeBytes: 41_943_040, inactiveBytes: 0, limitBytes: 67_108_864, freeBytes: 52_613_349_376 },
+    });
+  });
+
+  it.each([
+    ["an empty answer, which the engine sometimes gives", {}],
+    ["one without a figure", { avail: 1, disk_cache_limit: 2, active_inuse: 3 }],
+    ["one with a figure that is no size", { avail: 1, disk_cache_limit: 2, active_inuse: -3, inactive_inuse: 0 }],
+    ["one with a figure as text", { avail: 1, disk_cache_limit: "2", active_inuse: 3, inactive_inuse: 0 }],
+    ["none at all", undefined],
+    ["something else", "full"],
+  ])("leaves them out for %s", async (_case, disk) => {
+    answer({ response: { status: "dl", disk_cache_stats: disk }, error: null });
+    const stats = await new AcestreamClient().stats("http://engine/stat");
+    expect(stats).toMatchObject({ status: "dl" });
+    expect(stats).not.toHaveProperty("diskCache");
+  });
+});
+
 describe("AcestreamClient.transportFile", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
