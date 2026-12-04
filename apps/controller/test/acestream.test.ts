@@ -172,6 +172,36 @@ describe("AcestreamClient.contentName", () => {
   });
 });
 
+describe("AcestreamClient.startSession", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("opens every session for several readers, whatever kind of identifier names the content", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      const response = {
+        playback_url: "http://engine/play",
+        stat_url: "http://engine/stat",
+        command_url: "http://engine/cmd",
+      };
+      return Promise.resolve(Response.json({ response, error: null }));
+    });
+    const client = new AcestreamClient();
+    const id = "a".repeat(40);
+    await client.startSession("http://engine:6878", id, "content-id", "p1");
+    await client.startSession("http://engine:6878", id, "infohash", "p2");
+    const queries = asked.map((url) => Object.fromEntries(new URL(url).searchParams));
+    // The engine keeps the rule of the last session opened for a content: one open without it
+    // would turn the next reader of every session of that content away again.
+    expect(queries).toEqual([
+      { id, format: "json", pid: "p1", allow_multiple_threads_reading: "1" },
+      { infohash: id, format: "json", pid: "p2", allow_multiple_threads_reading: "1" },
+    ]);
+  });
+});
+
 describe("AcestreamClient.startSessionFromFile", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -205,6 +235,7 @@ describe("AcestreamClient.startSessionFromFile", () => {
       url: `data:application/octet-stream;base64,${file}`,
       format: "json",
       pid: "p1",
+      allow_multiple_threads_reading: "1",
     });
   });
 
