@@ -53,7 +53,7 @@ jobs:
       actions: write
     runs-on: ubuntu-26.04
     # Serves until all stack jobs are done, which may start late, so it outlasts their limit.
-    timeout-minutes: 70
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
@@ -120,7 +120,7 @@ jobs:
       actions: write
     runs-on: ubuntu-26.04
     # Serves until all stack jobs are done, which may start late, so it outlasts their limit.
-    timeout-minutes: 70
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 3
@@ -182,7 +182,7 @@ jobs:
       # API; write also lets a runner that can't join the mesh cancel the run.
       actions: write
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       # Each stack runner tests on its own: once all stacks have joined the mesh, one failing must not
       # cancel the other. A failure up to the join cancels the whole run on purpose.
@@ -280,9 +280,10 @@ jobs:
           e2e/mesh.sh wait-file source broadcasts.json
           e2e/stack.sh check
       - name: Run the tests
-        # About half an hour. Playwright stops at 45 minutes (globalTimeout) and still writes its report.
+        # 36 to 43 minutes on an x86_64 runner. Playwright stops at 60 minutes (globalTimeout) and
+        # still writes its report, before this limit.
         if: matrix.arch != 'arm64'
-        timeout-minutes: 50
+        timeout-minutes: 65
         run: npm run e2e
       - name: Run the hot standby tests of the arm64 engine
         # The cases of e2e/tests/standby.spec.ts tagged @arm64: a stream with a hot standby fails over
