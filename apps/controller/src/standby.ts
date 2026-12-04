@@ -94,6 +94,7 @@ export class StreamStandbys {
    */
   async maintain(context: StandbyContext): Promise<void> {
     const moves = this.moves;
+    this.markStreamThere(context.current);
     const wanted = this.dropUnwanted(context);
     if (wanted && context.known) {
       this.usable = context.usable;
@@ -346,6 +347,16 @@ export class StreamStandbys {
 
   // ---- checks ---------------------------------------------------------------------------------
 
+  /**
+   * Notes which standbys are on the shared engine the stream plays from, those that went and are not
+   * removed yet too: a stop of their sessions would end the stream's own (see `StandbyEngine.streamThere`).
+   */
+  private markStreamThere(current: string | null): void {
+    for (const standby of [...this.standbys.values(), ...this.leaving]) {
+      standby.streamThere = standby.shared && standby.path === current;
+    }
+  }
+
   private dropUnneeded(context: StandbyContext): void {
     // Standbys keep their paths over better ones: moving a standby starts it again from no peers.
     const kept = this.standbys
@@ -357,8 +368,6 @@ export class StreamStandbys {
     for (const standby of this.standbys.values()) {
       const why = this.dropReason(standby, context, extra);
       if (why !== undefined) {
-        // On a shared engine, the stream's own session is there, which a stop would end too.
-        standby.streamThere = standby.shared && standby.path === context.current;
         this.drop(standby, why);
       }
     }

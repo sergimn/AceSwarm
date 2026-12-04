@@ -2666,6 +2666,22 @@ describe("sharing one engine per path", () => {
     expect(await secondSessionsAvoided(fake)).toEqual({ stayed: 1 });
   });
 
+  test("a move that ends on the same shared engine at another address opens a session there", async () => {
+    const pool = sharedEngines();
+    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    await fake.instance.tick();
+    // The engine came back on another address: the stream's session was on the old one.
+    const back = { ...sharedEngine, ip: "172.31.250.22", baseUrl: "http://172.31.250.22:6878" };
+    pool.state.current = back;
+    pool.state.stale = true;
+    await fake.instance.tick();
+    expect(fake.events.filter((event) => event.startsWith("open "))).toEqual([
+      `open ${sharedEngine.baseUrl}`,
+      `open ${back.baseUrl}`,
+    ]);
+    expect(await secondSessionsAvoided(fake)).toEqual({});
+  });
+
   test("keeps the engine of its own it started while sharing is off and its move failed", async () => {
     const pool = sharedEngines();
     const sharing = { on: true };

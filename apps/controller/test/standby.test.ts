@@ -490,3 +490,38 @@ test("a standby that goes because the stream plays on its path leaves its sessio
   expect(fake.paths()).toEqual([]);
   expect(fake.stopped).toEqual([sessionOn("wg:b")]);
 });
+
+test("hot standby turned off while the stream plays on a standby's path leaves that session to the engine", async () => {
+  const fake = standbysOf({});
+  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true }), 2);
+  expect(fake.paths()).toEqual(["wg:a", "wg:b"]);
+  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true, enabled: false, current: "wg:a" }));
+  expect(fake.paths()).toEqual([]);
+  expect(fake.stopped).toEqual([sessionOn("wg:b")]);
+});
+
+test("a standby that went while its session opened leaves it to the engine once the stream plays on its path", async () => {
+  const fake = standbysOf({});
+  const later = opensLater();
+  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: later.openSession }));
+  await flush();
+  fake.standbys.dropAll("hot standby is off");
+  // The stream got to the path before the standby's session opened: its stop would end the stream's.
+  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, enabled: false, current: "wg:a" }));
+  later.open();
+  await fake.standbys.settle();
+  expect(fake.paths()).toEqual([]);
+  expect(fake.stopped).toEqual([]);
+});
+
+test("a move to the shared engine takes none when its standby fails to open its session, and counts nothing", async () => {
+  const fake = standbysOf({});
+  const failing = Promise.withResolvers<EngineSession>();
+  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: () => failing.promise }));
+  await flush();
+  const claiming = fake.standbys.claim("wg:a");
+  failing.reject(new Error("no session"));
+  expect(await claiming).toBeUndefined();
+  expect(await avoided(fake)).toEqual({});
+  await fake.standbys.settle();
+});
