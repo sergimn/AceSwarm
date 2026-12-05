@@ -91,6 +91,8 @@ export class PipelineManager {
   private readonly clock: () => number;
   /** Shared by every stream's standby readers, so that few decode checks run at once. */
   private readonly decoder: DecodeChecker;
+  /** The streams whose layout gap histogram has been set to zero (see `start`). */
+  private readonly gapsFromZero = new Set<string>();
   readonly generations: Counter<"stream" | "reason">;
   readonly handovers: Counter<"stream" | "result">;
   readonly layoutChanges: Counter<"stream" | "kind" | "run">;
@@ -334,7 +336,12 @@ export class PipelineManager {
           this.layoutChanges.inc({ stream: id, kind, run }, 0);
         }
       }
-      this.layoutGaps.zero({ stream: id });
+      // Once for each stream: its pipeline is made again after every stop, and a histogram set to zero
+      // again would wipe what it counted.
+      if (!this.gapsFromZero.has(id)) {
+        this.gapsFromZero.add(id);
+        this.layoutGaps.zero({ stream: id });
+      }
       this.takeovers.track(id);
       // Here and not with the stream's playlist for players outside the page, which there can be
       // before a pipeline: only a stream that had video can count a slate in its place.
