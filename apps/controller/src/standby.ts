@@ -1,25 +1,18 @@
-import type { PathAssignment, StandbyReaderStatus, StandbySource, StandbyView } from "@aceswarm/shared/api-types";
+import type { PathAssignment, StandbyView } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession } from "./acestream.ts";
 import { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
-import { lookupFails } from "./path-start-health.ts";
 import { nextRecovery } from "./recovery.ts";
 import type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
 import { StandbyEngine, type StandbyEngineDeps } from "./standby-engine.ts";
-import { bySource, learnFromReaders, openSessions, standbyViews } from "./standby-view.ts";
+import { STANDBY_MAX_FAILURES, StandbyPathRetries } from "./standby-path-retries.ts";
+import { StandbyReaderSync } from "./standby-reader-sync.ts";
+import { standbyViews } from "./standby-view.ts";
 
 export { DEFAULT_STANDBY_SETTINGS } from "./standby-deps.ts";
 export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
-
-/** Tries a standby gets (starting its engine, opening its session, warming up) before it goes. */
-const STANDBY_MAX_FAILURES = 3;
-/**
- * Standbys a path lost one after the other before it gets no new one until its status changes
- * (it goes down, or the stream moves): a path whose probes look fine can still block the stream.
- */
-const STANDBY_MAX_PATH_ROUNDS = 3;
 
 /**
  * A stream's hot standbys: on every other network path it may use (or the best `maxPaths` of
@@ -42,14 +35,8 @@ export class StreamStandbys {
   private readonly standbys = new Map<string, StandbyEngine>();
   /** Standbys that went and are not removed yet (some wait for their start to end). */
   private readonly leaving = new Set<StandbyEngine>();
-  /**
-   * Failed standbys per path, when the path may get a new one, why the last one failed, whether the
-   * path could not start streams since, and whether that already gave it a round (`forgetPathRetries`).
-   */
-  private readonly pathRetries = new Map<
-    string,
-    { failures: number; retryAt: number; reason: string; wasFailing?: boolean; revived?: boolean }
-  >();
+  /** The paths that lost their standbys, and when each may get a new one. */
+  private readonly pathRetries: StandbyPathRetries;
   /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
   private wanted = false;
   /** The work running in the background, and the standby each is for. */
@@ -63,25 +50,18 @@ export class StreamStandbys {
   private moves = 0;
   /** The candidates of the last check, best first, to pick the best standby for a failover. */
   private ranking: readonly string[] = [];
-  /** The path the stream played on at the last check: a move gives every path a new chance. */
-  private lastCurrent: string | null | undefined;
-  /** The favourite path of the last check: a new one gets a new chance. */
-  private lastFavourite: string | undefined;
   /** Whether the stream may use a path, as of the last check. */
   private usable: ((path: string) => boolean) | undefined;
-  /** The transcoder told when each standby last got data, on the last check. */
-  private readersSynced = false;
-  /**
-   * The sources the transcoder was last told to read; unknown at first, so that the first check
-   * also stops readers a previous run of the controller left.
-   */
-  private readerSources: string[] | undefined;
+  /** The transcoder's readers of the standby sessions. */
+  private readonly readers: StandbyReaderSync;
 
   constructor(deps: StreamStandbysDeps) {
     this.deps = deps;
     this.logger = deps.logger.child({ stream: deps.streamId, component: "standby" });
     this.gateway = new EnginePaths(deps.netgw);
     this.engineDeps = { ...deps, logger: this.logger, gateway: this.gateway };
+    this.pathRetries = new StandbyPathRetries(this.logger);
+    this.readers = new StandbyReaderSync({ ...deps, logger: this.logger }, this.standbys);
   }
 
   get settings(): StandbySettings {
@@ -100,14 +80,14 @@ export class StreamStandbys {
       this.usable = context.usable;
       this.dropUnneeded(context);
     }
-    await this.syncReaders();
+    await this.readers.sync();
     this.noteHot();
     // A stream that moved meanwhile (its start, from a standby that delivered first, while what
     // observes it ran a check) is on another path than the one `context` is for.
     if (!wanted || !context.known || moves !== this.moves) {
       return;
     }
-    this.forgetPathRetries(context);
+    this.pathRetries.forget(context);
     for (const standby of this.standbys.values()) {
       if (this.isHot(standby)) {
         standby.failures = 0;
@@ -142,13 +122,7 @@ export class StreamStandbys {
     if (this.standbys.size === 0) {
       return;
     }
-    const sessions = bySource(openSessions(this.standbys));
-    try {
-      const readers = await this.deps.transcoder.standbyStatus(this.deps.streamId);
-      learnFromReaders(sessions, readers ?? []);
-    } catch (error) {
-      this.logger.debug({ err: describeError(error) }, "could not reach the transcoder for the standbys");
-    }
+    await this.readers.refresh();
     this.noteHot();
   }
 
@@ -241,7 +215,9 @@ export class StreamStandbys {
    */
   restore(taken: TakenStandby, readersStopped = false): void {
     const { standby } = taken;
-    this.readersSynced &&= !readersStopped;
+    if (readersStopped) {
+      this.readers.stopped();
+    }
     standby.failedFailovers += 1;
     standby.blockedUntil = this.retryAfter(standby.failedFailovers);
     standby.lastDataAt = undefined;
@@ -295,7 +271,9 @@ export class StreamStandbys {
 
   /** The standbys, and the paths that wait for one while standbys are wanted (see `standbyViews`). */
   view(): StandbyView[] {
-    const waiting = this.wanted ? { retries: this.pathRetries, ranking: this.ranking, limit: this.limit() } : undefined;
+    const waiting = this.wanted
+      ? { retries: this.pathRetries.all, ranking: this.ranking, limit: this.limit() }
+      : undefined;
     return standbyViews(this.standbys, this.deps.settings.hotWithinMs, waiting);
   }
 
@@ -324,7 +302,7 @@ export class StreamStandbys {
   async teardown(): Promise<void> {
     this.dropAll("the stream stopped");
     await this.settle();
-    await this.syncReaders();
+    await this.readers.sync();
   }
 
   /**
@@ -457,7 +435,7 @@ export class StreamStandbys {
       !this.standbys.has(candidate) &&
       !this.takenPaths.has(candidate) &&
       candidate !== context.sparePath &&
-      now >= (this.pathRetries.get(candidate)?.retryAt ?? 0);
+      now >= this.pathRetries.retryAt(candidate);
     const full = this.standbys.size >= this.limit();
     const wanted = full ? [context.favourite].filter((path) => path !== undefined) : context.candidates;
     const path = wanted.find((candidate) => missing(candidate));
@@ -496,38 +474,6 @@ export class StreamStandbys {
           slots.release();
         }
       : false;
-  }
-
-  /**
-   * A path that went down, or a stream that moved, gives every path a new chance. So does making
-   * another path the favourite, for that path: a favourite that was left out for a while (down, or
-   * kept off while it can't start streams) is no new one when it is back.
-   *
-   * A path that could not start streams (`failing` or `known-only`, see `PathStartHealth`) after its standbys
-   * failed gets its next round at once when it can again, once: they may have failed for that. Not
-   * more, and not more rounds: one stream's content may not load there whatever the path's state
-   * says, and the standbys' own failures can change it.
-   */
-  private forgetPathRetries(context: StandbyContext): void {
-    if (context.favourite !== undefined && context.favourite !== this.lastFavourite) {
-      this.lastFavourite = context.favourite;
-      this.pathRetries.delete(context.favourite);
-    }
-    if (context.current !== this.lastCurrent) {
-      this.lastCurrent = context.current;
-      this.pathRetries.clear();
-      return;
-    }
-    for (const [path, retry] of this.pathRetries) {
-      if (!context.up(path)) {
-        this.pathRetries.delete(path);
-      } else if (lookupFails(context.startHealth?.(path) ?? "ok")) {
-        retry.wasFailing = true;
-      } else if (retry.wasFailing === true && retry.revived !== true) {
-        retry.revived = true;
-        retry.retryAt = 0;
-      }
-    }
   }
 
   private limit(): number {
@@ -588,21 +534,7 @@ export class StreamStandbys {
     if (!last) {
       return false;
     }
-    // The path gets a new standby later, after a longer wait each time, and none after a few rounds.
-    const previous = this.pathRetries.get(standby.path);
-    const failures = (previous?.failures ?? 0) + STANDBY_MAX_FAILURES;
-    const done = failures >= STANDBY_MAX_FAILURES * STANDBY_MAX_PATH_ROUNDS;
-    this.pathRetries.set(standby.path, {
-      failures,
-      retryAt: done ? Infinity : this.retryAfter(failures),
-      reason: shown,
-      // What `forgetPathRetries` saw of the path's state, and did for it.
-      wasFailing: previous?.wasFailing === true,
-      revived: previous?.revived === true,
-    });
-    if (done) {
-      this.logger.warn({ path: standby.path }, "no new standby on the path until it goes down or the stream moves");
-    }
+    this.pathRetries.lost(standby.path, shown, (failures) => this.retryAfter(failures));
     this.drop(standby, why);
     return true;
   }
@@ -642,32 +574,6 @@ export class StreamStandbys {
     }
   }
 
-  // ---- transcoder -----------------------------------------------------------------------------
-
-  /** Has the transcoder read every open standby session, and learns when each one last brought data. */
-  private async syncReaders(): Promise<void> {
-    const open = openSessions(this.standbys);
-    const sessions = bySource(open);
-    // With its stat URL, only data that comes while its live edge moves counts.
-    const stats: StandbySource[] = open.map(({ session }) => ({ source: session.playbackUrl, stat: session.statUrl }));
-    const sources = sessions.keys().toArray();
-    this.readersSynced = false;
-    if (sources.length === 0 && this.readerSources?.length === 0) {
-      return;
-    }
-    let status: StandbyReaderStatus[] | undefined;
-    try {
-      status = await this.deps.transcoder.setStandbys(this.deps.streamId, stats);
-    } catch (error) {
-      this.logger.debug({ err: describeError(error) }, "could not reach the transcoder for the standbys");
-      return;
-    }
-    this.readersSynced = status !== undefined;
-    // A transcoder that reads standbys only for a stream with a pipeline reads nothing without one.
-    this.readerSources = status === undefined ? [] : sources;
-    learnFromReaders(sessions, status ?? []);
-  }
-
   // ---- helpers --------------------------------------------------------------------------------
 
   /** Notes since when each standby is hot without a break, as of this check. */
@@ -698,7 +604,7 @@ export class StreamStandbys {
       (standby.lastDataAt ?? 0) >= freshAfter &&
       eligible(standby.path) &&
       (!forStart || this.rank(standby.path) === best || standby.isStable(this.deps.settings));
-    return this.readersSynced ? this.ready().find((standby) => this.isHot(standby) && fits(standby)) : undefined;
+    return this.readers.synced ? this.ready().find((standby) => this.isHot(standby) && fits(standby)) : undefined;
   }
 
   /** The rank of the best path `eligible` accepts that has a standby, ready or not. */

@@ -10,14 +10,14 @@ import type {
 } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
-import { DIRECT_PATH_ID, isPathAllowed, wireguardPathId, type NetworkPolicy } from "@aceswarm/shared/network-policy";
+import { isPathAllowed, type NetworkPolicy } from "@aceswarm/shared/network-policy";
 import type { AcestreamClient } from "./acestream.ts";
 import type { NetgwClient, TranscoderClient } from "./clients.ts";
 import type { KeptEngine } from "./engine-places.ts";
 import type { EngineManager } from "./engines.ts";
-import { Mutex } from "./json-file.ts";
 import { PathCanary, playingStreams } from "./path-canary.ts";
 import type { ControllerMetrics } from "./metrics.ts";
+import { NetworkChanges } from "./network-changes.ts";
 import type { NetworkPolicyStore } from "./network-policy-store.ts";
 import { waitAtMost } from "./playback.ts";
 import { SessionOpens } from "./session-opens.ts";
@@ -31,21 +31,7 @@ import { StreamSupervisor, type SupervisorSettings } from "./supervisor.ts";
 import type { Viewers } from "./viewers.ts";
 import type { WireguardStore } from "./wireguard-store.ts";
 
-/** A change the network policy does not allow, such as WireGuard only without any profile. */
-export class NetworkPolicyError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "NetworkPolicyError";
-  }
-}
-
-/** A favourite path that is neither the direct path nor a WireGuard profile's. */
-export class UnknownPathError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "UnknownPathError";
-  }
-}
+export { NetworkPolicyError, UnknownPathError } from "./network-changes.ts";
 
 export interface OrchestratorDeps {
   store: StreamStore;
@@ -101,8 +87,8 @@ export class Orchestrator {
   private readonly startedAt = new Map<string, number>();
   /** Set once every stored stream has a supervisor; until then the list of engine paths is incomplete. */
   private launched = false;
-  /** Serializes policy and profile changes, so "WireGuard only needs a profile" always holds. */
-  private readonly networkChanges = new Mutex();
+  /** Changes to the settings, the network policy and the WireGuard profiles. */
+  private readonly network: NetworkChanges;
   /**
    * Streams moving off the direct path when WireGuard only is turned on, or off a shared engine
    * when sharing is turned off, at most two at a time: each move starts an engine, and N at once
@@ -128,6 +114,11 @@ export class Orchestrator {
     this.standbyStarts = new MoveSlots(deps.standbyStartsMax ?? 10);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
+    this.network = new NetworkChanges({
+      ...deps,
+      logger: this.logger,
+      reloadGateway: async () => this.reloadGateway(),
+    });
     this.opens = new SessionOpens({
       metrics: deps.metrics.pathStarts,
       // As the gateway takes them: an engine it would refuse reaches nothing.
@@ -265,41 +256,9 @@ export class Orchestrator {
     return this.deps.settingsStore.get();
   }
 
-  /**
-   * Changes settings. Turning engine sharing on or off takes effect on every stream's next check:
-   * each one moves to the kind of engine the setting asks for without losing its picture. Turning
-   * hot standby on or off starts or removes every stream's standbys on its next check. A favourite
-   * path has to be the direct path or a WireGuard profile's; it may be down, or off: streams move
-   * to it once they may and it is stable (see `StreamFailover.moveToFavourite`).
-   */
+  /** Changes settings (see `NetworkChanges.updateSettings`). */
   async updateSettings(patch: Partial<Settings>): Promise<Settings> {
-    const favourite = patch.favouritePath;
-    if (favourite === undefined || favourite === null || favourite === DIRECT_PATH_ID) {
-      return this.saveSettings(patch);
-    }
-    // With the profile changes: a profile removed meanwhile would leave its path the favourite.
-    return this.networkChanges.run(async () => {
-      const profiles = await this.deps.wireguard.list();
-      if (profiles.every((profile) => wireguardPathId(profile.name) !== favourite)) {
-        throw new UnknownPathError(`There is no network path "${favourite}".`);
-      }
-      return this.saveSettings(patch);
-    });
-  }
-
-  private async saveSettings(patch: Partial<Settings>): Promise<Settings> {
-    const before = this.deps.settingsStore.get();
-    const after = await this.deps.settingsStore.update(patch);
-    if (after.sharedEngines !== before.sharedEngines) {
-      this.logger.info({ sharedEngines: after.sharedEngines }, "engine sharing changed");
-    }
-    if (after.hotStandby !== before.hotStandby) {
-      this.logger.info({ hotStandby: after.hotStandby }, "hot standby changed");
-    }
-    if (after.favouritePath !== before.favouritePath) {
-      this.logger.info({ favouritePath: after.favouritePath }, "favourite path changed");
-    }
-    return after;
+    return this.network.updateSettings(patch);
   }
 
   /** A player reported the stream it shows full screen (`null` once it closed). */
@@ -346,30 +305,9 @@ export class Orchestrator {
     return this.deps.policy.get();
   }
 
-  /**
-   * Turns WireGuard only on or off. Turning it on needs at least one profile. The gateway reloads
-   * the policy right away and cuts engines off the direct path; their supervisors then move them.
-   */
+  /** Turns WireGuard only on or off (see `NetworkChanges.setNetworkPolicy`). */
   async setNetworkPolicy(policy: NetworkPolicy): Promise<NetworkPolicy> {
-    return this.networkChanges.run(async () => {
-      const changed = policy.wireguardOnly !== this.deps.policy.get().wireguardOnly;
-      // A file that could not be read is written again even with the same value, so the gateway
-      // stops reporting it. Writing "on" always needs a profile.
-      const save = changed || this.deps.policy.needsSave;
-      if (save && policy.wireguardOnly) {
-        const profiles = await this.deps.wireguard.list();
-        if (profiles.length === 0) {
-          throw new NetworkPolicyError("Add a WireGuard profile before turning on WireGuard only.");
-        }
-      }
-      if (save) {
-        await this.deps.policy.save(policy);
-        this.logger.info({ wireguardOnly: policy.wireguardOnly }, "network policy saved");
-      }
-      // Also when nothing changed: saving the same value again retries a reload that failed.
-      await this.reloadGateway();
-      return this.deps.policy.get();
-    });
+    return this.network.setNetworkPolicy(policy);
   }
 
   getStream(id: string): StreamView | undefined {
@@ -461,39 +399,14 @@ export class Orchestrator {
     return this.deps.wireguard.list();
   }
 
+  /** Saves a WireGuard profile, and has the gateway load it (see `NetworkChanges.saveProfile`). */
   async saveProfile(name: string, text: string): Promise<WireguardProfileView> {
-    return this.networkChanges.run(async () => {
-      const profile = await this.deps.wireguard.save(name, text);
-      await this.reloadGateway();
-      return profile;
-    });
+    return this.network.saveProfile(name, text);
   }
 
-  /** Removes a profile. While WireGuard only is on, the last one stays: streams would have no path. */
+  /** Removes a profile, unless it is the last one while WireGuard only is on (see `NetworkChanges.removeProfile`). */
   async removeProfile(name: string): Promise<boolean> {
-    return this.networkChanges.run(async () => {
-      if (this.deps.policy.get().wireguardOnly) {
-        const profiles = await this.deps.wireguard.list();
-        if (profiles.length === 1 && profiles[0]?.name === name) {
-          throw new NetworkPolicyError(
-            "WireGuard only is on, so the last profile can't be removed. Turn WireGuard only off first.",
-          );
-        }
-      }
-      const removed = await this.deps.wireguard.remove(name);
-      if (removed) {
-        try {
-          if (this.deps.settingsStore.get().favouritePath === wireguardPathId(name)) {
-            // Its path is gone with it: a profile added under the same name later is another VPN.
-            await this.saveSettings({ favouritePath: null });
-          }
-        } finally {
-          // Also when the settings could not be saved: the gateway still runs the profile's tunnel.
-          await this.reloadGateway();
-        }
-      }
-      return removed;
-    });
+    return this.network.removeProfile(name);
   }
 
   pathLoad(): Map<string, number> {
