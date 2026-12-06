@@ -3,10 +3,11 @@ import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession, EngineStats } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
-import { duration, evaluateHealth, type Health } from "./health.ts";
+import { evaluateHealth } from "./health.ts";
 import { sleep } from "./playback.ts";
 import { leaveDisallowedPath } from "./policy-move.ts";
-import { nextRecovery, type RecoveryAction, type RecoveryPolicy, type RecoveryState } from "./recovery.ts";
+import { nextRecovery, type RecoveryPolicy } from "./recovery.ts";
+import { RecoveryLadder } from "./recovery-ladder.ts";
 import { RecoverySteps } from "./recovery-steps.ts";
 import { SourceWait } from "./source-wait.ts";
 import { StepLoop } from "./step-loop.ts";
@@ -23,7 +24,7 @@ export type { SupervisorDeps, SupervisorSettings } from "./supervisor-deps.ts";
 /**
  * Keeps one stream alive: owns its engine (or its place on its path's shared engine), playback
  * session, transcoder pipeline and network path, polls their health and walks the recovery ladder
- * when video stops.
+ * when video stops (see `RecoveryLadder`).
  */
 export class StreamSupervisor {
   /** Its config, with what it learned about the stream saved in the store. */
@@ -45,10 +46,8 @@ export class StreamSupervisor {
   private state: StreamState = "starting";
   private stateSince: number;
   private message: string | null = null;
-  private recovery: RecoveryState = { failures: 0, lastActionAt: undefined };
   /** The paths this stream may use, and its history on them. */
   private readonly paths: StreamPaths;
-  private lastSwitchAt = 0;
   /** The recovery steps it took, and which of them brought video back. */
   private readonly steps: RecoverySteps;
   private forceRestart = false;
@@ -57,6 +56,8 @@ export class StreamSupervisor {
   private bootstrapped = false;
   /** Its hot standbys on the other paths, and failing over to them. */
   private readonly failover: StreamFailover;
+  /** What it does when video stops, and on a restart by hand. */
+  private readonly ladder: RecoveryLadder;
 
   /** Runs its steps, and keeps what the stream shows up to date while one takes long. */
   private readonly loop: StepLoop;
@@ -100,6 +101,28 @@ export class StreamSupervisor {
       commit: async (moved, path, switchingPath = true) => this.commitMove(moved, path, switchingPath),
       openSession: async (engine) => this.record.openSession(engine, "standby"),
       openStream: async (engine) => this.record.openSession(engine, "stream"),
+    });
+    this.ladder = new RecoveryLadder({
+      deps,
+      logger: this.logger,
+      now: this.now,
+      sleep: this.sleep,
+      policy: this.policy,
+      record: this.record,
+      paths: this.paths,
+      engines: this.engines,
+      failover: this.failover,
+      steps: this.steps,
+      sourceWait: this.sourceWait,
+      setState: this.setState,
+      sharing: () => this.sharing,
+      playing: () => this.playing(),
+      restarted: (engine) => {
+        this.engine = engine;
+      },
+      startPlayback: async (engine) => this.startPlayback(engine),
+      stopSession: async () => this.stopSessionQuietly(),
+      commit: async (moved, target, switchingPath) => this.commitMove(moved, target, switchingPath),
     });
   }
 
@@ -200,7 +223,7 @@ export class StreamSupervisor {
     }
     if (this.forceRestart) {
       this.forceRestart = false;
-      await this.restartByHand(this.engine);
+      await this.ladder.restartByHand(this.engine);
       return;
     }
     if (this.engine.sharedPath === null && !this.engines.gateway.has(this.engine.ip)) {
@@ -249,7 +272,7 @@ export class StreamSupervisor {
     if (health.healthy) {
       await this.onVideo(engine);
     } else if (health.state !== "starting" && health.state !== "buffering") {
-      await this.recover(health);
+      await this.ladder.recover(health);
     } else if (!(await this.failover.startFromStandby())) {
       this.setState(this.sourceWait.state(health.state), this.sourceWait.starting(health.reason));
     }
@@ -261,29 +284,15 @@ export class StreamSupervisor {
       return;
     }
     await this.engines.played(engine, this.sharing);
-    if (this.recovery.failures > 0) {
-      this.logger.info({ failures: this.recovery.failures, sourceStale: this.sourceWait.waiting }, "stream recovered");
+    if (this.ladder.recovery.failures > 0) {
+      const { failures } = this.ladder.recovery;
+      this.logger.info({ failures, sourceStale: this.sourceWait.waiting }, "stream recovered");
     }
-    this.recovery = { failures: 0, lastActionAt: undefined };
+    this.ladder.recovery = { failures: 0, lastActionAt: undefined };
     this.sourceWait.end();
     this.steps.played();
     this.setState("playing", null);
     await this.failover.moveToFavourite();
-  }
-
-  /**
-   * The user asked for a restart. A stream's own engine restarts. On a shared engine, the stream's
-   * session restarts now and the engine is replaced in the background: this stream and every other
-   * one on it then move over without losing their picture.
-   */
-  private async restartByHand(engine: EngineHandle): Promise<void> {
-    if (engine.sharedPath !== null) {
-      this.deps.shared?.restart(engine);
-    }
-    // Someone stepped in: it acts now, and the ladder's waits start over from this step.
-    this.recovery = { failures: 0, lastActionAt: undefined };
-    await this.runAction("restart-engine", "manual restart", this.state !== "playing");
-    this.sourceWait.byHand(this.recovery);
   }
 
   /**
@@ -297,8 +306,8 @@ export class StreamSupervisor {
     }
     this.forceRestart = false;
     this.logger.info("manual restart; the stream has no session, starting it now");
-    this.recovery = { failures: 0, lastActionAt: undefined };
-    this.sourceWait.byHand(this.recovery);
+    this.ladder.recovery = { failures: 0, lastActionAt: undefined };
+    this.sourceWait.byHand(this.ladder.recovery);
   }
 
   private readonly setState = (state: StreamState, message: string | null): void => {
@@ -317,8 +326,8 @@ export class StreamSupervisor {
 
   /** Starts the stream's engine and session. Returns true once the stream started. */
   private async bootstrap(): Promise<boolean> {
-    if (this.recovery.lastActionAt !== undefined) {
-      const { notBefore } = nextRecovery(this.recovery, this.sourceWait.waits(this.policy), false);
+    if (this.ladder.recovery.lastActionAt !== undefined) {
+      const { notBefore } = nextRecovery(this.ladder.recovery, this.sourceWait.waits(this.policy), false);
       if (this.now() < notBefore) {
         return false;
       }
@@ -342,7 +351,7 @@ export class StreamSupervisor {
       await this.startPlayback(this.engine);
       return true;
     } catch (error) {
-      this.recovery = { failures: this.recovery.failures + 1, lastActionAt: this.now() };
+      this.ladder.recovery = { failures: this.ladder.recovery.failures + 1, lastActionAt: this.now() };
       this.setState(this.sourceWait.state("error"), describeError(error));
       this.logger.warn({ err: error }, "could not start stream");
       return false;
@@ -383,7 +392,7 @@ export class StreamSupervisor {
       policy: this.policy,
       now: this.now(),
       logger: this.logger,
-      move: async () => this.moveTo(engine, path, { switchingPath: false, handover: this.state === "playing" }),
+      move: async () => this.ladder.moveTo(engine, path, { switchingPath: false, handover: this.state === "playing" }),
     });
   }
 
@@ -416,88 +425,17 @@ export class StreamSupervisor {
 
   /** It is on a path the policy turned off (see `leaveDisallowedPath`). */
   private async leaveDisallowedPath(engine: EngineHandle): Promise<void> {
-    this.recovery = await leaveDisallowedPath({
+    this.ladder.recovery = await leaveDisallowedPath({
       paths: this.paths,
       from: this.stream.path,
-      recovery: this.recovery,
+      recovery: this.ladder.recovery,
       policy: this.policy,
       slots: this.deps.policyMoves,
       now: this.now,
       logger: this.logger,
       setState: this.setState,
-      switchPath: async () => this.switchPath(engine, "the stream may not use its path"),
+      switchPath: async () => this.ladder.switchPath(engine, "the stream may not use its path"),
     });
-  }
-
-  private canSwitchPath(): boolean {
-    return this.paths.canSwitch(this.stream.path, this.now() - this.lastSwitchAt, this.deps.settings.pathMinDwellMs);
-  }
-
-  /**
-   * Walks the recovery ladder. With a stale source (its broadcast sends nothing new, see
-   * `evaluateHealth`), the transcoder already stopped reading it and publishes none of it, and the
-   * steps wait longer: each new session or engine is a try to find the broadcast moving again,
-   * which only it coming back can make work. A hot standby still takes over, since a standby only
-   * counts as hot while its own live edge moves: the broadcast is fine there.
-   *
-   * With a lagging engine the broadcast is there: a wait for it is over, and the ladder goes on
-   * from where it was when the wait began, or after a restart by hand since (see `SourceWait.back`).
-   * For a stream that played until the wait, the engine is replaced now, not when the wait's next
-   * try was due. Should the next engines lag too, the ladder's usual waits, which double, keep
-   * them from going back to back.
-   */
-  private async recover(health: Health): Promise<void> {
-    let { reason } = health;
-    if (health.state === "stale-source") {
-      this.sourceWait.begin(reason, this.pipeline?.liveEdge, this.recovery);
-    } else if (health.lagging === true) {
-      this.recovery = this.sourceWait.back(this.pipeline?.liveEdge) ?? this.recovery;
-    }
-    const waiting = this.sourceWait.waiting;
-    // A hot standby takes over at once, before the ladder: it already pulls the stream.
-    if (this.failover.hasHot()) {
-      if (!waiting) {
-        this.reportToSharedEngine({ wantsRestart: false });
-      }
-      await this.failover.failOver(`${reason}; failing over to a standby`);
-      return;
-    }
-    // Either kind of stale source wants a new engine: the one it has keeps what it serves.
-    const freshEngine = waiting || health.lagging === true;
-    const decision = nextRecovery(this.recovery, this.sourceWait.waits(this.policy), this.canSwitchPath(), freshEngine);
-    const wait = this.sourceWait.until(decision.notBefore, this.now(), this.pipeline?.liveEdge);
-    if (wait > 0) {
-      this.setState(this.sourceWait.state("stalled"), `${reason}; ${this.sourceWait.next} in ${duration(wait)}`);
-      return;
-    }
-    // A broadcast that stopped is not the shared engine's fault: the other streams on it play on.
-    if (!waiting && this.reportToSharedEngine({ wantsRestart: decision.action === "restart-engine" })) {
-      reason += "; replacing the shared engine";
-    }
-    // A dead path cannot be fixed by restarting things locally: leave it, without waiting for the
-    // ladder to reach a path switch. The delay above still applies, so a move that keeps failing
-    // doesn't create and remove an engine on every tick.
-    if (this.paths.isDown(this.stream.path) && this.canSwitchPath()) {
-      await this.runAction("switch-path", `${reason}; path ${this.stream.path ?? "?"} is down`);
-      return;
-    }
-    await this.runAction(decision.action, reason);
-  }
-
-  /**
-   * On a shared engine, other streams play from the same engine: the shared engines decide whether
-   * it restarts. A path that is down says nothing about the engine: the stream leaves the path
-   * instead. Nor is one replaced on a path that can't start streams (`avoided`): a new engine
-   * could load nothing there, and its streams would all go. Returns true when it is being replaced.
-   */
-  private reportToSharedEngine(report: { wantsRestart: boolean }): boolean {
-    const path = this.stream.path;
-    return (
-      this.engine !== undefined &&
-      !this.paths.isDown(path) &&
-      !this.paths.avoided(path) &&
-      this.engines.reportFailure(this.engine, { watched: (this.deps.viewers?.() ?? 0) > 0, ...report })
-    );
   }
 
   /** The stream plays from the engine it moved to, on `target`. */
@@ -514,112 +452,10 @@ export class StreamSupervisor {
     this.attemptStartedAt = this.now();
     await this.record.persistPath(target);
     if (switchingPath) {
-      this.lastSwitchAt = this.now();
+      this.ladder.lastSwitchAt = this.now();
       this.deps.metrics.pathSwitches.inc({ stream: this.stream.id, from, to: target });
     }
     this.logger.info({ from, to: target, engine: moved.engine.name }, "stream moved to another engine");
-  }
-
-  /** Takes a step of the ladder; one without `credit` is only an attempt (see `RecoverySteps.take`). */
-  private async runAction(action: RecoveryAction, reason: string, credit = true): Promise<void> {
-    const engine = this.engine;
-    if (engine === undefined) {
-      return;
-    }
-    this.recovery = { failures: this.recovery.failures + 1, lastActionAt: this.now() };
-    this.logger.warn({ action, reason, failures: this.recovery.failures }, "recovering stream");
-    this.setState(this.sourceWait.state("recovering"), `${reason}; ${action.replace("-", " ")}`);
-    try {
-      await this.steps.take(action, async () => this.runStep(action, engine, reason), credit);
-    } catch (error) {
-      this.setState(this.sourceWait.state("stalled"), `${action.replace("-", " ")} failed: ${describeError(error)}`);
-      this.logger.warn({ err: error, action }, "recovery action failed");
-    }
-  }
-
-  private async runStep(action: RecoveryAction, engine: EngineHandle, reason: string): Promise<void> {
-    if (action === "restart-pipeline") {
-      await this.stopSessionQuietly();
-      await this.startPlayback(engine);
-    } else if (action === "restart-engine") {
-      await this.runRestartInPlace(engine, reason);
-    } else {
-      await this.switchPath(engine, reason);
-    }
-  }
-
-  /**
-   * Moves the stream to another network path, make-before-break: a second engine starts on the
-   * new path (or the path's shared engine is used) and the transcoder only cuts over once it
-   * delivers video, then the old engine goes.
-   */
-  private async switchPath(engine: EngineHandle, reason: string): Promise<void> {
-    const from = this.stream.path ?? "none";
-    const target = this.paths.switchTarget(from);
-    // A standby already pulls the stream there: a hot one anywhere, or else the one on the target.
-    const standby = await this.failover.takeForMove(target);
-    if (standby !== undefined) {
-      await this.failover.moveTo(engine, standby, "moving to the standby");
-      return;
-    }
-    if (target === undefined && !this.paths.allowed(from)) {
-      // Restarting in place would put the engine back on a path it may not use.
-      throw new Error("no path it may use is up");
-    }
-    if (target === undefined) {
-      this.logger.info({ path: from }, "no better path; restarting engine instead");
-      await this.runRestartInPlace(engine, reason);
-      return;
-    }
-    this.setState(this.sourceWait.state("switching"), `moving from ${from} to ${target}`);
-    await this.moveTo(engine, target, { switchingPath: true, handover: true });
-  }
-
-  /**
-   * Moves the stream from `engine` to another one on `target`: a new engine of its own, or the
-   * path's shared engine while sharing is on. With `handover`, the transcoder keeps the current
-   * picture until the new engine delivers video, and the move fails (leaving the stream where it
-   * was) if it doesn't.
-   */
-  private async moveTo(
-    engine: EngineHandle,
-    target: string,
-    options: { switchingPath: boolean; handover: boolean },
-  ): Promise<void> {
-    const { handoverTimeoutMs: timeoutMs, tickMs: pollMs } = this.deps.settings;
-    await this.engines.move({
-      from: engine,
-      session: this.session,
-      target,
-      shared: this.sharing,
-      handover: options.handover
-        ? { timeoutMs, pollMs, now: this.now, sleep: this.sleep, starting: this.steps.handingOver }
-        : undefined,
-      openSession: async (engine) => this.record.openSession(engine, "move"),
-      commit: async (moved) => this.commitMove(moved, target, options.switchingPath),
-    });
-  }
-
-  private async runRestartInPlace(engine: EngineHandle, reason: string): Promise<void> {
-    await this.stopSessionQuietly();
-    if (engine.sharedPath !== null) {
-      // Other streams play from it: only this stream's session restarts. The shared engines
-      // replace the engine itself when their rules say so (see `recover`).
-      await this.startPlayback(engine);
-      return;
-    }
-    // Its own path, unless the policy turned that off (a manual restart right after WireGuard only
-    // was turned on, say): then the path a start attempt would get.
-    const last = this.stream.path;
-    const path = last === null || this.paths.allowed(last) ? last : (this.paths.forStart(last) ?? null);
-    const restarted = await this.engines.restartOwn(engine, reason, async (starting) =>
-      this.record.applyPath(starting, path),
-    );
-    this.engine = restarted;
-    if (!this.engines.gateway.has(restarted.ip)) {
-      await this.record.applyPath(restarted, path);
-    }
-    await this.startPlayback(restarted);
   }
 
   /**
