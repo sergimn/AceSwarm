@@ -1,6 +1,8 @@
-# <img src="apps/ui/public/favicon.svg" alt="" width="40" height="40" align="top"> Ace Swarm
+# <img src="apps/ui/public/favicon.svg" alt="Ace Swarm logo" width="40" height="40" align="top"> Ace Swarm
 
 [![E2E](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml?query=branch%3Amain)
+[![Renovate enabled](https://img.shields.io/badge/renovate-enabled-brightgreen?logo=renovatebot)](https://github.com/sergimn/AceSwarm/pulls?q=is%3Apr+author%3Aapp%2Frenovate)
+[![Last commit](https://img.shields.io/github/last-commit/sergimn/AceSwarm/main)](https://github.com/sergimn/AceSwarm/commits/main)
 
 Ace Swarm collects your Acestream streams in one place. You watch them in a browser that works with a TV remote. It keeps them playing and shows how healthy each one is.
 
