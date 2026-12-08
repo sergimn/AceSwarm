@@ -4,7 +4,6 @@ import type { ContainerRuntime } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import { Registry } from "@prometheus-io/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { loadConfig } from "../src/config.ts";
 import { DockerClient, runtimeOf } from "../src/docker.ts";
 import {
   EnginesNetworkCheck,
@@ -129,10 +128,6 @@ test("the setting is read the way Compose reads the network's internal flag", ()
   for (const value of ["", "false", "False", "no", "n", "off", "0"]) {
     expect(parseInternal(value), value).toBe(false);
   }
-  // An older compose.yaml doesn't pass it: then it isn't known.
-  expect(loadConfig({}).ENGINES_NETWORK_INTERNAL).toBeUndefined();
-  expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "true" }).ENGINES_NETWORK_INTERNAL).toBe(true);
-  expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "false" }).ENGINES_NETWORK_INTERNAL).toBe(false);
 });
 
 test("Docker wants a normal engines network and Podman an internal one", () => {

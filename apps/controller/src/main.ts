@@ -120,8 +120,8 @@ const sharedEngines = new SharedEngines({
     idleTimeoutMs: 120_000,
   },
 });
-// A wrong ACESWARM_ENGINES_INTERNAL for the container runtime: streams don't start, and the log,
-// the UI and the metrics say why.
+// A wrong ACESWARM_ENGINES_INTERNAL for the container runtime can keep streams from starting: the
+// log, the UI and the metrics say so.
 const enginesNetwork = new EnginesNetworkCheck({
   runtime: async () => docker.runtime(),
   internal: config.ENGINES_NETWORK_INTERNAL,

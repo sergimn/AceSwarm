@@ -17,6 +17,7 @@ import { Player } from "./player.ts";
 import { effectivePreviewMode, loadPreviewChoice, savePreviewChoice } from "./preview-mode.ts";
 import { PreviewManager } from "./previews.ts";
 import { SettingsDialog } from "./settings-dialog.ts";
+import { setupProblemTitle } from "./setup-problem.ts";
 import { WatchReporter } from "./watch.ts";
 
 const MAX_PREVIEWS = 12;
@@ -55,7 +56,7 @@ class App {
   private readonly summary = element("#summary");
   private readonly connection = element("#connection");
   private readonly empty = element("#empty");
-  /** What is wrong with how the stack was set up, so that no stream starts. */
+  /** What is wrong with how the stack was set up, which can keep streams from starting. */
   private readonly setupProblem = element("#setup-problem");
   private readonly setupProblemTitle = element("#setup-problem-title");
   private readonly setupProblemText = element("#setup-problem-text");
@@ -127,14 +128,10 @@ class App {
   }
 
   /** What keeps streams from starting, above them; the controller says what to do about it. */
-  private showSetupProblem({ runtime, problem }: Snapshot["enginesNetwork"]): void {
-    this.setupProblem.hidden = problem === null;
-    const title =
-      runtime === null
-        ? "The engines network setting is wrong"
-        : `The engines network setting doesn't suit ${runtime === "podman" ? "Podman" : "Docker"}`;
-    setText(this.setupProblemTitle, problem === null ? "" : title);
-    setText(this.setupProblemText, problem ?? "");
+  private showSetupProblem(view: Snapshot["enginesNetwork"]): void {
+    this.setupProblem.hidden = view.problem === null;
+    setText(this.setupProblemTitle, setupProblemTitle(view));
+    setText(this.setupProblemText, view.problem ?? "");
   }
 
   /** Plays the tiles' live previews, or shows their thumbnails only. */

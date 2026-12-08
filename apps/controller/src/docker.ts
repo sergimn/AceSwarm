@@ -69,7 +69,7 @@ export interface ContainerSpec {
 
 /**
  * Minimal Docker Engine API client. It talks to a docker-socket-proxy over TCP, which only allows
- * the container, image and network endpoints the controller needs.
+ * the container, image and version endpoints the controller needs.
  */
 export class DockerClient {
   private readonly baseUrl: string;

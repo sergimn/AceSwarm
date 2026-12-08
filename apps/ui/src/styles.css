@@ -447,7 +447,7 @@ a {
   color: var(--red);
 }
 
-/* A setup problem that keeps every stream from starting, such as a wrong engines network. */
+/* A setup problem that can keep streams from starting, such as a wrong engines network. */
 .setup-problem {
   max-width: 48em;
   padding: 16px 20px;

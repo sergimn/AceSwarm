@@ -205,3 +205,12 @@ describe("tile previews", () => {
     }
   });
 });
+
+describe("engines network setting", () => {
+  it("is read from what compose.yaml passes, and unknown when an older one passes nothing", () => {
+    expect(loadConfig({}).ENGINES_NETWORK_INTERNAL).toBeUndefined();
+    expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "true" }).ENGINES_NETWORK_INTERNAL).toBe(true);
+    expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "yes" }).ENGINES_NETWORK_INTERNAL).toBe(true);
+    expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "false" }).ENGINES_NETWORK_INTERNAL).toBe(false);
+  });
+});

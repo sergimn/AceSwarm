@@ -4,8 +4,11 @@ import { Gauge, type Registry } from "@prometheus-io/client";
 
 /** How often the Docker API is asked again while it doesn't answer, as while the socket proxy starts. */
 export const RUNTIME_RETRY_MS = 10_000;
-/** After this many failed asks in a row (a minute), the log says the setting isn't checked yet. */
-export const RUNTIME_FAILURES_TO_WARN = 6;
+/**
+ * After this many failed asks in a row (the first, then one every 10 s for a minute), the log says
+ * the setting is not checked yet.
+ */
+export const RUNTIME_FAILURES_TO_WARN = 7;
 /** How often a wrong setting is logged again: it stays wrong until the stack restarts with another. */
 export const PROBLEM_LOG_MS = 600_000;
 
@@ -81,7 +84,8 @@ export class EnginesNetworkCheck {
         help:
           "1 when ACESWARM_ENGINES_INTERNAL doesn't suit the container runtime (true on Docker, false on " +
           "Podman), which keeps streams from starting (on Podman, where it masquerades engine traffic); 0 " +
-          "when it suits. None until the Docker API said which runtime it is",
+          "when it suits. None until the Docker API said which runtime it is, nor when it is neither Docker's nor " +
+          "Podman's, or compose.yaml doesn't pass the controller the setting: then it isn't checked",
         labelNames: ["runtime", "internal"],
         registers: [deps.registry],
         collect: () => {

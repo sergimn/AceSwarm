@@ -242,8 +242,8 @@ export type ContainerRuntime = "docker" | "podman";
 
 /**
  * Whether the engines network suits the container runtime: Docker needs a normal one, Podman an
- * internal one (ACESWARM_ENGINES_INTERNAL in `.env`). With the wrong one the gateway gets no
- * engine traffic it can forward, and streams don't start.
+ * internal one (ACESWARM_ENGINES_INTERNAL in `.env`). The wrong one can keep the gateway from
+ * getting engine traffic it can forward, and streams from starting.
  */
 export interface EnginesNetworkView {
   /** The runtime; null until its API answered, or when the answer names neither. */

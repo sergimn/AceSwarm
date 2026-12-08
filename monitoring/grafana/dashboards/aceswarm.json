@@ -2987,7 +2987,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether ACESWARM_ENGINES_INTERNAL in .env suits the container runtime: false on Docker, true on Podman. The wrong value can keep the network gateway from getting engine traffic it can forward, and streams from starting (always on Docker, and on Podman where it masquerades engine traffic): set it, then run docker compose down and docker compose up -d. The UI and the controller's log say the same. The controller asks the Docker API which runtime it is when it starts (aceswarm_engines_network_setting_wrong); \"Not known\" until it answered.",
+      "description": "Whether ACESWARM_ENGINES_INTERNAL in .env suits the container runtime: false on Docker, true on Podman. The wrong value can keep the network gateway from getting engine traffic it can forward, and streams from starting (always on Docker, and on Podman where it masquerades engine traffic): set it, then run docker compose down and docker compose up -d. The UI and the controller's log say the same. The controller asks the Docker API which runtime it is when it starts (aceswarm_engines_network_setting_wrong); \"Not known\" until it answered, and when the setting isn't checked: an API that is neither Docker's nor Podman's, or a compose.yaml that doesn't pass the controller the setting (one from before the check).",
       "gridPos": {
         "h": 8,
         "w": 4,
