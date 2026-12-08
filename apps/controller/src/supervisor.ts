@@ -17,7 +17,7 @@ import { StreamPaths } from "./stream-paths.ts";
 import { StreamRecord } from "./stream-record.ts";
 import { streamView } from "./stream-view.ts";
 import type { StreamConfig } from "./stream-store.ts";
-import type { SupervisorDeps } from "./supervisor-deps.ts";
+import { IN_FULL_AFTER_RESTART_MS, type SupervisorDeps } from "./supervisor-deps.ts";
 
 export type { SupervisorDeps, SupervisorSettings } from "./supervisor-deps.ts";
 
@@ -54,6 +54,8 @@ export class StreamSupervisor {
   /** Its own engines (with their gateway paths) or its place on a shared engine, and its standbys. */
   readonly engines: StreamEngines;
   private bootstrapped = false;
+  /** Until when it runs in full whatever the mode says (see `keepsOwnEngine`). */
+  private inFullUntil = 0;
   /** Its hot standbys on the other paths, and failing over to them. */
   private readonly failover: StreamFailover;
   /** What it does when video stops, and on a restart by hand. */
@@ -92,7 +94,7 @@ export class StreamSupervisor {
       logger: this.logger,
       now: this.now,
       sleep: this.sleep,
-      enabled: () => deps.hotStandby?.() === true,
+      enabled: () => deps.hotStandby?.() === true || this.now() < this.inFullUntil,
       sharing: () => this.sharing,
       playing: () => this.playing(),
       sourceStale: () => this.sourceWait.waiting,
@@ -203,9 +205,27 @@ export class StreamSupervisor {
     return streamView(this.stream, this.deps.viewers?.() ?? 0, live);
   }
 
-  /** Streams on the same path share one engine. */
+  /** The stream shares its path's engine with the other streams there. */
   private get sharing(): boolean {
-    return this.deps.shared !== undefined && this.deps.sharedEngines?.() === true;
+    return this.deps.shared !== undefined && this.deps.sharedEngines?.() === true && this.now() >= this.inFullUntil;
+  }
+
+  /**
+   * The mode would have the stream share its path's engine, but its first start finds the engine of
+   * its own that it played from before the controller restarted (see `StreamEngines.ownEngineRuns`).
+   * A start on the shared engine would remove that engine and cut the picture, so it takes the
+   * engine and its playback over instead, and runs in full until its viewers, whom the restart
+   * forgot, had time to report again. If none did by then, it moves to the shared engine
+   * make-before-break, as any stream nobody watches does.
+   */
+  private async keepsOwnEngine(): Promise<boolean> {
+    if (!(await this.engines.ownEngineRuns())) {
+      return false;
+    }
+    const forMs = this.deps.inFullAfterRestartMs ?? IN_FULL_AFTER_RESTART_MS;
+    this.inFullUntil = this.now() + forMs;
+    this.logger.info({ forSeconds: Math.round(forMs / 1000) }, "taking over the stream's own engine after a restart");
+    return true;
   }
 
   /** Runs a single supervision step. Public for tests; the timer calls it in production. */
@@ -338,7 +358,7 @@ export class StreamSupervisor {
         this.setState("stalled", this.paths.waitingMessage());
         return false;
       }
-      if (this.sharing) {
+      if (this.sharing && !(await this.keepsOwnEngine())) {
         return await this.bootstrapShared();
       }
       this.setState(this.sourceWait.state("starting"), "starting engine");

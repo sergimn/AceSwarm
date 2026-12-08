@@ -99,13 +99,13 @@ export class StreamStandbys {
   }
 
   /**
-   * Drops every standby when hot standby is off or the stream has not played lately, which every
-   * check does, also one of a stream that has no session to play from. Returns whether standbys are
-   * wanted at all.
+   * Drops every standby when the stream gets none (it shares its path's engine, see
+   * `ActivityModes.runsInFull`) or has not played lately, which every check does, also one of a
+   * stream that has no session to play from. Returns whether standbys are wanted at all.
    */
   dropUnwanted(context: Pick<StandbyContext, "enabled" | "active">): boolean {
     if (!context.enabled) {
-      this.dropAll("hot standby is off");
+      this.dropAll("the stream gets no standbys in this mode");
     } else if (!context.active) {
       this.dropAll("the stream has not played lately");
     }

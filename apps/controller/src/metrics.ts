@@ -1,5 +1,6 @@
 import {
   STREAM_STATES,
+  type ActivityMode,
   type PathView,
   type PeerTraffic,
   type StreamView,
@@ -17,6 +18,7 @@ import {
 import type { EngineCount, EngineMemory } from "./engine-resources.ts";
 import type { EnginePlace } from "./engine-places.ts";
 import { ENGINE_END_REASONS } from "./engine-runs.ts";
+import { ModeMetrics } from "./mode-metrics.ts";
 import { PathStartMetrics } from "./path-start-metrics.ts";
 import { PeerBytesByPlace, type EnginePeers } from "./peer-traffic.ts";
 import type { SharedEngineView } from "./shared-engines.ts";
@@ -28,6 +30,8 @@ export interface MetricSources extends Omit<EngineSources, "engineDiskCache"> {
   /** The network paths with whether sessions start on each (see `Orchestrator.pathViews`); none without it. */
   paths?: () => PathView[];
   sharedEngines?: () => SharedEngineView[];
+  /** The mode AceSwarm is in (see `ActivityModes`); no value without it. */
+  mode?: () => ActivityMode;
   /** Engines running at the last sample; undefined before the first, or when it could not list them. */
   engines?: () => EngineCount | undefined;
   /** When a stream was last started (see `Orchestrator.runningSince`); undefined while it is disabled. */
@@ -145,6 +149,8 @@ export class ControllerMetrics {
   readonly streamStarts: Histogram<"from">;
   /** Whether sessions start on each network path, and every try to open one. */
   readonly pathStarts: PathStartMetrics;
+  /** The mode AceSwarm is in, and its changes. */
+  readonly modes: ModeMetrics;
   /** The stream data of the session each stream plays from, as its engine counts it (see `SessionBytes`). */
   readonly sessionBytes: Counter<"stream" | "direction">;
   /** What the engines said of their cache, which the engine gauges show for those with it on disk. */
@@ -261,6 +267,7 @@ export class ControllerMetrics {
     }
 
     this.pathStarts = new PathStartMetrics(registry, () => sources.paths?.() ?? []);
+    this.modes = new ModeMetrics(registry, () => sources.mode?.());
 
     // prom-client calls collect() on every scrape; one gauge refreshes all of them. It is
     // registered before the gauges it fills, because a scrape reads each metric in turn: the ones

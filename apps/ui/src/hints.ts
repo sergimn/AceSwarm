@@ -1,22 +1,24 @@
-import type { SharedEnginesView } from "@aceswarm/shared/api-types";
+import type { ActivityMode, HotStandbyView } from "@aceswarm/shared/api-types";
 import type { FavouriteOption } from "./paths.ts";
 
 /**
- * What the "One engine per path" switch says. The cases that replace a shared engine are the ones
- * in `SharedEngines.restartReason` and its callers: a watched stream failing, too many streams
- * failing, every stream on it failing, the engine not answering, and a manual Restart.
+ * What the "Hyperactive mode" setting says. It doesn't say that Hyperactive ends by itself, which
+ * only matters to whoever runs the server (HIPERACTIVE_TIMEOUT).
  */
-export function sharedEnginesHint(view: SharedEnginesView | undefined): string {
-  if (view?.enabled !== true) {
-    return "Off: every stream has an engine of its own.";
+export function hyperactiveHint(mode: ActivityMode | undefined, standby: HotStandbyView | undefined): string {
+  const paths =
+    standby === undefined || standby.maxPaths === 0
+      ? "every other network path"
+      : `up to ${String(standby.maxPaths)} other network paths`;
+  if (mode === "hyperactive") {
+    return [
+      `On: every stream has an engine of its own, and a hot standby on ${paths} that already pulls its video,`,
+      "so it moves there within seconds when its engine or path fails. It needs much more memory and download.",
+    ].join(" ");
   }
   return [
-    "On: streams on the same network path share one engine, which needs much less memory.",
-    "The engine is replaced when a stream someone is watching fails,",
-    `when more than ${String(view.maxFailures)} of its streams fail within ${String(view.failureWindowSeconds)} s,`,
-    "when every stream on it fails, when it stops answering, or when you press Restart on one of its streams.",
-    "A stream's connected peers are its own, but the peers sending data and their countries are the engine's:",
-    "every stream on it shows the same.",
+    `Off: a stream someone watches has an engine of its own and a hot standby on ${paths}.`,
+    "The others share one engine per network path, with no standby, which needs much less memory and download.",
   ].join(" ");
 }
 
@@ -33,32 +35,27 @@ export interface FavouritePathHint {
 export function favouritePathHint(
   chosen: Pick<FavouriteOption, "id" | "label" | "unavailable"> | undefined,
   stableSeconds: number,
-  hotStandby: boolean,
+  mode: ActivityMode,
 ): FavouritePathHint {
   if (chosen === undefined || chosen.id === null) {
     return { text: "None: a stream stays on its path until that fails.", caution: false };
   }
   const { label, unavailable } = chosen;
+  // Only a stream with hot standbys moves to it: in Normal, the ones someone watches.
+  const movers = mode === "hyperactive" ? "they move" : "the ones someone watches move";
   if (unavailable !== null) {
-    // With hot standby off, no stream moves once the path is there again either.
     const texts = {
       off: [`${label} is off while WireGuard only is on: streams stay where they are`, ""],
-      down: [`${label} is down: streams stay where they are`, ", and move to it once it is back"],
+      down: [`${label} is down: streams stay where they are`, `, and ${movers} to it once it is back`],
       unknown: [`The network gateway doesn't report ${label}: streams stay where they are`, " until it does"],
     } as const;
     const [stays, until] = texts[unavailable];
-    const text = hotStandby ? `${stays}${until}.` : `${stays}. Hot standby is off, so none moves to it by itself.`;
-    return { text, caution: true };
+    return { text: `${stays}${until}.`, caution: true };
   }
-  if (!hotStandby) {
-    const text = `${label}: new streams start on it. Hot standby is off, so no other stream moves to it by itself.`;
-    return { text, caution: true };
-  }
-  return {
-    text: [
-      `${label}: a stream on another path moves to it once its standby there was hot for`,
-      `${String(stableSeconds)} s without a break, and keeps its picture while it moves. New streams start on it.`,
-    ].join(" "),
-    caution: false,
-  };
+  const moves = `once its standby there was hot for ${String(stableSeconds)} s without a break, and keeps its picture while it moves`;
+  const text =
+    mode === "hyperactive"
+      ? `${label}: a stream on another path moves to it ${moves}. New streams start on it.`
+      : `${label}: a stream someone watches moves to it ${moves}. New streams start on it, and the others stay where they are.`;
+  return { text, caution: false };
 }

@@ -4,13 +4,14 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import fastifyStatic from "@fastify/static";
 import { MAX_ACE_ID_LIST_LENGTH, parseAceIdList, parseOneAceId } from "@aceswarm/shared/ace-id-list";
-import type { BulkAddResponse, BulkAddResult, Settings } from "@aceswarm/shared/api-types";
+import { ACTIVITY_MODES, type BulkAddResponse, type BulkAddResult, type Settings } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
 import type { Service } from "@aceswarm/shared/service";
 import { toProfileName } from "@aceswarm/shared/wireguard";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
+import { HyperactiveNotAllowedError } from "./activity-modes.ts";
 import { externalPlaylistStream } from "./hls-urls.ts";
 import { iptvPlaylist, requestOrigin } from "./iptv.ts";
 import { NetworkPolicyError, UnknownPathError, type Orchestrator } from "./orchestrator.ts";
@@ -49,8 +50,7 @@ const networkSchema = z.object({ wireguardOnly: z.boolean() }).strict();
 
 const settingsSchema = z
   .object({
-    sharedEngines: z.boolean().optional(),
-    hotStandby: z.boolean().optional(),
+    mode: z.enum(ACTIVITY_MODES).optional(),
     favouritePath: z.string().min(1).max(64).nullable().optional(),
   })
   .strict();
@@ -229,14 +229,11 @@ export async function registerRoutes(
   app.patch("/api/settings", async (request, reply) => {
     const parsed = settingsSchema.safeParse(request.body);
     if (!parsed.success) {
-      return badRequest(reply, "expected { sharedEngines?, hotStandby?, favouritePath? }");
+      return badRequest(reply, `expected { mode?, favouritePath? }, with mode one of ${ACTIVITY_MODES.join(", ")}`);
     }
     const patch: Partial<Settings> = {};
-    if (parsed.data.sharedEngines !== undefined) {
-      patch.sharedEngines = parsed.data.sharedEngines;
-    }
-    if (parsed.data.hotStandby !== undefined) {
-      patch.hotStandby = parsed.data.hotStandby;
+    if (parsed.data.mode !== undefined) {
+      patch.mode = parsed.data.mode;
     }
     if (parsed.data.favouritePath !== undefined) {
       patch.favouritePath = parsed.data.favouritePath;
@@ -249,6 +246,9 @@ export async function registerRoutes(
     } catch (error) {
       if (error instanceof UnknownPathError) {
         return badRequest(reply, error.message);
+      }
+      if (error instanceof HyperactiveNotAllowedError) {
+        return reply.code(403).send({ error: error.message });
       }
       throw error;
     }

@@ -79,6 +79,10 @@ services:
       SHARED_ENGINE_FAILURE_WINDOW_SECONDS: ${SHARED_ENGINE_FAILURE_WINDOW_SECONDS:-60}
       VIEWER_PING_SECONDS: ${VIEWER_PING_SECONDS:-60}
       LOW_CPU_PREVIEWS: ${LOW_CPU_PREVIEWS:-false}
+      ALLOW_HYPERACTIVE_MODE: ${ALLOW_HYPERACTIVE_MODE:-true}
+      # Empty when .env doesn't set it: the controller then takes HYPERACTIVE_TIMEOUT, or 10.
+      HIPERACTIVE_TIMEOUT: ${HIPERACTIVE_TIMEOUT:-}
+      HYPERACTIVE_TIMEOUT: ${HYPERACTIVE_TIMEOUT:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     labels:
       # While a controller with this label runs, the cleanup service leaves the engines alone.
@@ -218,7 +222,6 @@ services:
       PROBE_TARGETS: ${PROBE_TARGETS:-1.1.1.1,9.9.9.9}
       GEOIP_DOWNLOAD: ${GEOIP_DOWNLOAD:-true}
       IPTABLES: ${IPTABLES:-iptables}
-      ENGINE_ALLOWED_PRIVATE: ${ENGINE_ALLOWED_PRIVATE:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     volumes:
       - wireguard:/config/wireguard:ro

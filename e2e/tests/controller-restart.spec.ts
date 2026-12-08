@@ -9,12 +9,14 @@ import {
   engineContainers,
   openApp,
   resetStack,
+  setMode,
   sharedEngineContainers,
   snapshot,
   stackEngines,
   streamById,
   waitForPlaying,
   waitForSteadyPlaying,
+  watchStream,
 } from "./helpers.ts";
 import { broadcasts, remoteWireguardProfile, setDirectPathBlocked, type Broadcast } from "./mesh.ts";
 
@@ -63,7 +65,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
-  await request.patch("/api/settings", { data: { sharedEngines: false, hotStandby: false } });
+  await request.patch("/api/settings", { data: { mode: "hyperactive" } });
   await request.delete(`/api/wireguard/${PROFILE}`);
 });
 
@@ -260,8 +262,7 @@ test("a controller restart doesn't interrupt a stream that has a hot standby, an
   request,
   baseURL,
 }) => {
-  const settings = await request.patch("/api/settings", { data: { hotStandby: true } });
-  expect(settings.ok(), await settings.text()).toBe(true);
+  // Hyperactive mode (resetStack): the stream gets a standby once there is another path.
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
   });
@@ -296,16 +297,14 @@ test("a controller restart doesn't interrupt a stream that has a hot standby, an
   expect(engines).not.toContain(standby);
 
   // The next case starts from one engine and one path.
-  const off = await request.patch("/api/settings", { data: { hotStandby: false } });
-  expect(off.ok(), await off.text()).toBe(true);
   const removed = await request.delete(`/api/wireguard/${PROFILE}`);
   expect(removed.ok(), await removed.text()).toBe(true);
   await expect.poll(() => engineContainers(run.ownId), { timeout: 60_000 }).toEqual([playsFrom]);
 });
 
 test("a controller restart doesn't interrupt a stream on a shared engine", async ({ request, baseURL }) => {
-  const settings = await request.patch("/api/settings", { data: { sharedEngines: true } });
-  expect(settings.ok(), await settings.text()).toBe(true);
+  // Normal mode: the streams nobody watches share their path's engine.
+  await setMode(request, "normal");
   const stream = await addStream(request, bc[1]!.infohash, "Restart shared");
   await waitForPlaying(request, stream.id);
   // Every stream moves to the path's shared engine.
@@ -325,6 +324,36 @@ test("a controller restart doesn't interrupt a stream on a shared engine", async
   expect((await streamById(request, stream.id))?.engine).toMatchObject({ shared: true });
 });
 
+test("a controller restart in Normal mode doesn't interrupt a stream someone watches, on its own engine", async ({
+  request,
+  baseURL,
+}) => {
+  // Still Normal mode: the first case's stream plays from the shared engine until someone watches
+  // it. The restart forgets its viewer, who reports again within 20 s; meanwhile the new run takes
+  // over the stream's own engine rather than start it on the shared engine.
+  const watching = await watchStream(request, run.ownId);
+  try {
+    await expect
+      .poll(async () => (await streamById(request, run.ownId))?.engine?.shared, { timeout: 240_000, intervals: [2000] })
+      .toBe(false);
+    const playsFrom = (await waitForSteadyPlaying(request, run.ownId)).engine?.name;
+    expect(playsFrom).toBeTruthy();
+
+    const result = await restartController(request, baseURL!, run.ownId);
+    report("own engine in Normal mode, watched", result);
+
+    expect(await streamById(request, run.ownId)).toMatchObject({
+      engine: { name: playsFrom, shared: false },
+      recoveries: 0,
+    });
+    expect(engineContainers(run.ownId)).toEqual([playsFrom]);
+    expect(result.generations).toHaveLength(1);
+    expect(result.outageMs).toBeLessThan(MAX_OUTAGE_MS);
+  } finally {
+    await watching.stop();
+  }
+});
+
 /** How many times the cleanup service said it is ready, which it does once it handles SIGTERM. */
 function cleanupReady(): number {
   return compose("logs", "--no-color", "cleanup").split("waiting to remove the engines").length - 1;
@@ -333,7 +362,7 @@ function cleanupReady(): number {
 test("stopping the whole stack removes every engine, and stopping the cleanup service alone doesn't", async ({
   request,
 }) => {
-  // The previous case's two streams, on a shared engine.
+  // The two streams of the cases before.
   const streams = (await snapshot(request)).streams.map(({ id }) => id);
   expect(streams).toHaveLength(2);
   const engines = stackEngines();

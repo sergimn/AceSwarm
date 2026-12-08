@@ -48,16 +48,13 @@ export class NetworkChanges {
   }
 
   /**
-   * Changes settings. Turning engine sharing on or off takes effect on every stream's next check:
-   * each one moves to the kind of engine the setting asks for without losing its picture. Turning
-   * hot standby on or off starts or removes every stream's standbys on its next check. A favourite
-   * path has to be the direct path or a WireGuard profile's; it may be down, or off: streams move
-   * to it once they may and it is stable (see `StreamFailover.moveToFavourite`).
+   * Changes the favourite path, null for none. It has to be the direct path or a WireGuard
+   * profile's; it may be down, or off: streams move to it once they may and it is stable (see
+   * `StreamFailover.moveToFavourite`).
    */
-  async updateSettings(patch: Partial<Settings>): Promise<Settings> {
-    const favourite = patch.favouritePath;
-    if (favourite === undefined || favourite === null || favourite === DIRECT_PATH_ID) {
-      return this.saveSettings(patch);
+  async updateFavouritePath(favourite: string | null): Promise<Settings> {
+    if (favourite === null || favourite === DIRECT_PATH_ID) {
+      return this.saveFavouritePath(favourite);
     }
     // With the profile changes: a profile removed meanwhile would leave its path the favourite.
     return this.networkChanges.run(async () => {
@@ -65,19 +62,13 @@ export class NetworkChanges {
       if (profiles.every((profile) => wireguardPathId(profile.name) !== favourite)) {
         throw new UnknownPathError(`There is no network path "${favourite}".`);
       }
-      return this.saveSettings(patch);
+      return this.saveFavouritePath(favourite);
     });
   }
 
-  private async saveSettings(patch: Partial<Settings>): Promise<Settings> {
+  private async saveFavouritePath(favouritePath: string | null): Promise<Settings> {
     const before = this.deps.settingsStore.get();
-    const after = await this.deps.settingsStore.update(patch);
-    if (after.sharedEngines !== before.sharedEngines) {
-      this.logger.info({ sharedEngines: after.sharedEngines }, "engine sharing changed");
-    }
-    if (after.hotStandby !== before.hotStandby) {
-      this.logger.info({ hotStandby: after.hotStandby }, "hot standby changed");
-    }
+    const after = await this.deps.settingsStore.update({ favouritePath });
     if (after.favouritePath !== before.favouritePath) {
       this.logger.info({ favouritePath: after.favouritePath }, "favourite path changed");
     }
@@ -134,7 +125,7 @@ export class NetworkChanges {
         try {
           if (this.deps.settingsStore.get().favouritePath === wireguardPathId(name)) {
             // Its path is gone with it: a profile added under the same name later is another VPN.
-            await this.saveSettings({ favouritePath: null });
+            await this.saveFavouritePath(null);
           }
         } finally {
           // Also when the settings could not be saved: the gateway still runs the profile's tunnel.

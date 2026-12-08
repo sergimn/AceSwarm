@@ -238,7 +238,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Engine containers running now. Each enabled stream has an engine of its own, plus its hot standbys on other paths. With \"One engine per path\" on, each path has one shared engine instead, for all its streams and their standbys. Engines kept to retry a move, and shared engines that stay a while after their last stream left, count too, and so do both engines while streams move to a new one, and the canary engine while it checks a path that may not start streams. From the container runtime, every ENGINE_STATS_SECONDS (15 s).",
+      "description": "Engine containers running now. A stream someone watches has an engine of its own, plus its hot standbys on other paths, and in Hyperactive mode every stream does. The others share one engine per path. Engines kept to retry a move, and shared engines that stay a while after their last stream left, count too, and so do both engines while streams move to a new one, and the canary engine while it checks a path that may not start streams. From the container runtime, every ENGINE_STATS_SECONDS (15 s).",
       "gridPos": {
         "h": 4,
         "w": 4,
@@ -614,6 +614,116 @@
       }
     },
     {
+      "type": "state-timeline",
+      "title": "Mode",
+      "id": 94,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Which mode Ace Swarm was in (aceswarm_mode): Normal, where a stream someone watches has an engine of its own and hot standbys and the others share one engine per network path, or Hyperactive, where every stream has an engine of its own and hot standbys. No colour while the controller was down.",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 0,
+        "y": 23
+      },
+      "targets": [
+        {
+          "expr": "max(1 * aceswarm_mode{mode=\"normal\"} or 2 * aceswarm_mode{mode=\"hyperactive\"})",
+          "range": true,
+          "instant": false,
+          "legendFormat": "Mode",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "1": {
+                  "text": "Normal",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "Hyperactive",
+                  "color": "orange"
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "auto",
+        "mergeValues": true,
+        "rowHeight": 0.8
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Mode changes in range",
+      "id": 95,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button in Settings does), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press) or not-allowed (it ended because ALLOW_HYPERACTIVE_MODE is false). Changes not made in the range are not listed.",
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 23
+      },
+      "targets": [
+        {
+          "expr": "sort_desc(round(sum by (from, to, reason) (increase(aceswarm_mode_changes_total[$__range]))) > 0)",
+          "range": false,
+          "instant": true,
+          "legendFormat": "{{from}} to {{to}}: {{reason}}",
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "noValue": "No mode changes in this range",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      }
+    },
+    {
       "type": "row",
       "title": "Stream stability",
       "id": 6,
@@ -622,7 +732,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 23
+        "y": 29
       },
       "panels": []
     },
@@ -638,7 +748,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 24
+        "y": 30
       },
       "targets": [
         {
@@ -708,7 +818,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 32
+        "y": 38
       },
       "targets": [
         {
@@ -772,7 +882,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 32
+        "y": 38
       },
       "targets": [
         {
@@ -817,7 +927,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 40
+        "y": 46
       },
       "targets": [
         {
@@ -852,7 +962,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 40
+        "y": 46
       },
       "targets": [
         {
@@ -888,7 +998,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 48
+        "y": 54
       },
       "targets": [
         {
@@ -924,7 +1034,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 48
+        "y": 54
       },
       "targets": [
         {
@@ -961,7 +1071,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 56
+        "y": 62
       },
       "targets": [
         {
@@ -1016,7 +1126,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 56
+        "y": 62
       },
       "targets": [
         {
@@ -1076,7 +1186,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 64
+        "y": 70
       },
       "targets": [
         {
@@ -1142,7 +1252,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 72
+        "y": 78
       },
       "targets": [
         {
@@ -1194,7 +1304,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 72
+        "y": 78
       },
       "targets": [
         {
@@ -1236,7 +1346,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 80
+        "y": 86
       },
       "panels": []
     },
@@ -1252,7 +1362,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 81
+        "y": 87
       },
       "targets": [
         {
@@ -1313,7 +1423,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 89
+        "y": 95
       },
       "targets": [
         {
@@ -1378,7 +1488,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 97
+        "y": 103
       },
       "targets": [
         {
@@ -1445,7 +1555,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 105
+        "y": 111
       },
       "targets": [
         {
@@ -1498,7 +1608,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 105
+        "y": 111
       },
       "interval": "1m",
       "targets": [
@@ -1546,7 +1656,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 113
+        "y": 119
       },
       "panels": [
         {
@@ -1561,7 +1671,7 @@
             "h": 8,
             "w": 24,
             "x": 0,
-            "y": 114
+            "y": 120
           },
           "targets": [
             {
@@ -1603,7 +1713,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 114
+        "y": 120
       },
       "panels": []
     },
@@ -1619,7 +1729,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 115
+        "y": 121
       },
       "targets": [
         {
@@ -1655,7 +1765,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 115
+        "y": 121
       },
       "targets": [
         {
@@ -1691,7 +1801,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 123
+        "y": 129
       },
       "targets": [
         {
@@ -1737,7 +1847,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 123
+        "y": 129
       },
       "targets": [
         {
@@ -1773,7 +1883,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 131
+        "y": 137
       },
       "targets": [
         {
@@ -1810,7 +1920,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 131
+        "y": 137
       },
       "targets": [
         {
@@ -1847,7 +1957,7 @@
         "h": 10,
         "w": 12,
         "x": 0,
-        "y": 139
+        "y": 145
       },
       "targets": [
         {
@@ -1921,7 +2031,7 @@
         "h": 10,
         "w": 12,
         "x": 12,
-        "y": 139
+        "y": 145
       },
       "targets": [
         {
@@ -2001,7 +2111,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 149
+        "y": 155
       },
       "targets": [
         {
@@ -2075,7 +2185,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 149
+        "y": 155
       },
       "targets": [
         {
@@ -2152,7 +2262,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 157
+        "y": 163
       },
       "panels": []
     },
@@ -2169,7 +2279,7 @@
         "h": 8,
         "w": 10,
         "x": 0,
-        "y": 158
+        "y": 164
       },
       "targets": [
         {
@@ -2253,7 +2363,7 @@
         "h": 8,
         "w": 10,
         "x": 10,
-        "y": 158
+        "y": 164
       },
       "targets": [
         {
@@ -2324,7 +2434,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 158
+        "y": 164
       },
       "targets": [
         {
@@ -2378,12 +2488,12 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "With \"One engine per path\" on, streams on the same network path share one engine. While a replaced engine's streams move to its successor, both show.",
+      "description": "Streams that nobody watches, in Normal mode, share one engine per network path. While a replaced engine's streams move to its successor, both show.",
       "gridPos": {
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 166
+        "y": 172
       },
       "targets": [
         {
@@ -2421,7 +2531,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 166
+        "y": 172
       },
       "targets": [
         {
@@ -2458,7 +2568,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 174
+        "y": 180
       },
       "targets": [
         {
@@ -2543,7 +2653,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 174
+        "y": 180
       },
       "targets": [
         {
@@ -2592,7 +2702,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 182
+        "y": 188
       },
       "targets": [
         {
@@ -2677,7 +2787,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 182
+        "y": 188
       },
       "targets": [
         {
@@ -2726,7 +2836,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 182
+        "y": 188
       },
       "targets": [
         {
@@ -2763,7 +2873,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 190
+        "y": 196
       },
       "targets": [
         {
@@ -2800,7 +2910,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 190
+        "y": 196
       },
       "targets": [
         {
@@ -2934,7 +3044,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 198
+        "y": 204
       },
       "targets": [
         {
@@ -2982,7 +3092,7 @@
     {
       "type": "stat",
       "title": "Engines network",
-      "id": 94,
+      "id": 96,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2992,7 +3102,7 @@
         "h": 8,
         "w": 4,
         "x": 8,
-        "y": 198
+        "y": 204
       },
       "targets": [
         {
@@ -3070,7 +3180,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 198
+        "y": 204
       },
       "targets": [
         {
@@ -3266,7 +3376,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 206
+        "y": 212
       },
       "panels": []
     },
@@ -3283,7 +3393,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 207
+        "y": 213
       },
       "targets": [
         {
@@ -3347,7 +3457,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 213
+        "y": 219
       },
       "targets": [
         {
@@ -3406,7 +3516,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 219
+        "y": 225
       },
       "targets": [
         {
@@ -3441,7 +3551,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 219
+        "y": 225
       },
       "targets": [
         {
@@ -3476,7 +3586,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 219
+        "y": 225
       },
       "targets": [
         {
@@ -3513,7 +3623,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 227
+        "y": 233
       },
       "targets": [
         {
@@ -3554,7 +3664,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 227
+        "y": 233
       },
       "targets": [
         {
@@ -3594,7 +3704,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 227
+        "y": 233
       },
       "targets": [
         {
@@ -3665,7 +3775,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 235
+        "y": 241
       },
       "panels": []
     },
@@ -3682,7 +3792,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 236
+        "y": 242
       },
       "targets": [
         {
@@ -3759,7 +3869,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 236
+        "y": 242
       },
       "interval": "1m",
       "targets": [
@@ -3811,7 +3921,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 236
+        "y": 242
       },
       "interval": "1m",
       "targets": [
@@ -3863,7 +3973,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 236
+        "y": 242
       },
       "targets": [
         {
@@ -3935,12 +4045,12 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Tries of a stream to move to a path's shared engine, in the hour before each point, that opened no second session of its content there (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own or its standby's cuts the stream as soon as either goes. took (green): the stream's standby on that path was still opening its session, or a failover to it had failed, and the move took that session over instead of opening one next to it (a ready standby is taken as always and not counted). removed (orange): the move removed the stream's standby on that path first, waited until it and its session were gone, and only then opened its own. stayed (blue): the engine the move ended on was the one the stream plays from, with its session, so there was nothing to move. A move that fails and is tried again counts again. Only engines shared per path have these, so a stack without 'One engine per path' shows nothing. Hover to tell the streams apart.",
+      "description": "Tries of a stream to move to a path's shared engine, in the hour before each point, that opened no second session of its content there (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own or its standby's cuts the stream as soon as either goes. took (green): the stream's standby on that path was still opening its session, or a failover to it had failed, and the move took that session over instead of opening one next to it (a ready standby is taken as always and not counted). removed (orange): the move removed the stream's standby on that path first, waited until it and its session were gone, and only then opened its own. stayed (blue): the engine the move ended on was the one the stream plays from, with its session, so there was nothing to move. A move that fails and is tried again counts again. Only engines shared per path have these. Hover to tell the streams apart.",
       "gridPos": {
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 244
+        "y": 250
       },
       "targets": [
         {
@@ -4028,7 +4138,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 252
+        "y": 258
       },
       "panels": []
     },
@@ -4045,7 +4155,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 253
+        "y": 259
       },
       "targets": [
         {
@@ -4099,7 +4209,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 253
+        "y": 259
       },
       "targets": [
         {
@@ -4161,7 +4271,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 253
+        "y": 259
       },
       "targets": [
         {
@@ -4218,7 +4328,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 261
+        "y": 267
       },
       "targets": [
         {
@@ -4259,7 +4369,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 269
+        "y": 275
       },
       "panels": []
     },
@@ -4276,7 +4386,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 270
+        "y": 276
       },
       "targets": [
         {
@@ -4340,7 +4450,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 276
+        "y": 282
       },
       "targets": [
         {
@@ -4445,7 +4555,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 276
+        "y": 282
       },
       "targets": [
         {
@@ -4510,7 +4620,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 276
+        "y": 282
       },
       "targets": [
         {
@@ -4567,7 +4677,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 284
+        "y": 290
       },
       "targets": [
         {
@@ -4615,7 +4725,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 284
+        "y": 290
       },
       "targets": [
         {
@@ -4655,7 +4765,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 284
+        "y": 290
       },
       "targets": [
         {
@@ -4720,7 +4830,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 292
+        "y": 298
       },
       "panels": []
     },
@@ -4736,7 +4846,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 293
+        "y": 299
       },
       "targets": [
         {
@@ -4772,7 +4882,7 @@
         "h": 8,
         "w": 9,
         "x": 0,
-        "y": 303
+        "y": 309
       },
       "targets": [
         {
@@ -4917,7 +5027,7 @@
         "h": 8,
         "w": 9,
         "x": 9,
-        "y": 303
+        "y": 309
       },
       "targets": [
         {
@@ -5060,7 +5170,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 303
+        "y": 309
       },
       "targets": [
         {
@@ -5155,7 +5265,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 311
+        "y": 317
       },
       "targets": [
         {
@@ -5190,7 +5300,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 321
+        "y": 327
       },
       "targets": [
         {
