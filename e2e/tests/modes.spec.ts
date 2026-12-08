@@ -429,8 +429,10 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   const watching = await watchStream(request, run.watched);
   try {
     await waitForPlaying(request, run.watched, 240_000);
-    // The other plays too, so that its run is quick to go when AceSwarm falls asleep again.
+    // The other plays too, so that its run is quick to go when AceSwarm falls asleep again, from
+    // the shared engine, as nobody watches it.
     await waitForPlaying(request, run.bystander, 240_000);
+    expect((await stream(request, run.bystander)).engine?.shared).toBe(true);
   } finally {
     await watching.stop();
   }
@@ -440,7 +442,6 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   // that asks for a stream's playlist wakes it up. It gets the playlist, with the waiting picture
   // until the stream plays.
   await expect.poll(() => modeNow(request), { timeout: 150_000, intervals: [1000] }).toBe("asleep");
-  expect(engineContainers(run.bystander)).toEqual([]);
   const playlist = await request.get(`/hls/${run.bystander}/external/index.m3u8`, {
     headers: { "user-agent": "VLC/3.0.20 LibVLC/3.0.20" },
   });

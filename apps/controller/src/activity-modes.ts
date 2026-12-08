@@ -114,13 +114,17 @@ export class ActivityModes {
    * Takes up the mode the settings file kept, once it is loaded: Hyperactive goes on with the time
    * it had left, at most HIPERACTIVE_TIMEOUT (which may be shorter or 0 now), and becomes Normal if
    * its time ran out while the controller was down, or the admin no longer allows it. Asleep stays
-   * asleep; Normal gets its whole NORMAL_TIMEOUT again.
+   * asleep, unless NORMAL_TIMEOUT is 0 now, which keeps AceSwarm awake. Normal gets its whole
+   * NORMAL_TIMEOUT again.
    */
   async start(): Promise<void> {
     this.deps.metrics?.zero();
     this.idleSince = this.monotonic();
     await this.locked(async () => {
       const { mode, hyperactiveUntil } = this.deps.store.stored();
+      if (mode === "asleep" && this.normalTimeoutMs === 0) {
+        await this.change("normal", null, "not-allowed");
+      }
       if (mode !== "hyperactive") {
         return;
       }
@@ -131,6 +135,15 @@ export class ActivityModes {
       }
       await this.expire();
     });
+  }
+
+  /**
+   * Normal's time starts over: the orchestrator calls this once the streams are launched, as a
+   * start that took longer than NORMAL_TIMEOUT (an engine image pulled on a slow link) must not put
+   * AceSwarm to sleep at its first check.
+   */
+  restartIdleTime(): void {
+    this.idleSince = this.monotonic();
   }
 
   /** Refuses a mode the admin doesn't allow (see `HyperactiveNotAllowedError`). */
@@ -149,13 +162,18 @@ export class ActivityModes {
     await this.locked(async () => this.change(mode, mode === "hyperactive" ? this.deadline() : null, "asked"));
   }
 
-  /** Wakes AceSwarm up into Normal, if it is asleep, for `reason`. Returns true when it was asleep. */
-  async wake(reason: WakeReason): Promise<boolean> {
+  /**
+   * Wakes AceSwarm up into Normal, if it is asleep, for `reason`; `before` runs first then, in turn
+   * with the checks (the player that wakes it counts as a viewer before the streams start). Returns
+   * true when it was asleep.
+   */
+  async wake(reason: WakeReason, before?: () => void): Promise<boolean> {
     let woke = false;
     await this.locked(async () => {
       if (this.mode !== "asleep") {
         return;
       }
+      before?.();
       await this.change("normal", null, reason);
       woke = true;
     });
@@ -171,7 +189,7 @@ export class ActivityModes {
   }
 
   /**
-   * Runs `work` once the `start`, `request` or `check` before it is done, so that each decides from
+   * Runs `work` once the `start`, `request`, `wake` or `check` before it is done, so that each decides from
    * what the one before saved: a check that read a deadline that ran out must not end Hyperactive
    * right after someone asked for it again, and a change must know which mode it changes from.
    */
@@ -189,7 +207,7 @@ export class ActivityModes {
   private async expire(): Promise<void> {
     const { mode, hyperactiveUntil } = this.deps.store.stored();
     if (mode === "normal") {
-      const timeoutMs = this.deps.settings.normalTimeoutMs ?? DEFAULT_NORMAL_TIMEOUT_MS;
+      const timeoutMs = this.normalTimeoutMs;
       if (timeoutMs > 0 && this.idleFor() >= timeoutMs) {
         await this.change("asleep", null, "timeout");
       }
@@ -218,6 +236,10 @@ export class ActivityModes {
       this.idleSince = Math.max(this.idleSince, this.monotonic() - Math.max(0, this.now() - watched));
     }
     return this.monotonic() - this.idleSince;
+  }
+
+  private get normalTimeoutMs(): number {
+    return this.deps.settings.normalTimeoutMs ?? DEFAULT_NORMAL_TIMEOUT_MS;
   }
 
   /** When Hyperactive asked for now ends; null when it doesn't by itself. */

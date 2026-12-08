@@ -315,3 +315,63 @@ test("the wall clock jumping forward doesn't put it to sleep: Normal's time is o
   await modes.check();
   expect(modes.mode).toBe("asleep");
 });
+
+test("a viewer that goes quiet counts until its reports run out, and a player outside the page 30 s after it last asked", async () => {
+  const { modes, viewers, clock } = await setup({ normalTimeoutMs: 20 * MINUTE });
+  // A page's report counts for 2.5 times the 60 s between reports: a TV switched off says nothing.
+  viewers.report("aaaaaaaa", "s1", "Chrome");
+  clock.now += 150_000;
+  await modes.check();
+  clock.now += 1000;
+  await modes.check();
+  clock.now += 20 * MINUTE - 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+
+  // A player outside the page counts for 30 s after its last request.
+  const player = () => {
+    viewers.poll("s1", "192.0.2.7", "VLC/3.0.20");
+  };
+  expect(await modes.wake("external-player", player)).toBe(true);
+  clock.now += 30_000;
+  await modes.check();
+  clock.now += 1000;
+  await modes.check();
+  clock.now += 20 * MINUTE - 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+});
+
+test("a wake runs its first step only when it wakes AceSwarm up, before the change", async () => {
+  const { modes, clock, heard } = await setup({ normalTimeoutMs: MINUTE });
+  const steps: string[] = [];
+  const step = () => {
+    steps.push(`${modes.mode} ${String(heard.length)}`);
+  };
+  expect(await modes.wake("external-player", step)).toBe(false);
+  clock.now += MINUTE;
+  await modes.check();
+  expect(await modes.wake("external-player", step)).toBe(true);
+  expect(steps).toEqual(["asleep 1"]);
+  expect(heard).toEqual(["normal asleep", "asleep normal"]);
+});
+
+test("a stack that was asleep wakes up when it starts with a NORMAL_TIMEOUT of 0", async () => {
+  const first = await setup({ normalTimeoutMs: MINUTE });
+  first.clock.now += MINUTE;
+  await first.modes.check();
+  expect(first.modes.mode).toBe("asleep");
+
+  const again = await setup({ normalTimeoutMs: 0 }, first.dataDir);
+  expect(again.modes.mode).toBe("normal");
+  expect(again.heard).toEqual(["asleep normal"]);
+  expect(await again.changes()).toEqual([
+    'aceswarm_mode_changes_total{from="asleep",to="normal",reason="not-allowed"} 1',
+  ]);
+});

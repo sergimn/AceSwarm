@@ -135,7 +135,7 @@ export class AsleepScreen {
       event.preventDefault();
     });
     this.dialog.addEventListener("close", () => {
-      if (!this.asleep) {
+      if (!this.asleep || this.dialog.open) {
         return;
       }
       this.dialog.showModal();
@@ -181,8 +181,14 @@ export class AsleepScreen {
       return;
     }
     if (event.key === "Enter" || event.key === " ") {
-      // The button's press is the key's own action, which this leaves alone.
+      // The button's press is the key's own action, which this leaves alone. With the focus
+      // elsewhere (a tap beside the button took it), OK presses the button all the same.
       event.stopImmediatePropagation();
+      if (document.activeElement !== this.button) {
+        event.preventDefault();
+        this.button.focus();
+        this.button.click();
+      }
       return;
     }
     // Some TV remotes only report the legacy key code for Back.

@@ -1,5 +1,5 @@
 import { Registry } from "@prometheus-io/client";
-import type { PeerTraffic, StreamView, ViewerView } from "@aceswarm/shared/api-types";
+import type { ActivityMode, PeerTraffic, StreamView, ViewerView } from "@aceswarm/shared/api-types";
 import { expect, test } from "vitest";
 import type { EngineVersion } from "../src/acestream.ts";
 import type { EngineCount, EngineMemory } from "../src/engine-resources.ts";
@@ -557,7 +557,13 @@ test("a disabled stream has no up value, so it is neither an outage nor in the a
     standbys: [],
   };
   let current = stream;
-  new ControllerMetrics(registry, () => ({ streams: [current], paths: [] }));
+  let mode: ActivityMode = "normal";
+  new ControllerMetrics(
+    registry,
+    () => ({ streams: [current], paths: [] }),
+    () => [],
+    { mode: () => mode },
+  );
   const up = async (): Promise<string | undefined> =>
     /^aceswarm_stream_up\{stream="s1"\} (\S+)$/m.exec(await registry.metrics())?.[1];
 
@@ -576,6 +582,11 @@ test("a disabled stream has no up value, so it is neither an outage nor in the a
   expect(await up()).toBe("0");
   // Enabled but with no run yet (the controller listens while it starts up): an outage, not "disabled".
   current = { ...stream, state: "stopped", path: null };
+  expect(await up()).toBe("0");
+  // Asleep, no stream is expected to deliver either. Once awake, it counts again from its start.
+  mode = "asleep";
+  expect(await up()).toBeUndefined();
+  mode = "normal";
   expect(await up()).toBe("0");
   // Just disabled, in a snapshot whose state is a moment old: already off.
   current = { ...stream, enabled: false };

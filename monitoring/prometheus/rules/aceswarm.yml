@@ -3,7 +3,8 @@ groups:
     interval: 1m
     rules:
       # Share of time each stream delivered new frames, kept for long-term stability history. A
-      # disabled stream has no aceswarm_stream_up, so the time it was off counts neither way.
+      # disabled stream has no aceswarm_stream_up, nor has any while AceSwarm is asleep, so the time
+      # it was off counts neither way.
       - record: aceswarm:stream_up:ratio_1h
         expr: avg_over_time(aceswarm_stream_up[1h])
       # Every recovery step taken, and the recoveries that brought video back: one each time a

@@ -110,7 +110,7 @@
       },
       "targets": [
         {
-          "expr": "(aceswarm_stream_up{stream=\"$stream\"} + on (stream) 2 * aceswarm_stream_state{stream=\"$stream\",state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"false\"} == 1))",
+          "expr": "(aceswarm_stream_up{stream=\"$stream\"} + on (stream) 2 * aceswarm_stream_state{stream=\"$stream\",state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"false\"} == 1)) or on (stream) max by (stream) (5 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"true\"} == 1) * on () group_left () (max(aceswarm_mode{mode=\"asleep\"}) == 1))",
           "range": false,
           "instant": true,
           "refId": "A",
@@ -141,6 +141,10 @@
                 "4": {
                   "text": "Disabled",
                   "color": "#8f8f8f"
+                },
+                "5": {
+                  "text": "Asleep",
+                  "color": "#5a7bbf"
                 }
               }
             }
@@ -224,7 +228,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The first line, named after the stream: Delivering (green) while the stream plays and produces new video frames (aceswarm_stream_up), Waiting for source (dark red) while its broadcast sends nothing new, Disabled (grey) while it is turned off, and Not delivering (red) in every other state. Below it, one line for each network path the stream used: Playing from here (blue, aceswarm_stream_path), Hot standby (green: an engine on that path receives the broadcast too, so a failover takes seconds), Standby warming up (yellow) and Standby failed (red, which also counts a path that waits for a new standby), from aceswarm_stream_standby. A path has no line while the stream neither plays from it nor has a standby on it.",
+      "description": "The first line, named after the stream: Delivering (green) while the stream plays and produces new video frames (aceswarm_stream_up), Waiting for source (dark red) while its broadcast sends nothing new, Disabled (grey) while it is turned off, Asleep (grey blue) while Ace Swarm is asleep with no engine (nobody watched for NORMAL_TIMEOUT), and Not delivering (red) in every other state. Below it, one line for each network path the stream used: Playing from here (blue, aceswarm_stream_path), Hot standby (green: an engine on that path receives the broadcast too, so a failover takes seconds), Standby warming up (yellow) and Standby failed (red, which also counts a path that waits for a new standby), from aceswarm_stream_standby. A path has no line while the stream neither plays from it nor has a standby on it.",
       "gridPos": {
         "h": 7,
         "w": 9,
@@ -233,7 +237,7 @@
       },
       "targets": [
         {
-          "expr": "((aceswarm_stream_up{stream=\"$stream\"} + on (stream) 2 * aceswarm_stream_state{stream=\"$stream\",state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"false\"} == 1))) * on (stream) group_left (name) aceswarm_stream_info{stream=\"$stream\"}",
+          "expr": "((aceswarm_stream_up{stream=\"$stream\"} + on (stream) 2 * aceswarm_stream_state{stream=\"$stream\",state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"false\"} == 1)) or on (stream) max by (stream) (5 * (aceswarm_stream_info{stream=\"$stream\",enabled=\"true\"} == 1) * on () group_left () (max(aceswarm_mode{mode=\"asleep\"}) == 1))) * on (stream) group_left (name) aceswarm_stream_info{stream=\"$stream\"}",
           "range": true,
           "instant": false,
           "legendFormat": "{{name}}",
@@ -276,6 +280,10 @@
                 "4": {
                   "text": "Disabled",
                   "color": "#8f8f8f"
+                },
+                "5": {
+                  "text": "Asleep",
+                  "color": "#5a7bbf"
                 }
               }
             }

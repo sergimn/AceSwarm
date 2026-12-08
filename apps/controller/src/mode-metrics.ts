@@ -3,7 +3,8 @@ import { Counter, Gauge, type Registry } from "@prometheus-io/client";
 
 /**
  * Why the mode changed: the UI or the API asked for it, its time was up (Hyperactive's, or Normal's
- * with nobody watching), the admin no longer allows Hyperactive, or a player outside the page asked
+ * with nobody watching), the admin no longer allows the mode (Hyperactive, or Asleep with a
+ * NORMAL_TIMEOUT of 0), or a player outside the page asked
  * for a stream's playlist while AceSwarm was asleep.
  */
 export type ModeChangeReason = "asked" | "timeout" | "not-allowed" | "external-player";
@@ -16,6 +17,7 @@ const POSSIBLE_CHANGES: readonly { from: ActivityMode; to: ActivityMode; reason:
   { from: "normal", to: "hyperactive", reason: "asked" },
   { from: "normal", to: "asleep", reason: "timeout" },
   { from: "asleep", to: "normal", reason: "asked" },
+  { from: "asleep", to: "normal", reason: "not-allowed" },
   { from: "asleep", to: "normal", reason: "external-player" },
   { from: "asleep", to: "hyperactive", reason: "asked" },
 ];
@@ -31,8 +33,8 @@ export class ModeMetrics {
       help:
         "Changes of AceSwarm's mode (hyperactive, normal, asleep), from one to another, by reason (asked: from " +
         "the UI or the API, timeout: Hyperactive was not asked for again within HIPERACTIVE_TIMEOUT, or nobody " +
-        "watched a stream in Normal for NORMAL_TIMEOUT, not-allowed: the controller started in Hyperactive while " +
-        "ALLOW_HYPERACTIVE_MODE no longer allows it, external-player: a player outside the page asked for a " +
+        "watched a stream in Normal for NORMAL_TIMEOUT, not-allowed: the controller started in a mode the admin no " +
+        "longer allows, Hyperactive with ALLOW_HYPERACTIVE_MODE=false or Asleep with NORMAL_TIMEOUT=0, external-player: a player outside the page asked for a " +
         "stream's playlist while asleep)",
       labelNames: ["from", "to", "reason"],
       registers,

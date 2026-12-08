@@ -247,7 +247,7 @@ export class ControllerMetrics {
     this.streamStarts = new Histogram({
       name: "aceswarm_stream_start_seconds",
       help:
-        "Time from a stream's start (added, enabled, or the controller started) to its first video, by where " +
+        "Time from a stream's start (added, enabled, the controller started or AceSwarm woke up) to its first video, by where " +
         "that came from: its own session (own) or a hot standby on another path (standby)",
       labelNames: ["from"],
       // A stream on a path that delivers starts within seconds; one that fails on a path tries again
@@ -293,10 +293,11 @@ export class ControllerMetrics {
             state.set({ ...labels, state: candidate }, candidate === stream.state ? 1 : 0);
           }
           // A disabled stream is not expected to deliver: it has no value, so neither the alert,
-          // the dashboard's outages nor its availability count the time it was off. One that is
-          // enabled counts from the start, even before its run exists (the controller listens
-          // while it is still starting up), as an outage.
-          if (stream.enabled) {
+          // the dashboard's outages nor its availability count the time it was off. Neither is any
+          // stream while AceSwarm is asleep. One that is enabled counts from the start, even before
+          // its run exists (the controller listens while it is still starting up, or just woke up),
+          // as an outage.
+          if (stream.enabled && sources.mode?.() !== "asleep") {
             up.set(labels, stream.state === "playing" ? 1 : 0);
           }
           setFrameAge(frameAge, stream, now, sources.runningSince?.(stream.id));

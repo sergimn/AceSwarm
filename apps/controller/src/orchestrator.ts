@@ -224,7 +224,8 @@ export class Orchestrator {
     }
     this.launched = true;
     // Only now, so that AceSwarm doesn't fall asleep between choosing the engines to keep and
-    // launching the streams that keep them.
+    // launching the streams that keep them, and with Normal's whole time from now on.
+    this.modes.restartIdleTime();
     this.modeTimer = setInterval(() => {
       void this.modes.check().catch((error: unknown) => {
         this.logger.warn({ err: error }, "could not change the mode");
@@ -256,8 +257,9 @@ export class Orchestrator {
   }
 
   /**
-   * When the stream was last started: enabled, added, or taken up by this controller as it
-   * started. Undefined while it is disabled. Video from before then is from an earlier run.
+   * When the stream was last started: enabled, added, taken up by this controller as it started,
+   * or started as AceSwarm woke up. Undefined while it is disabled or AceSwarm is asleep. Video
+   * from before then is from an earlier run.
    */
   runningSince(id: string): number | undefined {
     return this.startedAt.get(id);
@@ -346,10 +348,9 @@ export class Orchestrator {
     if (this.deps.store.get(stream)?.enabled !== true) {
       return;
     }
-    if (this.asleep) {
+    await this.modes.wake("external-player", () => {
       this.deps.viewers.poll(stream, address, userAgent);
-      await this.modes.wake("external-player");
-    }
+    });
     await this.teardowns.wait(stream, this.deps.teardownWaitMs ?? TEARDOWN_WAIT_MS);
   }
 
@@ -596,7 +597,7 @@ export class Orchestrator {
    * go at the next sweep.
    */
   private applyMode(): void {
-    if (!this.launched) {
+    if (!this.launched || this.stopping) {
       // `start` launches the streams there are, unless AceSwarm is asleep.
       return;
     }
