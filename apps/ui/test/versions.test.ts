@@ -11,7 +11,8 @@ function view(overrides: Partial<VersionsView> = {}): VersionsView {
       { service: "transcoder", version: "1.2.0", commit: "0123456789abcdef" },
       { service: "netgw", version: "1.2.0", commit: "0123456789abcdef" },
     ],
-    engines: [{ version: "1.2.0", commit: "0123456789abcdef", count: 3 }],
+    engineImage: { version: "1.2.0", commit: "0123456789abcdef" },
+    engines: [{ version: "1.2.0", commit: "0123456789abcdef", current: true, count: 3 }],
     ...overrides,
   };
 }
@@ -27,13 +28,14 @@ describe("describeVersions", () => {
         view({
           ...edge,
           services: [{ service: "controller", ...edge }],
-          engines: [{ ...edge, count: 1 }],
+          engineImage: edge,
+          engines: [{ ...edge, current: true, count: 1 }],
         }),
       ).version,
     ).toBe("Ace Swarm edge (0123456)");
-    expect(describeVersions(view({ version: "dev", commit: "", services: [], engines: [] })).version).toBe(
-      "Ace Swarm dev",
-    );
+    expect(
+      describeVersions(view({ version: "dev", commit: "", services: [], engineImage: null, engines: [] })).version,
+    ).toBe("Ace Swarm dev");
   });
 
   it("says nothing more while every part runs the controller's version", () => {
@@ -54,7 +56,7 @@ describe("describeVersions", () => {
     expect(text.services).toBe(
       "The transcoder runs 1.1.0 and the network gateway runs a version from before Ace Swarm showed versions, " +
         "while the controller runs 1.2.0. The parts of Ace Swarm only work with parts of the same version: " +
-        "update them all to one release (Updating, in the README).",
+        "update them all to one version (Updating, in the README).",
     );
   });
 
@@ -72,6 +74,7 @@ describe("describeVersions", () => {
         version: "edge",
         commit: "aaaaaaaaaa",
         services: [{ service: "netgw", version: "edge", commit: "bbbbbbbbbb" }],
+        engineImage: null,
         engines: [],
       }),
     );
@@ -80,21 +83,47 @@ describe("describeVersions", () => {
     );
   });
 
-  it("counts the engines that still run another version", () => {
-    const one = describeVersions(view({ engines: [{ version: "1.1.0", commit: "", count: 1 }] }));
-    expect(one.engines).toBe("1 engine runs 1.1.0: it moves to the current engine image when its stream restarts.");
+  it("names an engine image of another version, such as a leftover pin, with the services", () => {
+    const text = describeVersions(view({ engineImage: { version: "1.1.0", commit: "" } }));
+    expect(text.services).toMatch(/^The engine image \(ENGINE_IMAGE\) is 1\.1\.0, while the controller runs 1\.2\.0\./);
+    expect(warningText(text)).toBe("Parts of Ace Swarm run other versions: see the bottom of the page");
+  });
+
+  it("claims nothing about an engine image of the admin's own, nor about the engines that run it", () => {
+    const text = describeVersions(
+      view({
+        engineImage: { version: "unknown", commit: "" },
+        engines: [{ version: "unknown", commit: "", current: true, count: 2 }],
+      }),
+    );
+    expect([text.services, text.engines]).toEqual([undefined, undefined]);
+  });
+
+  it("counts the engines that still run an older engine image", () => {
+    const one = describeVersions(
+      view({
+        engines: [
+          { version: "1.1.0", commit: "", current: false, count: 1 },
+          { version: "1.2.0", commit: "", current: true, count: 2 },
+        ],
+      }),
+    );
+    expect(one.engines).toBe(
+      "1 engine runs an older engine image (1.1.0): it moves to the current one when the controller replaces it " +
+        "with a new engine.",
+    );
     const several = describeVersions(
       view({
         engines: [
-          { version: "1.1.0", commit: "", count: 2 },
-          { version: "1.2.0", commit: "", count: 4 },
-          { version: "unknown", commit: "", count: 1 },
+          { version: "1.1.0", commit: "", current: false, count: 2 },
+          { version: "1.2.0", commit: "", current: true, count: 4 },
+          { version: "unknown", commit: "", current: false, count: 1 },
         ],
       }),
     );
     expect(several.engines).toBe(
-      "3 engines run 1.1.0 or a version from before Ace Swarm showed versions: " +
-        "each moves to the current engine image when its stream restarts.",
+      "3 engines run an older engine image (1.1.0 or a version from before Ace Swarm showed versions): " +
+        "each moves to the current one when the controller replaces it with a new engine.",
     );
   });
 
@@ -103,6 +132,7 @@ describe("describeVersions", () => {
       version: "1.3.0",
       commit: "fedcba9876543210",
       services: [{ service: "controller", version: "1.3.0", commit: "fedcba9876543210" }],
+      engineImage: { version: "1.3.0", commit: "fedcba9876543210" },
       engines: [],
     });
     const text = describeVersions(updated, RELEASE);
@@ -126,7 +156,7 @@ describe("footerText and warningText", () => {
           { service: "controller", version: "1.2.0", commit: "" },
           { service: "netgw", version: "1.1.0", commit: "" },
         ],
-        engines: [{ version: "1.1.0", commit: "", count: 1 }],
+        engines: [{ version: "1.1.0", commit: "", current: false, count: 1 }],
       }),
       RELEASE,
     );
@@ -135,7 +165,10 @@ describe("footerText and warningText", () => {
   });
 
   it("give engines of another version a line in the footer, and no warning", () => {
-    const engines = describeVersions(view({ engines: [{ version: "1.1.0", commit: "", count: 2 }] }), RELEASE);
+    const engines = describeVersions(
+      view({ engines: [{ version: "1.1.0", commit: "", current: false, count: 2 }] }),
+      RELEASE,
+    );
     expect(footerText(engines)).toBe(`Ace Swarm 1.2.0. ${engines.engines ?? ""}`);
     expect(warningText(engines)).toBe("");
   });

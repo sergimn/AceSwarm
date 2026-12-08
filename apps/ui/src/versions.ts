@@ -17,15 +17,22 @@ export interface VersionText {
   readonly version: string;
   /** The page is from an older controller than the one that runs now; none while it isn't. */
   readonly reload: string | undefined;
-  /** The services that run another version than the controller, and what to do; none when all agree. */
+  /**
+   * The services, and the engine image new engines start from, that run another version than the
+   * controller, and what to do; none when all agree.
+   */
   readonly services: string | undefined;
-  /** The engines that still run another version; none when all agree. */
+  /** The engines that still run an older engine image; none while every engine runs the current one. */
   readonly engines: string | undefined;
 }
 
 /** A part's build in words a user understands. */
 function say(build: BuildInfo): string {
   return build.version === "unknown" ? "a version from before Ace Swarm showed versions" : buildLabel(build);
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 /** "a", "a and b", "a, b and c". */
@@ -40,12 +47,22 @@ function list(items: readonly string[]): string {
  */
 export function describeVersions(view: VersionsView, page?: BuildInfo): VersionText {
   const controller: BuildInfo = { version: view.version, commit: view.commit };
-  const others = view.services.filter(
-    (entry) => entry.version !== null && !sameBuild(controller, { version: entry.version, commit: entry.commit }),
-  );
-  const engines = view.engines.filter((entry) => !sameBuild(controller, entry));
-  const engineCount = engines.reduce((sum, entry) => sum + entry.count, 0);
-  const one = engineCount === 1;
+  const others = view.services
+    .filter(
+      (entry) => entry.version !== null && !sameBuild(controller, { version: entry.version, commit: entry.commit }),
+    )
+    .map(
+      (entry) =>
+        `the ${SERVICE_NAMES[entry.service]} runs ${say({ version: entry.version ?? "", commit: entry.commit })}`,
+    );
+  // An engine image of the admin's own doesn't say its version: nothing to compare.
+  const image = view.engineImage;
+  if (image !== null && image.version !== "unknown" && !sameBuild(controller, image)) {
+    others.push(`the engine image (ENGINE_IMAGE) is ${buildLabel(image)}`);
+  }
+  const old = view.engines.filter((entry) => !entry.current);
+  const oldCount = old.reduce((sum, entry) => sum + entry.count, 0);
+  const one = oldCount === 1;
   return {
     version: `Ace Swarm ${buildLabel(controller)}`,
     reload:
@@ -55,11 +72,11 @@ export function describeVersions(view: VersionsView, page?: BuildInfo): VersionT
     services:
       others.length === 0
         ? undefined
-        : `${list(others.map((entry) => `the ${SERVICE_NAMES[entry.service]} runs ${say({ version: entry.version ?? "", commit: entry.commit })}`)).replace(/^t/, "T")}, while the controller runs ${buildLabel(controller)}. The parts of Ace Swarm only work with parts of the same version: update them all to one release (Updating, in the README).`,
+        : `${capitalize(list(others))}, while the controller runs ${buildLabel(controller)}. The parts of Ace Swarm only work with parts of the same version: update them all to one version (Updating, in the README).`,
     engines:
-      engineCount === 0
+      oldCount === 0
         ? undefined
-        : `${String(engineCount)} ${one ? "engine runs" : "engines run"} ${[...new Set(engines.map((entry) => say(entry)))].join(" or ")}: ${one ? "it moves" : "each moves"} to the current engine image when its stream restarts.`,
+        : `${String(oldCount)} ${one ? "engine runs" : "engines run"} an older engine image (${[...new Set(old.map((entry) => say(entry)))].join(" or ")}): ${one ? "it moves" : "each moves"} to the current one when the controller replaces it with a new engine.`,
   };
 }
 
@@ -78,9 +95,9 @@ export function warningText(text: VersionText): string {
 }
 
 /**
- * Shows the version in the page's footer, and warns at the top when the services run different
- * versions, or when the page is from before an update. Engines of an older version are expected for
- * a while after an update: only the footer says so.
+ * Shows the version in the page's footer, and warns at the top when the services or the engine image
+ * run different versions, or when the page is from before an update. Engines of an older image are
+ * expected for a while after an update: only the footer says so.
  */
 export class VersionNotice {
   private readonly footer: HTMLElement;

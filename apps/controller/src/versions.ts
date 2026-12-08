@@ -15,7 +15,9 @@ export interface VersionCheckOptions {
   own: BuildInfo;
   /** The services to ask, at their API's base URL. */
   services: readonly { service: Exclude<VersionedService, "controller">; url: string }[];
-  docker: Pick<DockerClient, "listContainers" | "inspectContainer">;
+  /** The image the controller starts engines from (ENGINE_IMAGE). */
+  engineImage: string;
+  docker: Pick<DockerClient, "listContainers" | "inspectContainer" | "inspectImage">;
   stack: string;
   logger: Logger;
   /** Where to export the engines' versions (the other parts export their own). */
@@ -24,10 +26,27 @@ export interface VersionCheckOptions {
   fetchVersion?: (url: string) => Promise<ServiceVersion>;
 }
 
+interface Engine {
+  build: BuildInfo;
+  /** The id of its image; empty when the runtime didn't say. */
+  imageId: string;
+}
+
+/** An image id without its `sha256:` prefix, which runtimes write in some places and not others. */
+function imageId(id = ""): string {
+  return id.replace(/^sha256:/, "");
+}
+
+/** An image's build, from its environment: `unknown` when it doesn't say. */
+function buildOf(env: readonly string[]): BuildInfo {
+  return { version: envValue(env, "ACESWARM_VERSION") ?? "unknown", commit: envValue(env, "ACESWARM_COMMIT") ?? "" };
+}
+
 /**
  * Finds out which version every part of AceSwarm runs: the controller (and the page it serves),
- * the transcoder, the network gateway and each engine. The parts are only promised to work with
- * parts of the same version, so the page warns when they differ, and so does the log.
+ * the transcoder, the network gateway, the engine image and each engine. The parts are only
+ * promised to work with parts of the same version, so the page warns when they differ, and so does
+ * the log.
  */
 export class VersionCheck {
   private readonly options: VersionCheckOptions;
@@ -35,8 +54,10 @@ export class VersionCheck {
   private readonly fetchVersion: (url: string) => Promise<ServiceVersion>;
   /** Each service's last answer; a service that doesn't answer now keeps it (it may restart). */
   private readonly services = new Map<VersionedService, BuildInfo>();
-  /** The build of each running engine, by container id: an engine's image never changes. */
-  private engines = new Map<string, BuildInfo>();
+  /** The engine image's id and build; undefined while there is no image of that name. */
+  private image: { id: string; build: BuildInfo } | undefined;
+  /** Each running engine, by container id: an engine's image never changes. */
+  private engines = new Map<string, Engine>();
   /** What the log last said about the services, and about the engines. */
   private lastServices = "";
   private lastEngines = "";
@@ -54,17 +75,39 @@ export class VersionCheck {
       return;
     }
     const view = (): VersionsView => this.view();
+    const registers = [options.registry];
     new Gauge({
       name: "aceswarm_engine_images",
       help:
-        "Running engines by the AceSwarm version of their image (unknown: an image from before versions); " +
-        "an engine keeps its image until it is replaced",
+        "Running engines by the AceSwarm version of their image (unknown: an image that doesn't say); " +
+        "an engine keeps its image until the controller replaces it with a new engine",
       labelNames: ["version", "commit"],
-      registers: [options.registry],
+      registers,
       collect(this: Gauge<"version" | "commit">) {
         this.reset();
+        const counts = new Map<string, { version: string; commit: string; count: number }>();
         for (const { version, commit, count } of view().engines) {
+          const entry = counts.get(`${version} ${commit}`) ?? { version, commit, count: 0 };
+          entry.count += count;
+          counts.set(`${version} ${commit}`, entry);
+        }
+        for (const { version, commit, count } of counts.values()) {
           this.set({ version, commit }, count);
+        }
+      },
+    });
+    new Gauge({
+      name: "aceswarm_engine_image_info",
+      help:
+        "1 for the AceSwarm version of the image new engines start from (ENGINE_IMAGE; unknown: an image " +
+        "that doesn't say); no value while there is no image of that name",
+      labelNames: ["version", "commit"],
+      registers,
+      collect(this: Gauge<"version" | "commit">) {
+        this.reset();
+        const image = view().engineImage;
+        if (image !== null) {
+          this.set(image, 1);
         }
       },
     });
@@ -107,9 +150,11 @@ export class VersionCheck {
   view(): VersionsView {
     const { own } = this.options;
     const counts = new Map<string, VersionsView["engines"][number]>();
-    for (const { version, commit } of this.engines.values()) {
-      const key = `${version} ${commit}`;
-      const entry = counts.get(key) ?? { version, commit, count: 0 };
+    for (const engine of this.engines.values()) {
+      const { version, commit } = engine.build;
+      const current = this.isCurrent(engine);
+      const key = `${version} ${commit} ${String(current)}`;
+      const entry = counts.get(key) ?? { version, commit, current, count: 0 };
       entry.count += 1;
       counts.set(key, entry);
     }
@@ -123,11 +168,27 @@ export class VersionCheck {
           return { service, version: build?.version ?? null, commit: build?.commit ?? "" };
         }),
       ],
+      engineImage: this.image === undefined ? null : { ...this.image.build },
       engines: counts
         .values()
         .toArray()
-        .toSorted((a, b) => a.version.localeCompare(b.version) || a.commit.localeCompare(b.commit)),
+        .toSorted(
+          (a, b) =>
+            a.version.localeCompare(b.version) ||
+            a.commit.localeCompare(b.commit) ||
+            Number(a.current) - Number(b.current),
+        ),
     };
+  }
+
+  /**
+   * Whether an engine runs the engine image. Without the image (not pulled yet) or the engine's
+   * image id, an engine of the controller's build counts as current.
+   */
+  private isCurrent(engine: Engine): boolean {
+    return this.image === undefined || engine.imageId === ""
+      ? sameBuild(this.options.own, engine.build)
+      : engine.imageId === this.image.id;
   }
 
   private async askService(service: VersionedService, url: string): Promise<void> {
@@ -145,9 +206,11 @@ export class VersionCheck {
   }
 
   private async findEngines(): Promise<void> {
-    const { docker, stack } = this.options;
+    const { docker, stack, engineImage } = this.options;
+    const image = await docker.inspectImage(engineImage);
+    this.image = image === undefined ? undefined : { id: imageId(image.Id), build: buildOf(image.Config?.Env ?? []) };
     const containers = await docker.listContainers({ [STACK_LABEL]: stack, [ROLE_LABEL]: "engine" });
-    const found = new Map<string, BuildInfo>();
+    const found = new Map<string, Engine>();
     for (const container of containers) {
       if (container.State !== "running") {
         continue;
@@ -159,52 +222,55 @@ export class VersionCheck {
       }
       const details = await docker.inspectContainer(container.Id);
       if (details !== undefined) {
-        const env = details.Config.Env ?? [];
-        found.set(container.Id, {
-          version: envValue(env, "ACESWARM_VERSION") ?? "unknown",
-          commit: envValue(env, "ACESWARM_COMMIT") ?? "",
-        });
+        found.set(container.Id, { build: buildOf(details.Config.Env ?? []), imageId: imageId(container.ImageID) });
       }
     }
     this.engines = found;
   }
 
   /**
-   * Logs when the services that run another build than the controller change, as a warning: they
-   * are only known to work with parts of the same version. Engines of another build are expected
-   * for a while after an update, so they are logged when their builds change, and only as info.
+   * Logs when the parts that run another build than the controller change: the services and the
+   * engine image as a warning, since they are only known to work with parts of the same version.
+   * Engines that still run an older image are expected for a while after an update, so they are
+   * logged when their builds change, and only as info. An engine image of the admin's own, which
+   * doesn't say its version, is left out.
    */
   private report(): void {
     const { own } = this.options;
     const view = this.view();
     const services = view.services
       .filter((entry) => entry.version !== null && !sameBuild(own, { version: entry.version, commit: entry.commit }))
-      .map((entry) => `${entry.service} ${buildLabel({ version: entry.version ?? "", commit: entry.commit })}`)
-      .join(", ");
-    if (services !== this.lastServices) {
-      this.lastServices = services;
-      if (services === "") {
+      .map((entry) => `${entry.service} ${buildLabel({ version: entry.version ?? "", commit: entry.commit })}`);
+    const image = view.engineImage;
+    if (image !== null && image.version !== "unknown" && !sameBuild(own, image)) {
+      services.push(`engine image ${buildLabel(image)}`);
+    }
+    const others = services.join(", ");
+    if (others !== this.lastServices) {
+      this.lastServices = others;
+      if (others === "") {
         this.logger.info({ version: buildLabel(own) }, "every service runs this version");
       } else {
         this.logger.warn(
-          { version: buildLabel(own), others: services },
-          "services run another version: only parts of the same version are known to work together",
+          { version: buildLabel(own), others },
+          "parts of AceSwarm run another version: only parts of the same version are known to work together",
         );
       }
     }
-    const engines = [
-      ...new Set(view.engines.filter((entry) => !sameBuild(own, entry)).map((entry) => buildLabel(entry))),
-    ].join(", ");
+    const engines = [...new Set(view.engines.filter((entry) => !entry.current).map((entry) => buildLabel(entry)))].join(
+      ", ",
+    );
     if (engines === this.lastEngines) {
       return;
     }
     this.lastEngines = engines;
     if (engines === "") {
-      this.logger.info({ version: buildLabel(own) }, "every engine runs this version");
+      this.logger.info({ version: buildLabel(own) }, "every engine runs the engine image");
     } else {
       this.logger.info(
         { version: buildLabel(own), others: engines },
-        "engines of another version run: each moves to the current engine image when its stream restarts",
+        "engines of an older engine image run: each moves to the engine image when the controller replaces it " +
+          "with a new engine",
       );
     }
   }

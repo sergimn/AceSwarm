@@ -3375,7 +3375,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engines lines count the running engines by the AceSwarm version and commit of their image (aceswarm_engine_images): an engine keeps its image until it is replaced, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. A part from before versions has no line, or says unknown.",
+      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engine image line is the image new engines start from (ENGINE_IMAGE, aceswarm_engine_image_info). The engines lines count the running engines by the version and commit of their image (aceswarm_engine_images): an engine keeps its image until the controller replaces it with a new engine, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. unknown: an image that doesn't say its version (one of your own, or from before versions); a service from before versions has no line.",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -3384,7 +3384,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (service, version, commit) (aceswarm_build_info or label_replace(aceswarm_engine_images, \"service\", \"engines\", \"\", \"\"))",
+          "expr": "sum by (service, version, commit) (aceswarm_build_info or label_replace(aceswarm_engine_image_info, \"service\", \"engine image\", \"\", \"\") or label_replace(aceswarm_engine_images, \"service\", \"engines\", \"\", \"\"))",
           "range": false,
           "instant": true,
           "refId": "A",

@@ -555,9 +555,15 @@ export interface VersionsView {
    */
   services: { service: VersionedService; version: string | null; commit: string }[];
   /**
-   * The engines that run, by the version and commit of their image: `unknown` for an image from
-   * before versions. An engine keeps its image until its stream restarts, so after an update some
-   * run the old version for a while.
+   * The engine image the controller starts engines from (ENGINE_IMAGE), by its version and commit:
+   * `unknown` for an image that doesn't say (one of the admin's own, or from before versions). Null
+   * while there is no image of that name (the controller pulls it for the next engine).
    */
-  engines: { version: string; commit: string; count: number }[];
+  engineImage: { version: string; commit: string } | null;
+  /**
+   * The engines that run, by the version and commit of their image (`unknown` as above), and
+   * whether that is the engine image (`current`). An engine keeps its image until the controller
+   * replaces it with a new engine, so after an update some run an older image for a while.
+   */
+  engines: { version: string; commit: string; current: boolean; count: number }[];
 }

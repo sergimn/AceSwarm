@@ -3,13 +3,21 @@ import { HttpError } from "@aceswarm/shared/http";
 import { createLogger, type Logger } from "@aceswarm/shared/logger";
 import { Registry } from "@prometheus-io/client";
 import { describe, expect, it } from "vitest";
-import type { ContainerDetails, ContainerSummary } from "../src/docker.ts";
+import type { ContainerDetails, ContainerSummary, ImageDetails } from "../src/docker.ts";
 import { VersionCheck } from "../src/versions.ts";
 
 interface FakeEngine {
   id: string;
   state?: string;
   env?: string[] | null;
+  /** The id of its image. */
+  image?: string;
+}
+
+/** The engine image, as `GET /images/{name}/json` describes it; none while it isn't there. */
+interface FakeImage {
+  id: string;
+  env: string[];
 }
 
 type Answer = string | Error | { version: string; commit: string };
@@ -38,14 +46,32 @@ function recordingLogger(lines: Line[]): Logger {
 function setUp(
   engines: FakeEngine[],
   answers: Record<string, Answer>,
-  options: { registry?: Registry; logger?: Logger; own?: { version: string; commit: string } } = {},
+  options: {
+    registry?: Registry;
+    logger?: Logger;
+    own?: { version: string; commit: string };
+    image?: FakeImage;
+  } = {},
 ) {
   const inspected: string[] = [];
+  const state: { image: FakeImage | undefined } = { image: options.image };
   const docker = {
+    inspectImage: (reference: string): Promise<ImageDetails | undefined> => {
+      expect(reference).toBe("example/engine:1");
+      return Promise.resolve(
+        state.image === undefined ? undefined : { Id: state.image.id, Config: { Env: state.image.env } },
+      );
+    },
     listContainers: (labels: Record<string, string>): Promise<ContainerSummary[]> => {
       expect(labels).toEqual({ "aceswarm.stack": "aceswarm", "aceswarm.role": "engine" });
       return Promise.resolve(
-        engines.map((engine) => ({ Id: engine.id, Names: [], State: engine.state ?? "running", Labels: {} })),
+        engines.map((engine) => ({
+          Id: engine.id,
+          Names: [],
+          State: engine.state ?? "running",
+          Labels: {},
+          ...(engine.image !== undefined && { ImageID: engine.image }),
+        })),
       );
     },
     inspectContainer: (id: string): Promise<ContainerDetails | undefined> => {
@@ -73,13 +99,14 @@ function setUp(
       { service: "transcoder", url: "http://transcoder" },
       { service: "netgw", url: "http://netgw" },
     ],
+    engineImage: "example/engine:1",
     docker,
     stack: "aceswarm",
     logger: options.logger ?? createLogger("test", "silent"),
     fetchVersion,
     ...(options.registry !== undefined && { registry: options.registry }),
   });
-  return { check, inspected, engines, answers };
+  return { check, inspected, engines, answers, state };
 }
 
 describe("VersionCheck", () => {
@@ -93,6 +120,7 @@ describe("VersionCheck", () => {
         { service: "transcoder", version: null, commit: "" },
         { service: "netgw", version: null, commit: "" },
       ],
+      engineImage: null,
       engines: [],
     });
   });
@@ -114,10 +142,11 @@ describe("VersionCheck", () => {
       { service: "transcoder", version: "1.2.0", commit: "abc123" },
       { service: "netgw", version: "1.1.0", commit: "" },
     ]);
+    // Without the engine image, an engine of the controller's build is current.
     expect(check.view().engines).toEqual([
-      { version: "1.1.0", commit: "def456", count: 2 },
-      { version: "1.2.0", commit: "abc123", count: 1 },
-      { version: "unknown", commit: "", count: 1 },
+      { version: "1.1.0", commit: "def456", current: false, count: 2 },
+      { version: "1.2.0", commit: "abc123", current: true, count: 1 },
+      { version: "unknown", commit: "", current: false, count: 1 },
     ]);
   });
 
@@ -160,7 +189,7 @@ describe("VersionCheck", () => {
     expect(inspected).toEqual(["a", "b"]);
     engines.shift();
     await check.check();
-    expect(check.view().engines).toEqual([{ version: "1.2.0", commit: "", count: 1 }]);
+    expect(check.view().engines).toEqual([{ version: "1.2.0", commit: "", current: true, count: 1 }]);
   });
 
   it("starts no check while the last one still runs", async () => {
@@ -206,7 +235,7 @@ describe("VersionCheck", () => {
     await check.check();
     expect(lines.map(({ level, msg }) => [level, msg])).toEqual([
       ["info", "every service runs this version"],
-      ["info", "every engine runs this version"],
+      ["info", "every engine runs the engine image"],
     ]);
   });
 
@@ -227,5 +256,56 @@ describe("VersionCheck", () => {
         fields: { version: "edge (0123456)", others: "netgw edge (fedcba9)" },
       }),
     ]);
+  });
+
+  it("tells the engines of the engine image from those of an older image by the image they run", async () => {
+    const registry = new Registry();
+    const { check } = setUp(
+      [
+        { id: "a", image: "sha256:new", env: ["ACESWARM_VERSION=1.2.0", "ACESWARM_COMMIT=abc123"] },
+        { id: "b", image: "sha256:old", env: ["ACESWARM_VERSION=1.1.0", "ACESWARM_COMMIT=def456"] },
+      ],
+      {},
+      // Written without its prefix, as a runtime may.
+      { registry, image: { id: "new", env: ["ACESWARM_VERSION=1.2.0", "ACESWARM_COMMIT=abc123"] } },
+    );
+    await check.check();
+    expect(check.view().engineImage).toEqual({ version: "1.2.0", commit: "abc123" });
+    expect(check.view().engines).toEqual([
+      { version: "1.1.0", commit: "def456", current: false, count: 1 },
+      { version: "1.2.0", commit: "abc123", current: true, count: 1 },
+    ]);
+    const lines = (await registry.metrics())
+      .split("\n")
+      .filter((line) => line.startsWith("aceswarm_engine_image_info{"));
+    expect(lines).toEqual(['aceswarm_engine_image_info{version="1.2.0",commit="abc123"} 1']);
+  });
+
+  it("warns when the engine image is another version than the controller, such as a leftover pin", async () => {
+    const lines: Line[] = [];
+    const { check } = setUp(
+      [{ id: "a", image: "sha256:pinned", env: ["ACESWARM_VERSION=1.1.0"] }],
+      { "http://transcoder": "1.2.0", "http://netgw": "1.2.0" },
+      { logger: recordingLogger(lines), image: { id: "sha256:pinned", env: ["ACESWARM_VERSION=1.1.0"] } },
+    );
+    await check.check();
+    // The engine runs the engine image: it won't move, so only the image is named.
+    expect(check.view().engines).toEqual([{ version: "1.1.0", commit: "", current: true, count: 1 }]);
+    expect(lines).toEqual([
+      expect.objectContaining({ level: "warn", fields: { version: "1.2.0", others: "engine image 1.1.0" } }),
+    ]);
+  });
+
+  it("claims nothing about an engine image of the admin's own, which doesn't say its version", async () => {
+    const lines: Line[] = [];
+    const { check } = setUp(
+      [{ id: "a", image: "sha256:own", env: ["PATH=/bin"] }],
+      { "http://transcoder": "1.2.0", "http://netgw": "1.2.0" },
+      { logger: recordingLogger(lines), image: { id: "sha256:own", env: ["PATH=/bin"] } },
+    );
+    await check.check();
+    expect(check.view().engineImage).toEqual({ version: "unknown", commit: "" });
+    expect(check.view().engines).toEqual([{ version: "unknown", commit: "", current: true, count: 1 }]);
+    expect(lines).toEqual([]);
   });
 });

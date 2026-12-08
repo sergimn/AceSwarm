@@ -344,7 +344,12 @@ test("the overview's AceSwarm versions only asks for metrics every service and t
   new VersionCheck({
     own: { version: "dev", commit: "" },
     services: [],
-    docker: { listContainers: () => Promise.resolve([]), inspectContainer: () => Promise.resolve(undefined) },
+    engineImage: "example/engine:1",
+    docker: {
+      listContainers: () => Promise.resolve([]),
+      inspectContainer: () => Promise.resolve(undefined),
+      inspectImage: () => Promise.resolve(undefined),
+    },
     stack: "aceswarm",
     logger: createLogger("test", "silent"),
     registry: service.registry,
@@ -352,7 +357,9 @@ test("the overview's AceSwarm versions only asks for metrics every service and t
   const exported = new Set(service.registry.getMetricsAsArray().map(({ name }) => name));
   const panel = dashboard("aceswarm.json").panels.find(({ title }) => title === "AceSwarm versions");
   const asked = (panel?.targets ?? []).flatMap(({ expr }) => expr.match(/aceswarm_[a-z_]+/g) ?? []);
-  expect(new Set(asked)).toEqual(new Set(["aceswarm_build_info", "aceswarm_engine_images"]));
+  expect(new Set(asked)).toEqual(
+    new Set(["aceswarm_build_info", "aceswarm_engine_images", "aceswarm_engine_image_info"]),
+  );
   expect(asked.filter((metric) => !exported.has(metric))).toEqual([]);
   await service.app.close();
 });

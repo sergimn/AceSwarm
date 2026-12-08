@@ -194,6 +194,7 @@ const versions = new VersionCheck({
     { service: "transcoder", url: config.TRANSCODER_URL },
     { service: "netgw", url: config.NETGW_URL },
   ],
+  engineImage: config.ENGINE_IMAGE,
   docker,
   stack: config.STACK_NAME,
   logger,
