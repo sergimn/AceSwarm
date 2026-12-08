@@ -2981,7 +2981,7 @@
     },
     {
       "type": "stat",
-      "title": "Engines network setting",
+      "title": "Engines network",
       "id": 94,
       "datasource": {
         "type": "prometheus",

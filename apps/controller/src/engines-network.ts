@@ -15,7 +15,7 @@ export function parseInternal(value = ""): boolean {
   return ["true", "y", "yes", "on"].includes(value.trim().toLowerCase());
 }
 
-const RESTART = "then restart the stack: docker compose down, then docker compose up -d.";
+const RESTART = "and restart the stack: docker compose down, then docker compose up -d.";
 
 /**
  * What is wrong with an engines network that is (or isn't) internal on this runtime, and how to
@@ -30,14 +30,14 @@ export function enginesNetworkProblem(runtime: ContainerRuntime, internal: boole
     return (
       "Ace Swarm runs on Podman, but its engines network is not internal. Podman can then hide which " +
       "engine sent each packet, and the network gateway drops the engines' traffic, so streams don't start. " +
-      `Set ACESWARM_ENGINES_INTERNAL=true in .env, ${RESTART}`
+      `Set ACESWARM_ENGINES_INTERNAL=true in .env ${RESTART}`
     );
   }
   if (runtime === "docker" && internal) {
     return (
       "Ace Swarm runs on Docker, but its engines network is internal. Docker then drops the engines' " +
       "traffic to the internet, so streams don't start. Set ACESWARM_ENGINES_INTERNAL=false in .env " +
-      `(or remove the line), ${RESTART}`
+      `(or remove the line) ${RESTART}`
     );
   }
   return null;
