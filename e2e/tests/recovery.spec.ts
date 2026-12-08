@@ -35,9 +35,8 @@ test.afterAll(async () => {
 });
 
 test("recovers a stream whose swarm stalls", async ({ request }) => {
-  // With the default settings: hot standby is on, but with one path there is nowhere for a standby.
-  const settings = await request.patch("/api/settings", { data: { hotStandby: true } });
-  expect(settings.ok(), await settings.text()).toBe(true);
+  // In Hyperactive mode (resetStack) the stream has an engine of its own and would have hot
+  // standbys, but with one path there is nowhere for a standby.
   // Without a WireGuard profile the direct path is the only one, so cutting the broadcast runner
   // off at this runner's firewall is a swarm that dries up: no path can help.
   const stream = await addStream(request, bc[0]!.infohash, "Flaky");

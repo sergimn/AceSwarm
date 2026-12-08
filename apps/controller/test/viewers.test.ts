@@ -62,6 +62,37 @@ describe("viewers", () => {
     expect(tracker.list().map(({ viewer }) => viewer)).toEqual(["bbbbbbbb"]);
   });
 
+  test("say a stream was watched until a while after its last viewer left", () => {
+    const { tracker, clock } = viewers();
+    expect(tracker.watchedWithin("s1", 60_000)).toBe(false);
+    tracker.report("aaaaaaaa", "s1", "Chrome");
+    expect(tracker.watchedWithin("s1", 60_000)).toBe(true);
+    // Flipping to another stream: the one it left still counts as watched for a while.
+    tracker.report("aaaaaaaa", "s2", "Chrome");
+    clock.now += 59_000;
+    expect(tracker.watchedWithin("s1", 60_000)).toBe(true);
+    expect(tracker.watchedWithin("s2", 60_000)).toBe(true);
+    clock.now += 1000;
+    expect(tracker.watchedWithin("s1", 60_000)).toBe(false);
+    // Closing the player: from then on.
+    tracker.report("aaaaaaaa", null, "Chrome");
+    clock.now += 30_000;
+    expect(tracker.watchedWithin("s2", 60_000)).toBe(true);
+    clock.now += 30_000;
+    expect(tracker.watchedWithin("s2", 60_000)).toBe(false);
+    // A page that stops reporting counts until it is forgotten, then for the while after it.
+    tracker.report("bbbbbbbb", "s3", "Chrome");
+    clock.now += 151_000;
+    expect(tracker.count("s3")).toBe(0);
+    expect(tracker.watchedWithin("s3", 60_000)).toBe(true);
+    clock.now += 60_000;
+    expect(tracker.watchedWithin("s3", 60_000)).toBe(false);
+    // A stream that went away doesn't count as watched at all.
+    tracker.report("cccccccc", "s4", "Chrome");
+    tracker.forgetStream("s4");
+    expect(tracker.watchedWithin("s4", 60_000)).toBe(false);
+  });
+
   test("keeps at most a fixed number, dropping the one heard from longest ago", () => {
     const { tracker } = viewers(2);
     tracker.report("aaaaaaaa", "s1", "Chrome");

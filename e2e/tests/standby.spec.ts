@@ -14,7 +14,7 @@ import {
   recoveriesSucceeded,
   reportedEngines,
   resetStack,
-  sharedEngineContainers,
+  setMode,
   snapshot,
   standbyTakeovers,
   standbyTakeoversCounted,
@@ -29,7 +29,9 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * Hot standby: a stream on the direct path keeps a standby on the VPN that already pulls the
  * broadcast, so when the engine it plays from fails it moves to the standby within seconds,
  * without starting an engine or going through the recovery ladder. A stream that plays also moves
- * to the standby on the favourite path, once that one is stable. See e2e/README.md.
+ * to the standby on the favourite path, once that one is stable. It runs in Hyperactive mode, where
+ * every stream has standbys; Normal mode then takes them away from a stream that nobody watches.
+ * See e2e/README.md.
  *
  * The engine fails by being paused: it stops answering, as one that hangs. Cutting the direct path
  * off would not stall the stream here: its engine keeps getting the broadcast from the standby,
@@ -52,11 +54,6 @@ const VPN_PATH = `wg:${PROFILE}`;
 const FAILOVER_TIMEOUT_MS = 120_000;
 /** Filled in by the first test; the tests share one stream. */
 const run = { streamId: "", paused: [] as string[], broadcast: undefined as Broadcast | undefined };
-
-async function patchSettings(request: APIRequestContext, data: Record<string, boolean>): Promise<void> {
-  const response = await request.patch("/api/settings", { data });
-  expect(response.ok(), await response.text()).toBe(true);
-}
 
 async function stream(request: APIRequestContext): Promise<StreamView> {
   const view = await streamById(request, run.streamId);
@@ -174,8 +171,8 @@ async function statesUntilOn(request: APIRequestContext, path: string): Promise<
 }
 
 test.beforeAll(async ({ request }) => {
+  // Hyperactive mode: the stream has an engine of its own, and hot standbys.
   await resetStack(request);
-  await patchSettings(request, { hotStandby: true });
 });
 
 test.afterAll(async ({ request }) => {
@@ -183,7 +180,7 @@ test.afterAll(async ({ request }) => {
   if (run.broadcast !== undefined) {
     await setBroadcastInput(run.broadcast, true);
   }
-  await request.patch("/api/settings", { data: { hotStandby: false, sharedEngines: false, favouritePath: null } });
+  await request.patch("/api/settings", { data: { mode: "hyperactive", favouritePath: null } });
 });
 
 test("keeps a hot standby on the VPN once the stream plays", { tag: "@arm64" }, async ({ request }) => {
@@ -381,64 +378,29 @@ test(movesToFavourite, { tag: "@arm64" }, async ({ page, request }) => {
   }
 });
 
-test("with engines shared per path, the standby is a session on the other path's engine", async ({ request }) => {
-  await patchSettings(request, { sharedEngines: true });
+test("Normal mode removes the standbys of a stream nobody watches, and moves it to the shared engine", async ({
+  request,
+}) => {
+  await setMode(request, "normal");
   await expect
     .poll(
       async () => {
         const view = await stream(request);
-        const standby = view.standbys.map(
-          ({ path, state, engine }) => `${path} ${state} shared=${String(engine?.shared)}`,
-        );
-        return `${view.path ?? "none"} shared=${String(view.engine?.shared)}; ${standby.join(", ")}`;
+        return `${view.state} shared=${String(view.engine?.shared)}; ${String(view.standbys.length)} standbys`;
       },
       { timeout: 300_000, intervals: [2000] },
     )
-    .toBe(`${VPN_PATH} shared=true; direct hot shared=true`);
-  // The engines of its own are gone: one shared engine per path plays the stream and its standby.
+    .toBe("playing shared=true; 0 standbys");
+  // Its engines of its own are gone: the one it played from and its standby.
   await expect.poll(() => engineContainers(run.streamId), { timeout: 60_000 }).toEqual([]);
-  expect(sharedEngineContainers()).toHaveLength(2);
-  expect((await snapshot(request)).hotStandby.enabled).toBe(true);
-});
-
-test("fails over to the direct path's shared engine when the VPN's engine stops answering", async ({ request }) => {
-  const before = await waitForSteadyPlaying(request, run.streamId);
-  expect(before.engine?.shared).toBe(true);
-  const told = movesTold();
-  pauseEngine(before.engine!.name);
-  let states: Set<StreamState>;
-  try {
-    states = await statesUntilOn(request, "direct");
-  } finally {
-    unpauseEngines();
-  }
-  expect(states.has("recovering")).toBe(false);
-  await noteTakeover("failover to a standby session on a shared engine", told);
-  const after = await stream(request);
-  expect(after.engine?.shared).toBe(true);
-  expect(after.recoveries).toBe(before.recoveries + 1);
-});
-
-test("turning hot standby off removes the standbys", async ({ page, request }) => {
-  await openApp(page);
-  await page.getByRole("button", { name: "Settings", exact: true }).click();
-  const toggle = page
-    .getByRole("dialog", { name: "Settings" })
-    .getByRole("switch", { name: "Hot standby on other paths" });
-  await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-checked", "false");
-  expect((await snapshot(request)).hotStandby.enabled).toBe(false);
-  await expect.poll(async () => standbys(request), { timeout: 60_000 }).toEqual([]);
-  // The stream plays on.
-  expect((await stream(request)).state).toBe("playing");
+  expect((await stream(request)).path).toBe(VPN_PATH);
 });
 
 test("a broadcast that stops: neither engine feeds the other's old window into the stream", async ({ request }) => {
   // Two engines of its own pull the broadcast: the one it plays from and the standby on the other
   // path. Once the broadcast stops, each still has the old window, and they are each other's
   // peers: a new session or a new engine of either one gets that window from the other.
-  await patchSettings(request, { hotStandby: true, sharedEngines: false });
+  await setMode(request, "hyperactive");
   await expect
     .poll(
       async () => {

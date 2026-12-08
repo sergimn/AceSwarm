@@ -157,6 +157,16 @@ export class StreamEngines {
   }
 
   /**
+   * Before the stream's first start: whether the engine of its own that it played from before the
+   * controller restarted (the one the stream store remembers) still runs, for `startOwn` to take over.
+   */
+  async ownEngineRuns(): Promise<boolean> {
+    const name = this.deps.store.get(this.streamId)?.ownEngine ?? null;
+    const found = this.startTried || name === null ? [] : await this.deps.engines.find(this.streamId);
+    return found.some((engine) => engine.name === name);
+  }
+
+  /**
    * Takes over the stream's own engine, or creates one, leaving `current` if it is a shared engine
    * (sharing was turned off while the stream had no session). The engine taken over is `current`,
    * or else the one the stream store remembers (the one it played from before the controller

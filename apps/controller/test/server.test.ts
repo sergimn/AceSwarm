@@ -4,6 +4,7 @@ import type { BulkAddResponse, Settings } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService } from "@aceswarm/shared/service";
 import { expect, onTestFinished, test } from "vitest";
+import { HyperactiveNotAllowedError } from "../src/activity-modes.ts";
 import { UnknownPathError, type Orchestrator } from "../src/orchestrator.ts";
 import { registerRoutes } from "../src/server.ts";
 import { DuplicateStreamError, type NewStream } from "../src/stream-store.ts";
@@ -524,7 +525,7 @@ test("a single stream is still read from every text it was read from before list
 
 test("settings change one at a time, and a favourite path is a path's id or null for none", async () => {
   const service = createService({ name: "controller", logger: createLogger("test", "silent") });
-  let settings: Settings = { sharedEngines: false, hotStandby: true, favouritePath: null };
+  let settings: Settings = { mode: "normal", favouritePath: null };
   const patches: Partial<Settings>[] = [];
   const orchestrator = {
     getSettings: () => settings,
@@ -545,11 +546,11 @@ test("settings change one at a time, and a favourite path is a path's id or null
 
   const chosen = await patch({ favouritePath: "wg:vpn" });
   expect(chosen.statusCode).toBe(200);
-  expect(chosen.json()).toEqual({ sharedEngines: false, hotStandby: true, favouritePath: "wg:vpn" });
+  expect(chosen.json()).toEqual({ mode: "normal", favouritePath: "wg:vpn" });
   // Another setting leaves it as it is, and null takes it away.
-  expect((await patch({ sharedEngines: true })).json()).toMatchObject({ favouritePath: "wg:vpn" });
-  expect((await patch({ favouritePath: null })).json()).toMatchObject({ sharedEngines: true, favouritePath: null });
-  expect(patches).toEqual([{ favouritePath: "wg:vpn" }, { sharedEngines: true }, { favouritePath: null }]);
+  expect((await patch({ mode: "hyperactive" })).json()).toMatchObject({ favouritePath: "wg:vpn" });
+  expect((await patch({ favouritePath: null })).json()).toEqual({ mode: "hyperactive", favouritePath: null });
+  expect(patches).toEqual([{ favouritePath: "wg:vpn" }, { mode: "hyperactive" }, { favouritePath: null }]);
 
   // Nothing to change changes nothing.
   expect((await patch({})).json()).toEqual(settings);
@@ -560,13 +561,37 @@ test("settings change one at a time, and a favourite path is a path's id or null
     { favouritePath: 1 },
     { favouritePath: "x".repeat(65) },
     { path: "direct" },
+    { mode: "asleep" },
+    { mode: true },
+    // The switches that the modes replaced.
+    { sharedEngines: true },
+    { hotStandby: false },
   ]) {
     const refused = await patch(payload);
     expect(refused.statusCode).toBe(400);
-    expect(refused.json()).toEqual({ error: "expected { sharedEngines?, hotStandby?, favouritePath? }" });
+    expect(refused.json()).toEqual({
+      error: "expected { mode?, favouritePath? }, with mode one of hyperactive, normal",
+    });
   }
   const unknown = await patch({ favouritePath: "wg:gone" });
   expect(unknown.statusCode).toBe(400);
   expect(unknown.json()).toEqual({ error: 'There is no network path "wg:gone".' });
   expect(settings.favouritePath).toBeNull();
+});
+
+test("Hyperactive is refused while the admin doesn't allow it", async () => {
+  const service = createService({ name: "controller", logger: createLogger("test", "silent") });
+  const orchestrator = {
+    getSettings: () => ({ mode: "normal", favouritePath: null }),
+    updateSettings: () => Promise.reject(new HyperactiveNotAllowedError()),
+  } as unknown as Orchestrator;
+  await registerRoutes(service, orchestrator, { uiDir: "/nonexistent", transcoderUrl: "http://127.0.0.1:9" });
+  onTestFinished(async () => {
+    await service.app.close();
+  });
+  const refused = await service.app.inject({ method: "PATCH", url: "/api/settings", payload: { mode: "hyperactive" } });
+  expect(refused.statusCode).toBe(403);
+  expect(refused.json()).toEqual({
+    error: "Hyperactive mode is turned off on this server (ALLOW_HYPERACTIVE_MODE).",
+  });
 });
