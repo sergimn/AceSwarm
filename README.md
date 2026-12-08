@@ -79,7 +79,7 @@ All settings live in `.env`. `.env.example` explains each one. The most importan
 | `LOW_CPU_PREVIEWS`          | `false`                | `true` shows thumbnails only in the tiles, on every screen: the cheapest previews, whatever `PREVIEW_MODE` says. |
 | `PATH_STRATEGY`             | `sticky-best`          | `sticky-best` moves a stream only when its path fails. `round-robin` spreads streams over the paths that are up. |
 | `STALE_SOURCE_SECONDS`      | `60`                   | A broadcast whose live edge doesn't move for this long counts as stopped: its stream waits for it.               |
-| `ACESWARM_ENGINES_INTERNAL` | `false`                | Set to `true` on Podman.                                                                                         |
+| `ACESWARM_ENGINES_INTERNAL` | `false`                | Set to `true` on Podman. The UI says when it doesn't suit Docker or Podman.                                      |
 | `HLS_TMPFS_SIZE`            | `1g`                   | Memory for the video the transcoder serves: about 45 MB per 8 Mbit/s stream. An older `.env` has `512m`.         |
 
 ### Raspberry Pi 5
@@ -127,6 +127,8 @@ Then set these in `.env`:
 DOCKER_SOCKET=/run/user/<uid>/podman/podman.sock
 ACESWARM_ENGINES_INTERNAL=true
 ```
+
+Without `ACESWARM_ENGINES_INTERNAL=true`, streams may not start on Podman (and with `true` on Docker they don't). The controller notices: the UI shows a warning above the streams, and the controller's log has the same error. The value takes effect when the engines network is made again: run `docker compose down`, then `docker compose up -d`.
 
 Rootless Podman and rootless Docker can't load kernel modules. Load `wireguard` on the host (for example in `/etc/modules-load.d/`), or the gateway falls back to the slower `wireguard-go`.
 

@@ -1,5 +1,6 @@
 import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
 import { z } from "zod";
+import { parseInternal } from "./engines-network.ts";
 
 /**
  * What an engine uses besides its memory cache, as the dashboards count it: 146 to 162 MB in
@@ -75,6 +76,14 @@ const schema = z
     STACK_NAME: stackName,
     ENGINE_IMAGE: z.string().default("ghcr.io/sergimn/aceswarm-engine:latest"),
     ENGINE_NETWORK: z.string().default("aceswarm_engines"),
+    /**
+     * The engines network is internal (ACESWARM_ENGINES_INTERNAL, which compose.yaml also gives the
+     * network). The controller only checks that it suits the container runtime: see `EnginesNetworkCheck`.
+     */
+    ENGINES_NETWORK_INTERNAL: z
+      .string()
+      .optional()
+      .transform((value) => (value === undefined ? undefined : parseInternal(value))),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),
     /**

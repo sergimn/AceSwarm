@@ -17,6 +17,7 @@ import { Player } from "./player.ts";
 import { effectivePreviewMode, loadPreviewChoice, savePreviewChoice } from "./preview-mode.ts";
 import { PreviewManager } from "./previews.ts";
 import { SettingsDialog } from "./settings-dialog.ts";
+import { setupProblemTitle } from "./setup-problem.ts";
 import { WatchReporter } from "./watch.ts";
 
 const MAX_PREVIEWS = 12;
@@ -55,6 +56,10 @@ class App {
   private readonly summary = element("#summary");
   private readonly connection = element("#connection");
   private readonly empty = element("#empty");
+  /** What is wrong with how the stack was set up, which can keep streams from starting. */
+  private readonly setupProblem = element("#setup-problem");
+  private readonly setupProblemTitle = element("#setup-problem-title");
+  private readonly setupProblemText = element("#setup-problem-text");
   private readonly pageClock = new PageClock();
   private snapshot: Snapshot | undefined;
   private connectionStatus: ConnectionStatus = "connecting";
@@ -114,11 +119,19 @@ class App {
     this.settings.update(snapshot);
     this.summary.textContent = formatSummary(snapshot);
     this.empty.hidden = snapshot.streams.length > 0;
+    this.showSetupProblem(snapshot.enginesNetwork);
     if (this.focusedOnce || this.navigator.depth > 0) {
       return;
     }
     this.focusedOnce = true;
     (this.grid.firstTile() ?? element("[data-action=add]")).focus();
+  }
+
+  /** What keeps streams from starting, above them; the controller says what to do about it. */
+  private showSetupProblem(view: Snapshot["enginesNetwork"]): void {
+    this.setupProblem.hidden = view.problem === null;
+    setText(this.setupProblemTitle, setupProblemTitle(view));
+    setText(this.setupProblemText, view.problem ?? "");
   }
 
   /** Plays the tiles' live previews, or shows their thumbnails only. */
