@@ -234,6 +234,24 @@ export interface Snapshot {
   tilePreviews: TilePreviewsView;
   /** How often players report the stream they show full screen. */
   viewerPingSeconds: number;
+  enginesNetwork: EnginesNetworkView;
+}
+
+/** The container runtime behind the Docker API that engines are created through. */
+export type ContainerRuntime = "docker" | "podman";
+
+/**
+ * Whether the engines network suits the container runtime: Docker needs a normal one, Podman an
+ * internal one (ACESWARM_ENGINES_INTERNAL in `.env`). With the wrong one the gateway gets no
+ * engine traffic it can forward, and streams don't start.
+ */
+export interface EnginesNetworkView {
+  /** The runtime; null until its API answered, or when the answer names neither. */
+  runtime: ContainerRuntime | null;
+  /** The engines network is internal, as ACESWARM_ENGINES_INTERNAL says. */
+  internal: boolean;
+  /** What is wrong and how to fix it, in words; null while nothing is known to be wrong. */
+  problem: string | null;
 }
 
 /** How the grid's tiles may show their streams, as the admin set it in `.env`. */

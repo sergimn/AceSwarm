@@ -9,6 +9,7 @@ import { EngineResourceMonitor } from "./engine-resources.ts";
 import { EnginePlaces } from "./engine-places.ts";
 import { EngineRuns } from "./engine-runs.ts";
 import { EngineManager } from "./engines.ts";
+import { EnginesNetworkCheck } from "./engines-network.ts";
 import { ControllerMetrics } from "./metrics.ts";
 import { Orchestrator } from "./orchestrator.ts";
 import { PEER_TRAFFIC_POLL_MS, PeerTrafficMonitor } from "./peer-traffic.ts";
@@ -119,6 +120,15 @@ const sharedEngines = new SharedEngines({
     idleTimeoutMs: 120_000,
   },
 });
+// A wrong ACESWARM_ENGINES_INTERNAL for the container runtime: streams don't start, and the log,
+// the UI and the metrics say why.
+const enginesNetwork = new EnginesNetworkCheck({
+  runtime: async () => docker.runtime(),
+  internal: config.ENGINES_NETWORK_INTERNAL,
+  logger,
+  registry: service.registry,
+});
+enginesNetwork.start();
 const wireguard = new WireguardStore(config.DATA_DIR);
 const orchestrator: Orchestrator = new Orchestrator({
   store: new StreamStore(config.DATA_DIR),
@@ -140,6 +150,7 @@ const orchestrator: Orchestrator = new Orchestrator({
     maxWaitMs: config.PATH_CANARY_MAX_WAIT_SECONDS * 1000,
   },
   thumbnailsOnly: config.LOW_CPU_PREVIEWS,
+  enginesNetwork: () => enginesNetwork.view(),
   standby: {
     maxPaths: config.STANDBY_MAX_PATHS,
     failoverAfterMs: config.STANDBY_FAILOVER_SECONDS * 1000,
@@ -212,6 +223,7 @@ await runService(service, config.PORT, logger, async () => {
   clearInterval(engineResourceTimer);
   clearInterval(peerTrafficTimer);
   clearInterval(engineConnectionTimer);
+  enginesNetwork.stop();
   await orchestrator.stop();
 });
 await started;

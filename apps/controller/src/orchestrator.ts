@@ -1,4 +1,5 @@
 import type {
+  EnginesNetworkView,
   PathAssignment,
   PathStatus,
   PathView,
@@ -60,6 +61,8 @@ export interface OrchestratorDeps {
   standbyStartsMax?: number;
   /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
   thumbnailsOnly?: boolean;
+  /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`); not known without it. */
+  enginesNetwork?: () => EnginesNetworkView;
   pathPollMs?: number;
   /** How long shutting down waits for each stream's step in progress (see `stop`). */
   stopWaitMs?: number;
@@ -244,6 +247,7 @@ export class Orchestrator {
       },
       tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly === true },
       viewerPingSeconds: Math.round(this.deps.viewers.pingMs / 1000),
+      enginesNetwork: this.deps.enginesNetwork?.() ?? { runtime: null, internal: false, problem: null },
     };
   }
 

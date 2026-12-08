@@ -55,6 +55,9 @@ class App {
   private readonly summary = element("#summary");
   private readonly connection = element("#connection");
   private readonly empty = element("#empty");
+  /** What is wrong with how the stack was set up, so that no stream starts. */
+  private readonly setupProblem = element("#setup-problem");
+  private readonly setupProblemText = element("#setup-problem-text");
   private readonly pageClock = new PageClock();
   private snapshot: Snapshot | undefined;
   private connectionStatus: ConnectionStatus = "connecting";
@@ -114,6 +117,9 @@ class App {
     this.settings.update(snapshot);
     this.summary.textContent = formatSummary(snapshot);
     this.empty.hidden = snapshot.streams.length > 0;
+    const { problem } = snapshot.enginesNetwork;
+    this.setupProblem.hidden = problem === null;
+    setText(this.setupProblemText, problem ?? "");
     if (this.focusedOnce || this.navigator.depth > 0) {
       return;
     }

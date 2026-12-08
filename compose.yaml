@@ -50,6 +50,9 @@ services:
       STACK_NAME: ${ACESWARM_STACK_NAME:-aceswarm}
       ENGINE_IMAGE: ${ENGINE_IMAGE:-ghcr.io/sergimn/aceswarm-engine:latest}
       ENGINE_NETWORK: ${ACESWARM_ENGINE_NETWORK:-aceswarm_engines}
+      # What the engines network below was made with: the controller says when it doesn't suit the
+      # container runtime.
+      ENGINES_NETWORK_INTERNAL: ${ACESWARM_ENGINES_INTERNAL:-false}
       ENGINE_GATEWAY_IP: 172.31.250.2
       ENGINE_IP_RANGE: 172.31.250.128/25
       ENGINE_MEMORY_MB: ${ENGINE_MEMORY_MB:-512}
@@ -348,7 +351,8 @@ networks:
   # every capability, so an engine cannot route around the gateway (or a VPN).
   # Docker needs a normal network (it drops off-subnet traffic on internal ones). Podman needs an
   # internal one (otherwise netavark may masquerade engine traffic before it reaches the gateway,
-  # hiding which engine sent it): set ACESWARM_ENGINES_INTERNAL=true there.
+  # hiding which engine sent it): set ACESWARM_ENGINES_INTERNAL=true there. With the wrong one
+  # streams don't start, and the controller says so in its log and in the UI.
   engines:
     name: ${ACESWARM_ENGINE_NETWORK:-aceswarm_engines}
     internal: ${ACESWARM_ENGINES_INTERNAL:-false}

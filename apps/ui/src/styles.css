@@ -447,6 +447,25 @@ a {
   color: var(--red);
 }
 
+/* A setup problem that keeps every stream from starting, such as a wrong engines network. */
+.setup-problem {
+  max-width: 48em;
+  padding: 16px 20px;
+  border: 1px solid var(--red);
+  border-radius: var(--radius);
+  background: rgb(248 81 73 / 12%);
+}
+
+.setup-problem h2 {
+  margin: 0 0 6px;
+  color: var(--red);
+  font-size: 1.15em;
+}
+
+.setup-problem p {
+  margin: 0;
+}
+
 .empty {
   max-width: 32em;
   padding: 32px;

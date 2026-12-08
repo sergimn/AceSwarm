@@ -1,4 +1,26 @@
+import type { ContainerRuntime } from "@aceswarm/shared/api-types";
 import { describeError, HttpError } from "@aceswarm/shared/http";
+
+/** Subset of `GET /version`. */
+interface VersionAnswer {
+  Components?: { Name?: unknown }[] | null;
+}
+
+/**
+ * The runtime that gave this `GET /version` answer: Podman's Docker-compatible API names its
+ * first component "Podman Engine", and Docker's names its own "Engine". Undefined for neither.
+ */
+export function runtimeOf(answer: unknown): ContainerRuntime | undefined {
+  const components = (answer as VersionAnswer | null)?.Components;
+  if (!Array.isArray(components)) {
+    return undefined;
+  }
+  const names = components.map(({ Name }) => (typeof Name === "string" ? Name : ""));
+  if (names.some((name) => /\bpodman\b/i.test(name))) {
+    return "podman";
+  }
+  return names.includes("Engine") ? "docker" : undefined;
+}
 
 /** Subset of `GET /containers/json` items that the controller uses. */
 export interface ContainerSummary {
@@ -63,6 +85,15 @@ export class DockerClient {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Whether the API is Docker's or Podman's (`GET /version`, which the socket proxy allows);
+   * undefined when the answer names neither. Throws when the API doesn't answer.
+   */
+  async runtime(): Promise<ContainerRuntime | undefined> {
+    const response = await this.call("GET", "/version", undefined, [200], 10_000);
+    return runtimeOf(await response.json());
   }
 
   async listContainers(labels: Record<string, string>): Promise<ContainerSummary[]> {
