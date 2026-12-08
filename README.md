@@ -108,7 +108,7 @@ DOCKER_SOCKET=/run/user/<uid>/podman/podman.sock
 ACESWARM_ENGINES_INTERNAL=true
 ```
 
-Without `ACESWARM_ENGINES_INTERNAL=true`, streams don't start on Podman. The controller notices: the UI shows a warning above the streams, and the controller's log has the same error. The same goes for `true` on Docker. The value takes effect when the engines network is made again: run `docker compose down`, then `docker compose up -d`.
+Without `ACESWARM_ENGINES_INTERNAL=true`, streams may not start on Podman (and with `true` on Docker they don't). The controller notices: the UI shows a warning above the streams, and the controller's log has the same error. The value takes effect when the engines network is made again: run `docker compose down`, then `docker compose up -d`.
 
 Rootless Podman and rootless Docker can't load kernel modules. Load `wireguard` on the host (for example in `/etc/modules-load.d/`), or the gateway falls back to the slower `wireguard-go`.
 

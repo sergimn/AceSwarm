@@ -4,6 +4,8 @@ import { Gauge, type Registry } from "@prometheus-io/client";
 
 /** How often the Docker API is asked again while it doesn't answer, as while the socket proxy starts. */
 export const RUNTIME_RETRY_MS = 10_000;
+/** After this many failed asks in a row (a minute), the log says the setting isn't checked yet. */
+export const RUNTIME_FAILURES_TO_WARN = 6;
 /** How often a wrong setting is logged again: it stays wrong until the stack restarts with another. */
 export const PROBLEM_LOG_MS = 600_000;
 
@@ -11,7 +13,7 @@ export const PROBLEM_LOG_MS = 600_000;
  * Whether ACESWARM_ENGINES_INTERNAL says the engines network is internal, read the way Docker
  * Compose reads it for the network's `internal:` in compose.yaml.
  */
-export function parseInternal(value = ""): boolean {
+export function parseInternal(value: string): boolean {
   return ["true", "y", "yes", "on"].includes(value.trim().toLowerCase());
 }
 
@@ -21,16 +23,16 @@ const RESTART = "and restart the stack: docker compose down, then docker compose
  * What is wrong with an engines network that is (or isn't) internal on this runtime, and how to
  * fix it; null when it suits the runtime. Engines send all their traffic to the network gateway,
  * which forwards only what comes from a known engine's address. Docker drops traffic that leaves
- * an internal network's subnet, so it never gets there; Podman's netavark masquerades traffic on a
- * network that isn't internal (once the host's bridge netfilter is on), so it comes from the
- * network's own address instead, and the gateway drops it.
+ * an internal network's subnet, so it never gets there. Podman's netavark masquerades traffic on a
+ * network that isn't internal once the host's bridge netfilter is on, so it comes from the
+ * network's own address instead, and the gateway drops it; a host without it plays.
  */
 export function enginesNetworkProblem(runtime: ContainerRuntime, internal: boolean): string | null {
   if (runtime === "podman" && !internal) {
     return (
       "Ace Swarm runs on Podman, but its engines network is not internal. Podman can then hide which " +
-      "engine sent each packet, and the network gateway drops the engines' traffic, so streams don't start. " +
-      `Set ACESWARM_ENGINES_INTERNAL=true in .env ${RESTART}`
+      "engine sent each packet, and where it does, the network gateway drops the engines' traffic and " +
+      `streams don't start. Set ACESWARM_ENGINES_INTERNAL=true in .env ${RESTART}`
     );
   }
   if (runtime === "docker" && internal) {
@@ -46,8 +48,11 @@ export function enginesNetworkProblem(runtime: ContainerRuntime, internal: boole
 export interface EnginesNetworkCheckDeps {
   /** Which runtime the Docker API is (`DockerClient.runtime`); undefined when it names neither. */
   runtime: () => Promise<ContainerRuntime | undefined>;
-  /** The setting: the engines network is internal (ACESWARM_ENGINES_INTERNAL). */
-  internal: boolean;
+  /**
+   * The setting: the engines network is internal (ACESWARM_ENGINES_INTERNAL). Undefined when
+   * compose.yaml doesn't pass it, as an older one doesn't: the check doesn't run then.
+   */
+  internal: boolean | undefined;
   logger: Logger;
   /** Registers the `aceswarm_engines_network_setting_wrong` gauge; no metric without it. */
   registry?: Registry;
@@ -64,6 +69,7 @@ export class EnginesNetworkCheck {
   private readonly deps: EnginesNetworkCheckDeps;
   private runtime: ContainerRuntime | null = null;
   private problem: string | null = null;
+  private failures = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private stopped = false;
 
@@ -74,12 +80,13 @@ export class EnginesNetworkCheck {
         name: "aceswarm_engines_network_setting_wrong",
         help:
           "1 when ACESWARM_ENGINES_INTERNAL doesn't suit the container runtime (true on Docker, false on " +
-          "Podman), and streams don't start; 0 when it suits. None until the Docker API said which runtime it is",
+          "Podman), which keeps streams from starting (on Podman, where it masquerades engine traffic); 0 " +
+          "when it suits. None until the Docker API said which runtime it is",
         labelNames: ["runtime", "internal"],
         registers: [deps.registry],
         collect: () => {
           gauge.reset();
-          if (this.runtime !== null) {
+          if (this.runtime !== null && deps.internal !== undefined) {
             gauge.set({ runtime: this.runtime, internal: String(deps.internal) }, this.problem === null ? 0 : 1);
           }
         },
@@ -88,7 +95,13 @@ export class EnginesNetworkCheck {
   }
 
   start(): void {
-    void this.ask();
+    if (this.deps.internal === undefined) {
+      this.deps.logger.info(
+        "compose.yaml doesn't pass the controller ACESWARM_ENGINES_INTERNAL (an older compose.yaml): it is not checked",
+      );
+      return;
+    }
+    void this.ask(this.deps.internal);
   }
 
   stop(): void {
@@ -97,19 +110,28 @@ export class EnginesNetworkCheck {
   }
 
   view(): EnginesNetworkView {
-    return { runtime: this.runtime, internal: this.deps.internal, problem: this.problem };
+    return { runtime: this.runtime, internal: this.deps.internal ?? null, problem: this.problem };
   }
 
-  private async ask(): Promise<void> {
-    const { logger, internal } = this.deps;
+  private async ask(internal: boolean): Promise<void> {
+    const { logger } = this.deps;
     let runtime: ContainerRuntime | undefined;
     try {
       runtime = await this.deps.runtime();
     } catch (error) {
-      if (!this.stopped) {
-        logger.debug({ err: error }, "could not ask the Docker API which runtime it is; asking again");
-        this.timer = setTimeout(() => void this.ask(), this.deps.retryMs ?? RUNTIME_RETRY_MS);
+      if (this.stopped) {
+        return;
       }
+      this.failures += 1;
+      if (this.failures === RUNTIME_FAILURES_TO_WARN) {
+        logger.warn(
+          { err: error },
+          "the Docker API has not said which runtime it is for a minute: ACESWARM_ENGINES_INTERNAL is not checked until it does",
+        );
+      } else {
+        logger.debug({ err: error }, "could not ask the Docker API which runtime it is; asking again");
+      }
+      this.timer = setTimeout(() => void this.ask(internal), this.deps.retryMs ?? RUNTIME_RETRY_MS);
       return;
     }
     if (this.stopped) {
@@ -128,16 +150,16 @@ export class EnginesNetworkCheck {
       logger.info({ runtime, enginesNetworkInternal: internal }, "the engines network suits the container runtime");
       return;
     }
-    this.logProblem();
+    this.logProblem(internal);
   }
 
-  private logProblem(): void {
+  private logProblem(internal: boolean): void {
     if (this.stopped || this.problem === null) {
       return;
     }
-    this.deps.logger.error({ runtime: this.runtime, enginesNetworkInternal: this.deps.internal }, this.problem);
+    this.deps.logger.error({ runtime: this.runtime, enginesNetworkInternal: internal }, this.problem);
     this.timer = setTimeout(() => {
-      this.logProblem();
+      this.logProblem(internal);
     }, this.deps.logEveryMs ?? PROBLEM_LOG_MS);
   }
 }

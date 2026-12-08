@@ -70,7 +70,8 @@ test("the controller finds the engines network setting right for the container r
   const labels = `runtime="${runtime}",internal="${String(podman)}"`;
   expect(metricValue(metrics, "aceswarm_engines_network_setting_wrong", labels)).toBe(0);
   await openApp(page);
-  await expect(page.locator(".tile").first()).toBeVisible();
+  // The summary is written from the first snapshot, which also decides on the warning.
+  await expect(page.locator("#summary")).not.toBeEmpty();
   await expect(page.locator("#setup-problem")).toBeHidden();
 });
 
@@ -92,12 +93,10 @@ test("the UI warns above the streams while the engines network setting is wrong"
     });
   });
   await openApp(page);
-  const warning = page.getByRole("alert").filter({ hasText: "Streams can't start" });
+  const warning = page.getByRole("alert").filter({ hasText: "The engines network setting doesn't suit Podman" });
   await expect(warning).toBeVisible();
   await expect(warning).toContainText(problem);
-  // Above the streams, which stay where they are.
-  const tile = page.locator(".tile").first();
-  await expect(tile).toBeVisible();
-  const [warningBox, tileBox] = [await warning.boundingBox(), await tile.boundingBox()];
-  expect(warningBox!.y + warningBox!.height).toBeLessThanOrEqual(tileBox!.y);
+  // Above the streams, whatever streams there are.
+  const [warningBox, gridBox] = [await warning.boundingBox(), await page.locator("#grid").boundingBox()];
+  expect(warningBox!.y + warningBox!.height).toBeLessThanOrEqual(gridBox!.y);
 });

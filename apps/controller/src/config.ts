@@ -75,7 +75,10 @@ const schema = z
      * The engines network is internal (ACESWARM_ENGINES_INTERNAL, which compose.yaml also gives the
      * network). The controller only checks that it suits the container runtime: see `EnginesNetworkCheck`.
      */
-    ENGINES_NETWORK_INTERNAL: z.string().default("false").transform(parseInternal),
+    ENGINES_NETWORK_INTERNAL: z
+      .string()
+      .optional()
+      .transform((value) => (value === undefined ? undefined : parseInternal(value))),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),
     /**

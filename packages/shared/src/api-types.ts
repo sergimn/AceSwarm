@@ -248,8 +248,11 @@ export type ContainerRuntime = "docker" | "podman";
 export interface EnginesNetworkView {
   /** The runtime; null until its API answered, or when the answer names neither. */
   runtime: ContainerRuntime | null;
-  /** The engines network is internal, as ACESWARM_ENGINES_INTERNAL says. */
-  internal: boolean;
+  /**
+   * The engines network is internal, as ACESWARM_ENGINES_INTERNAL says; null when compose.yaml
+   * doesn't pass the controller the setting (an older one doesn't), which then isn't checked.
+   */
+  internal: boolean | null;
   /** What is wrong and how to fix it, in words; null while nothing is known to be wrong. */
   problem: string | null;
 }

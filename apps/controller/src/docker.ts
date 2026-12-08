@@ -3,7 +3,7 @@ import { describeError, HttpError } from "@aceswarm/shared/http";
 
 /** Subset of `GET /version`. */
 interface VersionAnswer {
-  Components?: { Name?: unknown }[] | null;
+  Components?: ({ Name?: unknown } | null)[] | null;
 }
 
 /**
@@ -15,7 +15,7 @@ export function runtimeOf(answer: unknown): ContainerRuntime | undefined {
   if (!Array.isArray(components)) {
     return undefined;
   }
-  const names = components.map(({ Name }) => (typeof Name === "string" ? Name : ""));
+  const names = components.map((component) => (typeof component?.Name === "string" ? component.Name : ""));
   if (names.some((name) => /\bpodman\b/i.test(name))) {
     return "podman";
   }

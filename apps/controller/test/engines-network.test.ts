@@ -6,7 +6,12 @@ import { Registry } from "@prometheus-io/client";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import { DockerClient, runtimeOf } from "../src/docker.ts";
-import { EnginesNetworkCheck, enginesNetworkProblem, parseInternal } from "../src/engines-network.ts";
+import {
+  EnginesNetworkCheck,
+  enginesNetworkProblem,
+  parseInternal,
+  RUNTIME_FAILURES_TO_WARN,
+} from "../src/engines-network.ts";
 
 /** What `GET /version` answered, cut down, from Podman 4.9.3's Docker-compatible API. */
 const PODMAN_VERSION = {
@@ -43,8 +48,11 @@ function recordingLogger(): { logger: Logger; lines: Logged[] } {
   const lines: Logged[] = [];
   const at =
     (level: Logged["level"]) =>
-    (fields: Record<string, unknown>, message: string): void => {
-      lines.push({ level, message, fields });
+    (first: Record<string, unknown> | string, message?: string): void => {
+      // pino takes the message alone, or fields and then the message.
+      lines.push(
+        typeof first === "string" ? { level, message: first, fields: {} } : { level, message: message!, fields: first },
+      );
     };
   const logger = { debug: at("debug"), info: at("info"), warn: at("warn"), error: at("error") } as unknown as Logger;
   return { logger, lines };
@@ -72,6 +80,7 @@ describe("which runtime the Docker API is", () => {
       { Components: null },
       { Components: [{ Name: "containerd" }] },
       { Components: [{ Name: 3 }, {}] },
+      { Components: [null] },
       // A Docker without components (API versions before 1.35) can't be told apart from others.
       { Version: "17.06.0-ce", ApiVersion: "1.30" },
     ]) {
@@ -117,10 +126,11 @@ test("the setting is read the way Compose reads the network's internal flag", ()
   for (const value of ["true", "True", "TRUE", "yes", "y", "on", " true "]) {
     expect(parseInternal(value), value).toBe(true);
   }
-  for (const value of [undefined, "", "false", "False", "no", "n", "off", "0"]) {
-    expect(parseInternal(value), String(value)).toBe(false);
+  for (const value of ["", "false", "False", "no", "n", "off", "0"]) {
+    expect(parseInternal(value), value).toBe(false);
   }
-  expect(loadConfig({}).ENGINES_NETWORK_INTERNAL).toBe(false);
+  // An older compose.yaml doesn't pass it: then it isn't known.
+  expect(loadConfig({}).ENGINES_NETWORK_INTERNAL).toBeUndefined();
   expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "true" }).ENGINES_NETWORK_INTERNAL).toBe(true);
   expect(loadConfig({ ENGINES_NETWORK_INTERNAL: "false" }).ENGINES_NETWORK_INTERNAL).toBe(false);
 });
@@ -130,11 +140,13 @@ test("Docker wants a normal engines network and Podman an internal one", () => {
   expect(enginesNetworkProblem("podman", true)).toBeNull();
   const onPodman = enginesNetworkProblem("podman", false);
   expect(onPodman).toMatch(/runs on Podman/);
-  expect(onPodman).toMatch(/streams don't start/);
+  // Only where Podman masquerades the engines' traffic.
+  expect(onPodman).toMatch(/where it does, the network gateway drops the engines' traffic and streams don't start/);
   expect(onPodman).toMatch(/Set ACESWARM_ENGINES_INTERNAL=true in \.env/);
   expect(onPodman).toMatch(/docker compose down, then docker compose up -d\.$/);
   const onDocker = enginesNetworkProblem("docker", true);
   expect(onDocker).toMatch(/runs on Docker/);
+  expect(onDocker).toMatch(/so streams don't start/);
   expect(onDocker).toMatch(/Set ACESWARM_ENGINES_INTERNAL=false in \.env/);
   expect(onDocker).toMatch(/docker compose down, then docker compose up -d\.$/);
 });
@@ -223,6 +235,49 @@ describe("the check", () => {
     expect(check.view()).toEqual({ runtime: null, internal: true, problem: null });
     expect(await gaugeLines(registry)).toEqual([]);
     expect(runtime).toHaveBeenCalledTimes(1);
+  });
+
+  test("says once when the API has not answered for a minute, and goes on asking", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let answers = 0;
+    const runtime = vi.fn((): Promise<ContainerRuntime> => {
+      answers += 1;
+      return answers > 10 ? Promise.resolve("podman") : Promise.reject(new Error("403 Forbidden"));
+    });
+    const { logger, lines } = recordingLogger();
+    const check = new EnginesNetworkCheck({ runtime, internal: true, logger, retryMs: 10_000 });
+    check.start();
+    const warnings = (): Logged[] => lines.filter(({ level }) => level === "warn");
+    // The first ask is at once, then one every 10 s.
+    await vi.advanceTimersByTimeAsync((RUNTIME_FAILURES_TO_WARN - 1) * 10_000 - 1);
+    expect(runtime).toHaveBeenCalledTimes(RUNTIME_FAILURES_TO_WARN - 1);
+    expect(warnings()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(runtime).toHaveBeenCalledTimes(RUNTIME_FAILURES_TO_WARN);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]!.message).toMatch(/has not said which runtime it is for a minute/);
+    expect(warnings()[0]!.fields["err"]).toEqual(new Error("403 Forbidden"));
+    await vi.advanceTimersByTimeAsync(5 * 10_000);
+    expect(runtime).toHaveBeenCalledTimes(11);
+    expect(warnings()).toHaveLength(1);
+    expect(check.view()).toEqual({ runtime: "podman", internal: true, problem: null });
+    check.stop();
+  });
+
+  test("doesn't run when compose.yaml doesn't pass the setting, and says so", async () => {
+    const { logger, lines } = recordingLogger();
+    const registry = new Registry();
+    const runtime = vi.fn((): Promise<ContainerRuntime> => Promise.resolve("podman"));
+    const check = new EnginesNetworkCheck({ runtime, internal: undefined, logger, registry });
+    check.start();
+    await Promise.resolve();
+    expect(runtime).not.toHaveBeenCalled();
+    expect(lines.map(({ level, message }) => [level, message])).toEqual([
+      ["info", expect.stringMatching(/doesn't pass the controller ACESWARM_ENGINES_INTERNAL/)],
+    ]);
+    expect(check.view()).toEqual({ runtime: null, internal: null, problem: null });
+    expect(await gaugeLines(registry)).toEqual([]);
+    check.stop();
   });
 
   test("stops asking once stopped", async () => {

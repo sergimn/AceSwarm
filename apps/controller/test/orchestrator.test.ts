@@ -247,7 +247,7 @@ test("tells every screen whether the admin allows thumbnails only in the tiles",
 test("tells every screen what the engines network check found, and nothing before it ran", async () => {
   const { start } = await harness();
   const { orchestrator } = await start();
-  expect(orchestrator.snapshot().enginesNetwork).toEqual({ runtime: null, internal: false, problem: null });
+  expect(orchestrator.snapshot().enginesNetwork).toEqual({ runtime: null, internal: null, problem: null });
   await orchestrator.stop();
   const found = { runtime: "podman" as const, internal: false, problem: "Ace Swarm runs on Podman, but ..." };
   const checked = await start({ enginesNetwork: () => found });

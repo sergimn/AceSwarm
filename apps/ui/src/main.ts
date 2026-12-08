@@ -57,6 +57,7 @@ class App {
   private readonly empty = element("#empty");
   /** What is wrong with how the stack was set up, so that no stream starts. */
   private readonly setupProblem = element("#setup-problem");
+  private readonly setupProblemTitle = element("#setup-problem-title");
   private readonly setupProblemText = element("#setup-problem-text");
   private readonly pageClock = new PageClock();
   private snapshot: Snapshot | undefined;
@@ -117,14 +118,23 @@ class App {
     this.settings.update(snapshot);
     this.summary.textContent = formatSummary(snapshot);
     this.empty.hidden = snapshot.streams.length > 0;
-    const { problem } = snapshot.enginesNetwork;
-    this.setupProblem.hidden = problem === null;
-    setText(this.setupProblemText, problem ?? "");
+    this.showSetupProblem(snapshot.enginesNetwork);
     if (this.focusedOnce || this.navigator.depth > 0) {
       return;
     }
     this.focusedOnce = true;
     (this.grid.firstTile() ?? element("[data-action=add]")).focus();
+  }
+
+  /** What keeps streams from starting, above them; the controller says what to do about it. */
+  private showSetupProblem({ runtime, problem }: Snapshot["enginesNetwork"]): void {
+    this.setupProblem.hidden = problem === null;
+    const title =
+      runtime === null
+        ? "The engines network setting is wrong"
+        : `The engines network setting doesn't suit ${runtime === "podman" ? "Podman" : "Docker"}`;
+    setText(this.setupProblemTitle, problem === null ? "" : title);
+    setText(this.setupProblemText, problem ?? "");
   }
 
   /** Plays the tiles' live previews, or shows their thumbnails only. */

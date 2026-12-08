@@ -78,15 +78,17 @@ groups:
             An engine of stream {{ $labels.stream }} was killed for running out of memory;
             raise ENGINE_MEMORY_MB, or lower ENGINE_MEMORY_CACHE_MB (set it if it is 0)
       - alert: AceSwarmEnginesNetworkSettingWrong
-        # The network gateway gets no engine traffic it can forward. It stays so until the stack is
-        # made again with the right value, so it needs no wait.
+        # The network gateway gets no engine traffic it can forward: always on Docker, and on Podman
+        # where it masquerades engine traffic. It stays so until the stack is made again with the
+        # right value, so it needs no wait. A warning: on Podman, streams may still play.
         expr: max by (runtime, internal) (aceswarm_engines_network_setting_wrong) == 1
         labels:
-          severity: critical
+          severity: warning
         annotations:
           summary: >-
-            ACESWARM_ENGINES_INTERNAL={{ $labels.internal }} doesn't suit {{ $labels.runtime }}, so streams don't
-            start: set it to true on Podman or false on Docker, then run docker compose down and docker compose up -d
+            ACESWARM_ENGINES_INTERNAL={{ $labels.internal }} doesn't suit {{ $labels.runtime }}, which can keep
+            streams from starting: set it to true on Podman or false on Docker, then run docker compose down and
+            docker compose up -d
       - alert: AceSwarmServiceDown
         expr: up{job="aceswarm"} == 0
         for: 2m

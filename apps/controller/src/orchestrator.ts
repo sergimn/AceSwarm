@@ -247,7 +247,7 @@ export class Orchestrator {
       },
       tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly === true },
       viewerPingSeconds: Math.round(this.deps.viewers.pingMs / 1000),
-      enginesNetwork: this.deps.enginesNetwork?.() ?? { runtime: null, internal: false, problem: null },
+      enginesNetwork: this.deps.enginesNetwork?.() ?? { runtime: null, internal: null, problem: null },
     };
   }
 
