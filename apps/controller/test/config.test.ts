@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ENGINE_MEMORY_OVERHEAD_MB, loadConfig, maxEngineMemoryCacheMb, minEngineMemoryMb } from "../src/config.ts";
+import {
+  defaultEngineImage,
+  ENGINE_MEMORY_OVERHEAD_MB,
+  loadConfig,
+  maxEngineMemoryCacheMb,
+  minEngineMemoryMb,
+} from "../src/config.ts";
 import { engineEnvironment, engineMounts } from "../src/engines.ts";
 
 /** The cache settings of an engine that keeps its cache in memory. */
@@ -230,5 +236,14 @@ describe("Hyperactive mode", () => {
     expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
     expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(25);
     expect(loadConfig({ HIPERACTIVE_TIMEOUT: " ", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
+  });
+});
+
+describe("defaultEngineImage", () => {
+  it("names the engine of the controller's own release, or main's newest for any other build", () => {
+    expect(defaultEngineImage("1.2.0")).toBe("ghcr.io/sergimn/aceswarm-engine:1.2.0");
+    expect(defaultEngineImage("1.3.0-rc.1")).toBe("ghcr.io/sergimn/aceswarm-engine:1.3.0-rc.1");
+    expect(defaultEngineImage("edge")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
+    expect(defaultEngineImage("dev")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
   });
 });

@@ -4,7 +4,13 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import fastifyStatic from "@fastify/static";
 import { MAX_ACE_ID_LIST_LENGTH, parseAceIdList, parseOneAceId } from "@aceswarm/shared/ace-id-list";
-import { ACTIVITY_MODES, type BulkAddResponse, type BulkAddResult, type Settings } from "@aceswarm/shared/api-types";
+import {
+  ACTIVITY_MODES,
+  type BulkAddResponse,
+  type BulkAddResult,
+  type Settings,
+  type VersionsView,
+} from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
 import type { Service } from "@aceswarm/shared/service";
@@ -79,6 +85,8 @@ export interface ServerOptions {
    * their segments back as soon as a restarted controller listens.
    */
   ready?: Promise<void>;
+  /** The version of every part of AceSwarm (see `VersionCheck`). */
+  versions?: () => VersionsView;
 }
 
 /** Registers the REST API, the live event stream, the HLS proxy, the playlist for IPTV apps and the static UI. */
@@ -98,6 +106,10 @@ export async function registerRoutes(
   }
 
   app.get("/api/snapshot", () => orchestrator.snapshot());
+  const versions = options.versions;
+  if (versions !== undefined) {
+    app.get("/api/versions", () => versions());
+  }
   app.get("/api/streams", () => orchestrator.snapshot().streams);
 
   app.post("/api/streams", async (request, reply) => {

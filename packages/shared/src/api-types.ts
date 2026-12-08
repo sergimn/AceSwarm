@@ -508,3 +508,32 @@ export interface PathAssignment {
   ip: string;
   path: string;
 }
+
+/** What every service's `/version` answers (see `BuildInfo`). */
+export interface ServiceVersion {
+  service: string;
+  version: string;
+  commit: string;
+}
+
+/** The services whose version the controller compares with its own. */
+export type VersionedService = "controller" | "transcoder" | "netgw";
+
+/**
+ * `GET /api/versions`: the version of every part of AceSwarm that runs. The parts are only promised
+ * to work with parts of the same version.
+ */
+export interface VersionsView {
+  /** The controller's version, which the page it serves has too. */
+  version: string;
+  /** The commit the controller was built from; empty when unknown. */
+  commit: string;
+  /** Each service's version; null while it hasn't answered since the controller started. */
+  services: { service: VersionedService; version: string | null }[];
+  /**
+   * The engines that run, by the version of their image: `unknown` for an image from before
+   * versions. An engine keeps its image until its stream restarts, so after an update some run the
+   * old version for a while.
+   */
+  engines: { version: string; count: number }[];
+}

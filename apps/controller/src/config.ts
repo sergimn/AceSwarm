@@ -1,5 +1,15 @@
 import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
+import { buildInfo, isReleaseVersion } from "@aceswarm/shared/version";
 import { z } from "zod";
+
+/**
+ * The engine image of the controller's own version, which compose.yaml also names: a release's
+ * engine, or main's newest (`edge`) for any other build.
+ */
+export function defaultEngineImage(version = buildInfo().version): string {
+  const tag = isReleaseVersion(version) ? version : "edge";
+  return `ghcr.io/sergimn/aceswarm-engine:${tag}`;
+}
 
 /**
  * What an engine uses besides its memory cache, as the dashboards count it: 146 to 162 MB in
@@ -73,7 +83,7 @@ const schema = z
     UI_DIR: z.string().default(new URL("../public", import.meta.url).pathname),
     DOCKER_HOST: dockerHost,
     STACK_NAME: stackName,
-    ENGINE_IMAGE: z.string().default("ghcr.io/sergimn/aceswarm-engine:latest"),
+    ENGINE_IMAGE: z.string().default(defaultEngineImage()),
     ENGINE_NETWORK: z.string().default("aceswarm_engines"),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),

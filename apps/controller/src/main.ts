@@ -1,5 +1,6 @@
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService, runService } from "@aceswarm/shared/service";
+import { buildInfo } from "@aceswarm/shared/version";
 import { AcestreamClient } from "./acestream.ts";
 import { NetgwClient, TranscoderClient } from "./clients.ts";
 import { loadConfig } from "./config.ts";
@@ -17,6 +18,7 @@ import { NetworkPolicyStore } from "./network-policy-store.ts";
 import { SettingsStore } from "./settings-store.ts";
 import { SharedEngines } from "./shared-engines.ts";
 import { StreamStore } from "./stream-store.ts";
+import { VersionCheck } from "./versions.ts";
 import { Viewers } from "./viewers.ts";
 import { WireguardStore } from "./wireguard-store.ts";
 
@@ -174,10 +176,24 @@ const orchestrator: Orchestrator = new Orchestrator({
 // Listening doesn't wait for the orchestrator: after a restart, players get their segments back
 // sooner (the API waits for it, see `ServerOptions.ready`).
 const started = orchestrator.start();
+// Which version each part of AceSwarm runs: the page warns when they differ.
+const versions = new VersionCheck({
+  own: buildInfo(),
+  services: [
+    { service: "transcoder", url: config.TRANSCODER_URL },
+    { service: "netgw", url: config.NETGW_URL },
+  ],
+  docker,
+  stack: config.STACK_NAME,
+  logger,
+  registry: service.registry,
+});
+versions.start();
 await registerRoutes(service, orchestrator, {
   uiDir: config.UI_DIR,
   transcoderUrl: config.TRANSCODER_URL,
   ready: started,
+  versions: () => versions.view(),
 });
 // One sample at a time: with a slow Docker API, samples would pile up and an older one could
 // finish last, putting back an old engine count or clearing a fresh one.
@@ -217,6 +233,7 @@ await runService(service, config.PORT, logger, async () => {
   clearInterval(engineResourceTimer);
   clearInterval(peerTrafficTimer);
   clearInterval(engineConnectionTimer);
+  versions.stop();
   await orchestrator.stop();
 });
 await started;
@@ -230,6 +247,7 @@ logger.info(
     hyperactiveTimeoutMinutes: config.HIPERACTIVE_TIMEOUT,
     // Where the engines started from now on keep their stream cache.
     engineCache: config.ENGINE_CACHE_DIR === "" ? "memory" : config.ENGINE_CACHE_DIR,
+    version: buildInfo().version,
   },
   "controller ready",
 );

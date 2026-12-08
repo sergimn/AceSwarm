@@ -15,6 +15,7 @@
     "./network-policy": "./src/network-policy.ts",
     "./network-policy-file": "./src/network-policy-file.ts",
     "./service": "./src/service.ts",
+    "./version": "./src/version.ts",
     "./wireguard": "./src/wireguard.ts"
   },
   "dependencies": {
