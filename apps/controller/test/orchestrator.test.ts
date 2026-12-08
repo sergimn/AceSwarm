@@ -2,12 +2,13 @@ import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Registry } from "@prometheus-io/client";
-import type { PathAssignment, PathStatus, PipelineStatus } from "@aceswarm/shared/api-types";
+import type { ActivityMode, PathAssignment, PathStatus, PipelineStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
+import { HyperactiveNotAllowedError } from "../src/activity-modes.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
 import { NetworkPolicyStore } from "../src/network-policy-store.ts";
 import { Orchestrator, type OrchestratorDeps } from "../src/orchestrator.ts";
@@ -177,6 +178,16 @@ async function harness(video = true, options: HarnessOptions = {}) {
       return handle;
     },
     ownName: (streamId: string, generation: number) => `aceswarm-engine-${streamId}-${String(generation)}`,
+    findShared: () => Promise.resolve([]),
+    // An idle shared engine is checked before a stream takes it: it still answers.
+    revive: (handle: EngineHandle) => Promise.resolve(handle),
+    createShared: async (path: string, generation: number, onAddress?: OnEngineAddress) => {
+      events.push(`create shared ${path}`);
+      const name = `aceswarm-engine-shared-${path}-${String(generation)}`;
+      const handle = addressed(generation, { streamId: "", containerId: `c-${name}`, name, sharedPath: path });
+      await onAddress?.(handle);
+      return handle;
+    },
   } as unknown as EngineManager;
   const ace = {
     startSession: (baseUrl: string) =>
@@ -205,16 +216,25 @@ async function harness(video = true, options: HarnessOptions = {}) {
   } as unknown as NetgwClient;
   const metrics = new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] }));
   const logger = createLogger("test", "silent");
+  /**
+   * Starts an orchestrator, by default in Hyperactive, which the tests here were written for: every
+   * stream has an engine of its own.
+   */
   const start = async (
-    more: Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs"> = {},
+    more: Partial<Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes">> & {
+      mode?: ActivityMode;
+    } = {},
   ): Promise<{ orchestrator: Orchestrator; store: StreamStore }> => {
+    const { mode = "hyperactive", viewers = new Viewers({ pingMs: 60_000 }), ...rest } = more;
     const wireguard = new WireguardStore(dataDir);
     const store = new StreamStore(dataDir);
+    const settingsStore = new SettingsStore(dataDir);
+    await settingsStore.update({ mode });
     const orchestrator = new Orchestrator({
       store,
       wireguard,
       policy: new NetworkPolicyStore(wireguard.directory),
-      settingsStore: new SettingsStore(dataDir),
+      settingsStore,
       shared: new SharedEngines({
         engines,
         netgw,
@@ -222,7 +242,7 @@ async function harness(video = true, options: HarnessOptions = {}) {
         logger,
         settings: { maxFailures: 2, failureWindowMs: 60_000, retireTimeoutMs: 60_000, idleTimeoutMs: 30_000 },
       }),
-      viewers: new Viewers({ pingMs: 60_000 }),
+      viewers,
       engines,
       ace,
       transcoder,
@@ -240,7 +260,7 @@ async function harness(video = true, options: HarnessOptions = {}) {
         pathMinDwellMs: 300_000,
       },
       stopWaitMs: 500,
-      ...more,
+      ...rest,
     });
     started.push(orchestrator);
     await orchestrator.start();
@@ -248,6 +268,54 @@ async function harness(video = true, options: HarnessOptions = {}) {
   };
   return { start, pipelines, reported, events, removalReasons, holds, orphanChecks, syncs, metrics };
 }
+
+test("in Normal, a stream nobody watches plays from its path's shared engine, and one someone watches from its own", async () => {
+  const { start, events } = await harness();
+  const viewers = new Viewers({ pingMs: 60_000 });
+  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, watchedHoldMs: 100 };
+  const { orchestrator } = await start({ mode: "normal", viewers, modes });
+  expect(orchestrator.snapshot().mode).toEqual({ mode: "normal", hyperactiveAllowed: true });
+  const { id } = await orchestrator.addStream({ aceId: ACE_ID });
+  const engineOf = () => orchestrator.getStream(id)?.engine;
+  const playsFrom = async (shared: boolean) => {
+    await vi.waitFor(
+      () => {
+        expect(orchestrator.getStream(id)).toMatchObject({ state: "playing", engine: { shared } });
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+  };
+  await playsFrom(true);
+  expect(events).toContain("create shared direct");
+  expect(events).not.toContain(`create engine ${id}`);
+
+  // Someone opens it full screen: it moves to an engine of its own.
+  orchestrator.reportViewer("aaaaaaaa", id, "Chrome");
+  await playsFrom(false);
+  expect(events).toContain(`create engine ${id}`);
+  expect(engineOf()?.name).not.toContain("shared");
+
+  // They close it: once the hold is over, it is back on the shared engine.
+  orchestrator.reportViewer("aaaaaaaa", null, "Chrome");
+  await playsFrom(true);
+  expect(engineOf()?.name).toBe("aceswarm-engine-shared-direct-1");
+
+  // Hyperactive gives it an engine of its own again, with nobody watching.
+  await orchestrator.updateSettings({ mode: "hyperactive" });
+  expect(orchestrator.snapshot().mode.mode).toBe("hyperactive");
+  await playsFrom(false);
+});
+
+test("Hyperactive is refused, and nothing changes, while the admin doesn't allow it", async () => {
+  const { start } = await harness();
+  const modes = { hyperactiveAllowed: false, hyperactiveTimeoutMs: 600_000 };
+  const { orchestrator } = await start({ mode: "normal", modes });
+  expect(orchestrator.snapshot().mode).toEqual({ mode: "normal", hyperactiveAllowed: false });
+  await expect(orchestrator.updateSettings({ mode: "hyperactive", favouritePath: "direct" })).rejects.toThrow(
+    HyperactiveNotAllowedError,
+  );
+  expect(orchestrator.getSettings()).toEqual({ mode: "normal", favouritePath: null });
+});
 
 test("tells every screen whether the admin allows thumbnails only in the tiles", async () => {
   const { start } = await harness();

@@ -21,6 +21,9 @@ services:
       # The canary checks a path that may not start streams soon, and again soon (path-start.spec.ts).
       PATH_CANARY_DELAY_SECONDS: "15"
       PATH_CANARY_MAX_WAIT_SECONDS: "60"
+      # The specs run in Hyperactive mode (resetStack), and it must not end in the middle of one:
+      # 0 keeps it on until a spec turns it off. modes.spec.ts starts the controller with a timeout.
+      HIPERACTIVE_TIMEOUT: "${HIPERACTIVE_TIMEOUT:-0}"
     ports: !override
       - 127.0.0.1:${E2E_HTTP_PORT:-18080}:8080
 

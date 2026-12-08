@@ -228,7 +228,8 @@ export interface Snapshot {
   pathStrategy: PathStrategyName;
   /** Streams only use WireGuard paths; the direct path is off. */
   wireguardOnly: boolean;
-  sharedEngines: SharedEnginesView;
+  /** How much AceSwarm runs now: see `ActivityMode`. */
+  mode: ModeView;
   hotStandby: HotStandbyView;
   favouritePath: FavouritePathView;
   tilePreviews: TilePreviewsView;
@@ -245,12 +246,32 @@ export interface TilePreviewsView {
   thumbnailsOnly: boolean;
 }
 
+/**
+ * How much AceSwarm runs, which decides the engines every stream gets:
+ * - `hyperactive`: every stream has an engine of its own, and a hot standby on each other network
+ *   path that pulls the broadcast too, ready to take over within seconds. It goes back to `normal`
+ *   once nobody asked for it for a while (HIPERACTIVE_TIMEOUT).
+ * - `normal`: a stream someone watches runs as in `hyperactive`; the streams nobody watches share
+ *   one engine per network path and have no standby, which needs much less memory and download.
+ */
+export type ActivityMode = "hyperactive" | "normal";
+
+export const ACTIVITY_MODES: readonly ActivityMode[] = ["hyperactive", "normal"];
+
+/** The mode AceSwarm is in (see `ActivityMode`), and whether the UI may ask for Hyperactive. */
+export interface ModeView {
+  mode: ActivityMode;
+  /** The admin lets the UI turn Hyperactive on (ALLOW_HYPERACTIVE_MODE); the controller refuses it otherwise. */
+  hyperactiveAllowed: boolean;
+}
+
 /** Settings the UI changes (`PATCH /api/settings`), kept in the controller's data volume. */
 export interface Settings {
-  /** Streams on the same network path share one engine instead of each having its own. */
-  sharedEngines: boolean;
-  /** Every stream also pulls its broadcast on the other paths, ready to take over at once. */
-  hotStandby: boolean;
+  /**
+   * How much AceSwarm runs (see `ActivityMode`). Asking for `hyperactive` again while it is on
+   * starts its time over.
+   */
+  mode: ActivityMode;
   /**
    * The network path every stream moves to once it is stable there ("direct" or "wg:<profile>");
    * null for none. See `FavouritePathView`.
@@ -259,9 +280,10 @@ export interface Settings {
 }
 
 /**
- * The favourite path. With hot standby on, a stream on another path moves to it once its standby
- * there was hot for `stableSeconds` without a break; a stream that has no path to start on starts
- * there. Nothing moves while the path is down, or off (the direct path with WireGuard only).
+ * The favourite path. A stream with hot standbys (every stream in Hyperactive, the ones someone
+ * watches in Normal) on another path moves to it once its standby there was hot for
+ * `stableSeconds` without a break; a stream that has no path to start on starts there. Nothing
+ * moves while the path is down, or off (the direct path with WireGuard only).
  */
 export interface FavouritePathView {
   /** The path's id; null for none. It can be a path that is down, or one the gateway doesn't list. */
@@ -269,19 +291,12 @@ export interface FavouritePathView {
   stableSeconds: number;
 }
 
+/** The hot standbys of the streams that have them: every stream in Hyperactive, the watched ones in Normal. */
 export interface HotStandbyView {
-  enabled: boolean;
   /** How many other paths each stream keeps a standby on, best first; 0 means all of them. */
   maxPaths: number;
   /** With a hot standby, a stream fails over after this long without new video. */
   failoverSeconds: number;
-}
-
-export interface SharedEnginesView {
-  enabled: boolean;
-  /** A shared engine restarts once more than this many of its streams fail within the window. */
-  maxFailures: number;
-  failureWindowSeconds: number;
 }
 
 /** A player showing a stream: a page that shows it full screen, or a player outside the page. */

@@ -2,6 +2,13 @@ import type { PathStatus, PathStrategyName } from "@aceswarm/shared/api-types";
 import type { SessionOpens } from "./session-opens.ts";
 import type { StreamEnginesDeps } from "./stream-engines.ts";
 
+/**
+ * How long a stream that took over its own engine after a controller restart runs in full by
+ * default (see `SupervisorDeps.inFullAfterRestartMs`): as long as a page's report counts with the
+ * default VIEWER_PING_SECONDS.
+ */
+export const IN_FULL_AFTER_RESTART_MS = 150_000;
+
 export interface SupervisorSettings {
   tickMs: number;
   stallAfterMs: number;
@@ -31,10 +38,19 @@ export interface SupervisorDeps extends StreamEnginesDeps {
   opens?: SessionOpens;
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
   canaryChecks?: (path: string) => boolean;
-  /** Whether streams share one engine per path (the setting can change at any time). */
+  /**
+   * Whether the stream shares its path's engine with the other streams there, rather than have one
+   * of its own (the mode decides, see `ActivityModes.runsInFull`, and it can change at any time).
+   */
   sharedEngines?: () => boolean;
-  /** Whether streams keep hot standbys on the other paths (the setting can change at any time). */
+  /** Whether the stream keeps hot standbys on the other paths (the mode decides, as above). */
   hotStandby?: () => boolean;
+  /**
+   * How long a stream that took over its own engine at its first start (after a controller restart)
+   * runs in full, whatever the mode says: the restart forgot who watched it, and this gives their
+   * players time to report again (see `Viewers.timeoutMs`). `IN_FULL_AFTER_RESTART_MS` by default.
+   */
+  inFullAfterRestartMs?: number;
   /** The favourite path, or null for none (the setting can change at any time). */
   favouritePath?: () => string | null;
   /** Number of players showing this stream: pages that show it full screen, and players outside the page. */
