@@ -1,4 +1,5 @@
 import { execFile, execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -11,6 +12,7 @@ import {
   type Response,
 } from "@playwright/test";
 import type {
+  ActivityMode,
   BulkAddResponse,
   PathAssignment,
   PipelineStatus,
@@ -110,19 +112,16 @@ export async function waitForSteadyPlaying(
 }
 
 /**
- * Removes every stream and WireGuard profile, turns engine sharing and hot standby off and leaves
- * no favourite path, so each spec starts from an empty stack with one engine per stream
- * (standby.spec.ts turns hot standby on). It returns once the controller has removed every engine,
+ * Removes every stream and WireGuard profile, turns Hyperactive mode on and leaves no favourite
+ * path, so each spec starts from an empty stack with one engine per stream: with the direct path
+ * alone, there is nowhere for a hot standby. compose.e2e.yaml keeps Hyperactive on until a spec
+ * turns it off (HIPERACTIVE_TIMEOUT 0). It returns once the controller has removed every engine,
  * so the spec's first request doesn't run into a removal.
  */
 export async function resetStack(request: APIRequestContext): Promise<void> {
   // WireGuard only keeps the last profile, so it goes first.
   const policy = await request.patch("/api/network", { data: { wireguardOnly: false } });
   expect(policy.ok(), await policy.text()).toBe(true);
-  const settings = await request.patch("/api/settings", {
-    data: { sharedEngines: false, hotStandby: false, favouritePath: null },
-  });
-  expect(settings.ok(), await settings.text()).toBe(true);
   const { streams } = await snapshot(request);
   for (const stream of streams) {
     await request.delete(`/api/streams/${stream.id}`);
@@ -131,7 +130,51 @@ export async function resetStack(request: APIRequestContext): Promise<void> {
   for (const profile of profiles) {
     await request.delete(`/api/wireguard/${profile.name}`);
   }
+  // With no stream left, so that nothing starts an engine for it.
+  await setMode(request, "hyperactive");
+  const settings = await request.patch("/api/settings", { data: { favouritePath: null } });
+  expect(settings.ok(), await settings.text()).toBe(true);
   await waitForEnginesRemoved();
+}
+
+/**
+ * Sets the controller's mode through the API, as nothing in the UI does for Normal: in Normal, a
+ * stream that nobody watches plays from its path's shared engine, without standbys, and a stream
+ * someone watches has an engine of its own and its standbys; in Hyperactive, every stream does.
+ */
+export async function setMode(request: APIRequestContext, mode: ActivityMode): Promise<void> {
+  const response = await request.patch("/api/settings", { data: { mode } });
+  expect(response.ok(), await response.text()).toBe(true);
+  expect((await response.json()) as { mode: ActivityMode }).toMatchObject({ mode });
+}
+
+/**
+ * Watches a stream as a player in the page does: it reports the stream as the one it shows full
+ * screen, at once and then every 20 seconds (VIEWER_PING_SECONDS is 60, and a viewer counts until
+ * two and a half of those passed), until `stop`, which reports that it shows none. In Normal mode
+ * the stream then runs in full: on an engine of its own, with its standbys.
+ */
+export async function watchStream(
+  request: APIRequestContext,
+  streamId: string,
+): Promise<{ stop: () => Promise<void> }> {
+  const viewer = randomBytes(8).toString("hex");
+  const report = async (stream: string | null): Promise<void> => {
+    const response = await request.post(`/api/viewers/${viewer}`, { data: { stream } });
+    expect(response.status(), await response.text()).toBe(204);
+  };
+  await report(streamId);
+  const timer = setInterval(() => {
+    // A report that fails is made again at the next one; the viewer counts for 150 s.
+    report(streamId).catch(() => undefined);
+  }, 20_000);
+  return {
+    stop: async () => {
+      clearInterval(timer);
+      // The viewer goes by itself anyway, and an afterAll may call this once the request context is gone.
+      await report(null).catch(() => undefined);
+    },
+  };
 }
 
 /**

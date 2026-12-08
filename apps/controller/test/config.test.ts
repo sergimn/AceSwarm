@@ -205,3 +205,30 @@ describe("tile previews", () => {
     }
   });
 });
+
+describe("Hyperactive mode", () => {
+  it("is allowed by default, and lasts 10 minutes after it was last asked for", () => {
+    const config = loadConfig({});
+    expect(config.ALLOW_HYPERACTIVE_MODE).toBe(true);
+    expect(config.HIPERACTIVE_TIMEOUT).toBe(10);
+    expect(loadConfig({ ALLOW_HYPERACTIVE_MODE: "false" }).ALLOW_HYPERACTIVE_MODE).toBe(false);
+  });
+
+  it("takes minutes, fractions of one, and 0 for never", () => {
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "30" }).HIPERACTIVE_TIMEOUT).toBe(30);
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "0.5" }).HIPERACTIVE_TIMEOUT).toBe(0.5);
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "0" }).HIPERACTIVE_TIMEOUT).toBe(0);
+    for (const value of ["-1", "ten", "600000"]) {
+      expect(() => loadConfig({ HIPERACTIVE_TIMEOUT: value }), value).toThrow(/HIPERACTIVE_TIMEOUT/);
+    }
+  });
+
+  it("reads HYPERACTIVE_TIMEOUT when HIPERACTIVE_TIMEOUT is not set, and an empty one as not set", () => {
+    expect(loadConfig({ HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(25);
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "15", HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(15);
+    // compose.yaml passes both, empty when .env doesn't set them.
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(25);
+    expect(loadConfig({ HIPERACTIVE_TIMEOUT: " ", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
+  });
+});

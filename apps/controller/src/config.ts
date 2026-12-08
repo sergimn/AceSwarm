@@ -45,6 +45,11 @@ function isHostFolder(dir: string): boolean {
   return parts.length > 0 && parts.every((part) => part !== "." && part !== "..");
 }
 
+/** A number of minutes, fractions too (0.5 is half a minute); at most a year. */
+function minutes(defaultValue: number): z.ZodDefault<z.ZodCoercedNumber> {
+  return z.coerce.number().min(0).max(525_600).default(defaultValue);
+}
+
 /** Docker API endpoint. Always a socket proxy, never the raw socket. */
 const dockerHost = z
   .string()
@@ -187,6 +192,13 @@ const schema = z
      * Settings. The transcoder reads the same setting and makes no live previews.
      */
     LOW_CPU_PREVIEWS: envBool(false),
+    /** Settings in the UI may turn Hyperactive mode on; the controller refuses it otherwise. */
+    ALLOW_HYPERACTIVE_MODE: envBool(true),
+    /**
+     * Minutes after Hyperactive mode was last asked for that it goes back to Normal; 0 never does.
+     * HYPERACTIVE_TIMEOUT is read too, when this one is not set (see `loadConfig`).
+     */
+    HIPERACTIVE_TIMEOUT: minutes(10),
   })
   .superRefine((config, ctx) => {
     // An engine whose full cache doesn't fit under its limit is killed over and over, or sets off
@@ -228,8 +240,24 @@ const schema = z
 
 export type Config = z.infer<typeof schema>;
 
+/** The timeouts' variables that compose passes empty when `.env` doesn't set them (see compose.yaml). */
+const TIMEOUT_VARIABLES = new Set(["HIPERACTIVE_TIMEOUT", "HYPERACTIVE_TIMEOUT"]);
+
+/**
+ * The same variables, with an empty timeout left out (so that it has its default, where a number
+ * read from "" would be 0, which never times out), and HYPERACTIVE_TIMEOUT taken for
+ * HIPERACTIVE_TIMEOUT when only that is set: the mode's name has a "y".
+ */
+function withAliases(env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const set = Object.fromEntries(
+    Object.entries(env).filter(([name, value]) => !TIMEOUT_VARIABLES.has(name) || value?.trim() !== ""),
+  );
+  set["HIPERACTIVE_TIMEOUT"] ??= set["HYPERACTIVE_TIMEOUT"];
+  return set;
+}
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  return parseEnv(schema, env);
+  return parseEnv(schema, withAliases(env));
 }
 
 const cleanupSchema = z.object({ DOCKER_HOST: dockerHost, STACK_NAME: stackName });

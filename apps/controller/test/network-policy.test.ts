@@ -182,7 +182,10 @@ describe("the favourite path", () => {
     expect(orchestrator.snapshot().favouritePath).toEqual({ path: "wg:vpn", stableSeconds: 20 });
     expect(await orchestrator.updateSettings({ favouritePath: "direct" })).toMatchObject({ favouritePath: "direct" });
     // The other settings leave it alone.
-    expect(await orchestrator.updateSettings({ hotStandby: false })).toMatchObject({ favouritePath: "direct" });
+    expect(await orchestrator.updateSettings({ mode: "hyperactive" })).toEqual({
+      mode: "hyperactive",
+      favouritePath: "direct",
+    });
     expect(await orchestrator.updateSettings({ favouritePath: null })).toMatchObject({ favouritePath: null });
   });
 
@@ -198,12 +201,12 @@ describe("the favourite path", () => {
     await orchestrator.saveProfile("vpn", PROFILE);
     await orchestrator.updateSettings({ favouritePath: "wg:vpn" });
     for (const path of ["wg:other", "vpn", "wg:", "Direct"]) {
-      await expect(orchestrator.updateSettings({ favouritePath: path, hotStandby: false })).rejects.toThrow(
+      await expect(orchestrator.updateSettings({ favouritePath: path, mode: "hyperactive" })).rejects.toThrow(
         UnknownPathError,
       );
     }
     // Nothing of a refused change is saved.
-    expect(orchestrator.getSettings()).toEqual({ sharedEngines: false, hotStandby: true, favouritePath: "wg:vpn" });
+    expect(orchestrator.getSettings()).toEqual({ mode: "normal", favouritePath: "wg:vpn" });
   });
 
   it("is none once its profile is removed, also when a profile of that name is added later", async () => {

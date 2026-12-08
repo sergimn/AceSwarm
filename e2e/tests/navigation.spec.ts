@@ -517,15 +517,13 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   const previews = dialog.getByRole("group", { name: "Tile previews" });
   const video = previews.getByRole("button", { name: "Live video" });
   const thumbnails = previews.getByRole("button", { name: "Thumbnails only" });
-  const sharing = dialog.getByRole("switch", { name: "One engine per path" });
-  const standby = dialog.getByRole("switch", { name: "Hot standby on other paths" });
   const favourite = dialog.getByRole("group", { name: "Favourite path" });
+  const hyperactive = dialog.getByRole("button", { name: /^Hyperactive mode / });
   await expect(dialog).toBeVisible();
   await expect(video).toHaveAttribute("aria-pressed", "true");
   await expect(thumbnails).toHaveAttribute("aria-pressed", "false");
-  // `resetStack` turned both off, and left no favourite path.
-  await expect(sharing).toHaveAttribute("aria-checked", "false");
-  await expect(standby).toHaveAttribute("aria-checked", "false");
+  // `resetStack` turned Hyperactive mode on, and left no favourite path.
+  await expect(hyperactive).toHaveText("On");
   await expect(favourite.getByRole("button", { name: "None", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(favourite.getByRole("button", { name: "Direct", exact: true })).toHaveAttribute("aria-pressed", "false");
   const saved: string[] = [];
@@ -541,15 +539,12 @@ test("reaches Settings at the bottom of the rail with the remote, and the browse
   await page.keyboard.press("Enter");
   await expect(thumbnails).toHaveAttribute("aria-pressed", "true");
   await expect(video).toHaveAttribute("aria-pressed", "false");
-  await page.keyboard.press("ArrowDown");
-  await expect(sharing).toBeFocused();
-  await page.keyboard.press("ArrowDown");
-  await expect(standby).toBeFocused();
-  // The choices for the favourite path are under it.
+  // The choices for the favourite path are under it, and Hyperactive mode's button at the bottom.
   await page.keyboard.press("ArrowDown");
   await expect(favourite.locator(".segment:focus")).toHaveCount(1);
-  await expect(sharing).toHaveAttribute("aria-checked", "false");
-  await expect(standby).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("ArrowDown");
+  await expect(hyperactive).toBeFocused();
+  await expect(hyperactive).toHaveText("On");
   await expect(favourite.getByRole("button", { name: "None", exact: true })).toHaveAttribute("aria-pressed", "true");
 
   await page.keyboard.press("Escape");
@@ -768,23 +763,28 @@ test("shows thumbnails only while the admin allows nothing else, whatever the br
   await expect(video).toHaveAttribute("aria-pressed", "false");
   await expect(thumbnails).toHaveAttribute("aria-pressed", "true");
   // The click left focus on Live video, but with the pointer gone the tip goes: it covers the next
-  // setting's switch at this size.
+  // setting's choices at this size.
   await page.mouse.move(0, 0);
   await expect(video).toBeFocused();
   await expect(tip).toBeHidden();
   // The pointer can move onto the tip, and a press there presses nothing under it.
-  const sharing = dialog.getByRole("switch", { name: "One engine per path" });
-  const sharingWas = await sharing.getAttribute("aria-checked");
+  const favourite = dialog.getByRole("group", { name: "Favourite path" });
   await video.hover();
   await tip.hover({ timeout: 5000 });
   await expect(tip).toBeVisible();
-  const covered = overlap((await tip.boundingBox())!, (await sharing.boundingBox())!);
-  expect(covered, "the tip covers the switch").toBeDefined();
+  const tipBox = (await tip.boundingBox())!;
+  let covered: { x: number; y: number } | undefined;
+  const choices = await favourite.getByRole("button").all();
+  for (const choice of choices) {
+    covered ??= overlap(tipBox, (await choice.boundingBox())!);
+  }
+  expect(covered, "the tip covers a favourite path's choice").toBeDefined();
+  const pressedBefore = await favourite.locator('[aria-pressed="true"]').allTextContents();
   await page.mouse.click(covered!.x, covered!.y);
-  await expect(sharing).toHaveAttribute("aria-checked", sharingWas!);
+  expect(await favourite.locator('[aria-pressed="true"]').allTextContents()).toEqual(pressedBefore);
   await page.mouse.move(0, 0);
   await expect(tip).toBeHidden();
-  // A press on the switch would have saved its setting (the switch only turns once that is done):
+  // A press on a choice would have saved it (a choice only shows as pressed once that is done):
   // nothing was saved. The browser's own choice stays as it was, and no tile asked for a live preview.
   expect(await choiceWrites()).toEqual([]);
   expect(await page.evaluate<string | null>('localStorage.getItem("aceswarm.previewMode")')).toBe("video");

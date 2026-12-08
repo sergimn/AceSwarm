@@ -27,6 +27,7 @@ import {
 } from "../src/stream-store.ts";
 import { MoveSlots } from "../src/stream-paths.ts";
 import { StreamSupervisor, type SupervisorSettings } from "../src/supervisor.ts";
+import { IN_FULL_AFTER_RESTART_MS } from "../src/supervisor-deps.ts";
 
 const settings: SupervisorSettings = {
   tickMs: 1000,
@@ -2831,6 +2832,82 @@ describe("sharing one engine per path", () => {
     await fake.instance.tick();
     expect(pool.restarts).toEqual([]);
   });
+
+  describe("after a controller restart", () => {
+    const restarted = { found: [engine], ownEngine: engine.name, savedSession: session };
+
+    test("takes over the engine of its own it played from, and moves to the shared engine once its viewers had time to report again", async () => {
+      const pool = sharedEngines();
+      const video = { on: true };
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing: { on: true }, video });
+      await fake.instance.tick();
+      // The picture goes on: the same engine, session and ffmpeg.
+      expect(pool.acquired).toEqual([]);
+      expect(fake.revived).toEqual([engine.containerId]);
+      expect(fake.ended).toEqual([]);
+      expect(fake.sessions()).toBe(0);
+      expect(fake.transcoderStarts).toEqual([]);
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", engine: { name: engine.name, shared: false } });
+
+      // Nobody reported watching it by then (the mode still has it share).
+      fake.clock.now += IN_FULL_AFTER_RESTART_MS - 1000;
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual([]);
+      fake.clock.now += 1000;
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual(["direct"]);
+      // Make-before-break: the transcoder keeps the picture until the shared engine delivers.
+      expect(fake.handovers).toEqual([`${sharedEngine.baseUrl}/play`]);
+      expect(fake.transcoderStarts).toEqual(fake.handovers);
+      expect(fake.removed).toEqual([engine.containerId]);
+      expect(fake.instance.view()).toMatchObject({ engine: { name: sharedEngine.name, shared: true }, recoveries: 0 });
+    });
+
+    test("stays on its engine once someone watches it again", async () => {
+      const pool = sharedEngines();
+      const sharing = { on: true };
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing, video: { on: true } });
+      await fake.instance.tick();
+      sharing.on = false;
+      fake.clock.now += IN_FULL_AFTER_RESTART_MS;
+      await fake.instance.tick();
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual([]);
+      expect(fake.instance.view()).toMatchObject({ state: "playing", engine: { name: engine.name, shared: false } });
+    });
+
+    test("starts on the shared engine when its own engine is gone", async () => {
+      const pool = sharedEngines();
+      const fake = supervisor([direct], {
+        ownEngine: engine.name,
+        savedSession: session,
+        shared: pool.shared,
+        sharing: { on: true },
+      });
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual(["direct"]);
+      expect(fake.revived).toEqual([]);
+      expect(fake.creates()).toBe(0);
+    });
+
+    test("only its first start keeps an engine of its own", async () => {
+      const pool = sharedEngines();
+      const fake = supervisor([direct], {
+        found: [engine],
+        shared: pool.shared,
+        sharing: { on: true },
+        failFirstSession: true,
+      });
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual(["direct"]);
+      // Only the first start looks for an engine of its own to keep.
+      await fake.store.update("s1", { ownEngine: engine.name });
+      fake.clock.now += settings.recoveryMaxDelayMs;
+      await fake.instance.tick();
+      expect(fake.revived).toEqual([]);
+    });
+  });
 });
 
 /** The stream's own engine of this generation. */
@@ -4664,6 +4741,39 @@ describe("hot standby on the other paths", () => {
       } as unknown as SharedEngines;
       return { shared, calls };
     }
+
+    test("a stream that took over its own engine after a controller restart keeps standbys until it moves to the shared engine", async () => {
+      const pool = sharedEngines();
+      const sources = new Set([play(main), play(standbyEngine), play(onDirect)]);
+      const fake = supervisor([direct, vpn], {
+        found: [main],
+        ownEngine: main.name,
+        savedSession: session,
+        created: [standbyEngine, own(3)],
+        shared: pool.shared,
+        sharing: { on: true },
+        sources,
+      });
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      await settle();
+      expect(fake.instance.view()).toMatchObject({
+        state: "playing",
+        engine: { name: main.name, shared: false },
+        standbys: [{ path: "wg:a", state: "hot", engine: { name: standbyEngine.name, shared: false } }],
+      });
+      expect(pool.calls).toEqual([]);
+
+      // Nobody reported watching it by then.
+      fake.clock.now += IN_FULL_AFTER_RESTART_MS;
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      await settle();
+      expect(fake.instance.view()).toMatchObject({ engine: { name: onDirect.name, shared: true }, standbys: [] });
+      expect(fake.removed).toEqual(expect.arrayContaining([main.containerId, standbyEngine.containerId]));
+    });
 
     test("keeps a standby session on the other path's shared engine, and fails over to it", async () => {
       const pool = sharedEngines();
