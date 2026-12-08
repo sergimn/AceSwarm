@@ -12,17 +12,17 @@
 
 Every image is `ghcr.io/sergimn/aceswarm-<image>`, for linux/amd64 and linux/arm64.
 
-| Tag            | Names                                               | Moves                                                |
-| -------------- | --------------------------------------------------- | ---------------------------------------------------- |
-| `X.Y.Z`        | the release X.Y.Z                                   | never                                                |
-| `X.Y`          | the newest release of X.Y                           | with each patch of X.Y                               |
-| `X`            | the newest release of major version X (not for `0`) | with each release of X, never for an older minor one |
-| `latest`       | the newest release                                  | with each release that is the newest                 |
-| `X.Y.Z-rc.N`   | that pre-release                                    | never; a pre-release moves no other tag              |
-| `edge`         | the newest build of `main` (`ci.yml`)               | with every push to `main`                            |
-| `sha-<commit>` | the build of that commit of `main`                  | never                                                |
+| Tag           | Names                                               | Moves                                                |
+| ------------- | --------------------------------------------------- | ---------------------------------------------------- |
+| `X.Y.Z`       | the release X.Y.Z                                   | never                                                |
+| `X.Y`         | the newest release of X.Y                           | with each patch of X.Y                               |
+| `X`           | the newest release of major version X (not for `0`) | with each release of X, never for an older minor one |
+| `latest`      | the newest release                                  | with each release that is the newest                 |
+| `X.Y.Z-rc.N`  | that pre-release                                    | never; a pre-release moves no other tag              |
+| `edge`        | the newest build of `main` (`ci.yml`)               | with every push to `main`                            |
+| `sha-<short>` | the build of that commit of `main` (`sha-3450bf1`)  | never                                                |
 
-Releases come from `main` only, so each one is newer than the last, and older lines get no fixes. The workflow still never moves `X.Y`, `X` or `latest` back to an older release.
+Releases come from `main` only, so each one is newer than the last, and older lines get no fixes. The workflow still never moves `X.Y`, `X` or `latest` back to an older release, as long as a failed release is re-run whole (see [When a release fails](#when-a-release-fails)).
 
 ## Make a release
 
@@ -46,7 +46,7 @@ The owner decides the version and when. An agent prepares the notes and the rele
 ## When a release fails
 
 - **The plan fails** (wrong version, no notes, a commit off `main`): nothing was published. Fix it on `main` through a pull request, delete the tag (`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new commit.
-- **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there. Once any image has `X.Y.Z`, never move the tag: a re-run refuses an image built from another commit. If the fix needs another commit, release `X.Y.Z+1`, whose notes then also carry X.Y.Z's (gather them with `--since` the last published release).
-- **Giving the other tags or creating the GitHub release fails**: re-run the failed jobs. That job can run again any time.
+- **An image fails to build**: re-run all jobs (not only the failed ones: a new plan picks the tags from the releases there are now, and images already built are skipped). Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there. Once any image has `X.Y.Z`, never move the tag: a re-run refuses an image built from another commit. If the fix needs another commit, release `X.Y.Z+1`, whose notes then also carry X.Y.Z's (gather them with `--since` the last published release).
+- **Giving the other tags or creating the GitHub release fails**: re-run all jobs, for the same reason: re-running only the failed job reuses the first plan, which could move `X.Y`, `X` or `latest` back if a newer release came out meanwhile. Images already built are skipped.
 - **Once a release is published, its tag and images never change.** A mistake in it is fixed by a new patch release. Fixes reach a release only through `main`: there are no release branches.
 - **The workflow warns** when the tagged commit is not "Release X.Y.Z (#N)": its notes and checks may not cover all of it.
