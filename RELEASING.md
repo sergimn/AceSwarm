@@ -5,6 +5,7 @@
 - **One version for the whole repository**, in [semantic versioning](https://semver.org): `X.Y.Z`, or `X.Y.Z-rc.N` for a pre-release. The `version` in the root `package.json` is the source. `node scripts/release/set-version.ts X.Y.Z` writes it everywhere else the repository holds it: every workspace's `package.json` (and their dependencies on each other), `package-lock.json`, and the default of `ACESWARM_VERSION` in `compose.yaml`. A unit test fails when they disagree.
 - **Parts only work with parts of the same version.** The images are the controller (with the UI, and the cleanup service), the transcoder, the network gateway (netgw) and the engine. `compose.yaml` tags every one of them with `ACESWARM_VERSION`, so a checkout of a release's tag runs that release's images. `main` keeps the version of the last release until the next release pull request.
 - **What a version promises.** A new major version can need users to act when they update: a setting renamed or removed, a default that changes what happens, data an older version can't read. A new minor version adds features and settings that work without any change. A patch only fixes. Before 1.0.0, a new minor version may also need users to act.
+- **Engines go on through an update.** `docker compose up -d` keeps streams playing: an engine that runs goes on with its image until its stream restarts, and the next engine has the new release's. A release whose engines must not run next to its other parts says so in its notes, and to run `docker compose down` first.
 - **Every image reports its version** in its `ACESWARM_VERSION` variable (the release's, `edge` for the builds of `main`, `dev` for any other build) and the commit it was built from in `ACESWARM_COMMIT`.
 
 ## Image tags
@@ -21,7 +22,7 @@ Every image is `ghcr.io/sergimn/aceswarm-<image>`, for linux/amd64 and linux/arm
 | `edge`         | the newest build of `main` (`ci.yml`)               | with every push to `main`                            |
 | `sha-<commit>` | the build of that commit of `main`                  | never                                                |
 
-A fix for an older line, 1.4.3 after 1.5.0 say, gets `1.4.3` and `1.4` only: `1` and `latest` stay on 1.5.0.
+Releases come from `main` only, so each one is newer than the last, and older lines get no fixes. The workflow still never moves `X.Y`, `X` or `latest` back to an older release.
 
 ## Make a release
 
@@ -29,13 +30,15 @@ The owner decides the version and when. An agent prepares the notes and the rele
 
 1. **Release pull request.** On a branch, run `node scripts/release/set-version.ts X.Y.Z` and add the release's notes to the top of [CHANGELOG.md](CHANGELOG.md), under `## X.Y.Z - YYYY-MM-DD`. The notes are for people who run AceSwarm: what is new, what changed, what was fixed, and what to do before updating. The pull request runs CI, E2E and a dry run of the Release workflow, whose summary shows the image tags and the release's text. It is reviewed and merged like every other.
 2. **Check `main`.** CI and E2E of the merge commit are green. A dry run on `main` is optional: Actions, Release, "Run workflow".
-3. **Tag the merge commit.** This publishes the release:
+3. **Tag the release pull request's merge commit**, "Release X.Y.Z (#N)", not whatever `main` has since. This publishes the release:
 
    ```sh
    git fetch origin main
-   git tag -a vX.Y.Z -m "AceSwarm X.Y.Z" origin/main
+   git tag -a vX.Y.Z -m "AceSwarm X.Y.Z" <merge commit>
    git push origin vX.Y.Z
    ```
+
+   Only a pushed tag publishes. Running the workflow by hand is a dry run, even with a tag picked, and re-running a release never rebuilds an image that has the version already. Who may push `v*` tags is up to the repository's settings: a tag ruleset (Settings, Rules) can limit it to the owner.
 
 4. **The Release workflow** (`.github/workflows/release.yml`) then checks that the tag is the version in the repository, that the commit is on `main` and that `CHANGELOG.md` has the release's notes. It builds every image with the version and pushes it under `X.Y.Z`, then, once all of them are there, gives them the release's other tags and creates the GitHub release: the notes, the images and how to update. A pre-release is marked as one.
 5. **Check** the release page, and that a checkout of the tag pulls: `docker compose pull`.
@@ -45,3 +48,4 @@ The owner decides the version and when. An agent prepares the notes and the rele
 - **The plan fails** (wrong version, no notes, a commit off `main`): nothing was published. Fix it on `main` through a pull request, delete the tag (`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new commit.
 - **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there.
 - **Once a release is published, its tag and images never change.** A mistake in it is fixed by a new patch release. Fixes reach a release only through `main`: there are no release branches.
+- **The workflow warns** when the tagged commit is not "Release X.Y.Z (#N)": its notes and checks may not cover all of it.

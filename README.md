@@ -43,7 +43,7 @@ Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the en
 
 Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`.
 
-Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of `docker compose pull`. Or set `ACESWARM_VERSION=edge` in `.env`, and `docker compose pull` takes the newest build of `main`.
+Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of `docker compose pull`. Or set `ACESWARM_VERSION=edge` in `.env`, and `docker compose pull && docker compose --profile build pull engine` takes the newest build of `main`.
 
 ### Updating
 
@@ -54,7 +54,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
+Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. Streams keep playing through the update: an engine that was running goes on with its image until its stream restarts, and the next engine has the new one. When engines of the old release must not run on, the notes say so, and to run `docker compose down` first. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
 
 Ace Swarm has no login. Keep port 8080 on your local network and don't expose it to the internet.
 

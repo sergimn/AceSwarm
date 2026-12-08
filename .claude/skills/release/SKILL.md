@@ -55,6 +55,7 @@ One or two sentences on what this release brings.
 - **Write what a user sees or has to do,** in the README's plain words: name the screen, button, setting, dashboard panel or metric. No file, class or function names, no test or CI news.
 - **One point per feature or fix.** Several pull requests that built one feature make one point. A fix for something added since the last release is not a fix: fold it into that feature's point.
 - **Check the settings.** For every pull request flagged with `.env.example` or `compose.yaml`, read that part of its diff. A renamed or removed setting, or a changed default, goes under "Before you update".
+- **Check the engine.** Engines that run go on with the old image through an update, next to the new controller. When a pull request in the "Engine image" area changed what the controller expects of an engine (its variables, entrypoint or API use), say under "Before you update" to run `docker compose down` before `docker compose up -d`.
 - **Check against the code as it is now.** A later pull request may have changed or undone an earlier one: describe the end result, and confirm it in the README or the code.
 - **Dependency updates users notice** (Node.js, ffmpeg, the Acestream engine, a new major of Grafana or Prometheus) go under "Changed", with what they change. Leave the rest out.
 - **A point may end with its pull requests** (`(#123, #130)`) for readers who want the details. Leave empty headings out.
@@ -71,4 +72,4 @@ It writes the version everywhere the repository holds it (`package.json` files, 
 
 ## 4. After the merge
 
-Tell the owner the release pull request is merged, with its merge commit, and that pushing the tag publishes the release and its images (RELEASING.md, "Make a release"). Push the tag only when they say so for this version. Then watch the Release workflow, and check the release page and that its images pull.
+Tell the owner the release pull request is merged, with its merge commit (the one to tag, not a later commit of `main`), and that pushing the tag publishes the release and its images (RELEASING.md, "Make a release"). Push the tag only when they say so for this version. Then watch the Release workflow, and check the release page and that its images pull.

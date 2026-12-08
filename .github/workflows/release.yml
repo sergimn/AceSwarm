@@ -8,10 +8,14 @@
 #   release  once every image is there, gives them the release's other tags (`X.Y`, `X`, `latest`,
 #            none for a pre-release) and creates the GitHub release with the notes
 #
-# A dry run does the same but pushes and releases nothing, for the version in package.json: run the
-# workflow by hand (Actions, Release, "Run workflow"). It also runs by itself on a pull request that
-# changes this workflow, its scripts or CHANGELOG.md. Its summary shows the tags and the text the
-# release would get, and what a release would fail on.
+# Only a pushed tag publishes. Every other run is a dry run: the same, but it pushes and releases
+# nothing, for the version in package.json. Run one by hand (Actions, Release, "Run workflow", even
+# with a tag picked), and it runs by itself on a pull request that changes this workflow, its
+# scripts or CHANGELOG.md. Its summary shows the tags and the text the release would get, and what a
+# release would fail on.
+#
+# A re-run of a release builds only the images that don't have the version yet: a published image
+# never changes.
 name: Release
 
 on:
@@ -61,7 +65,7 @@ jobs:
           node-version-file: .node-version
       - id: plan
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
             node scripts/release/plan.ts --tag "$GITHUB_REF_NAME" --image-prefix "$IMAGE_PREFIX"
           else
             node scripts/release/plan.ts --dry-run --image-prefix "$IMAGE_PREFIX"
@@ -76,6 +80,8 @@ jobs:
       contents: read
       packages: write
     strategy:
+      # An image that failed doesn't stop the others: a re-run then builds only what is missing.
+      fail-fast: false
       # The same images as ci.yml (scripts/test/release.test.ts checks).
       matrix:
         include:
@@ -105,13 +111,29 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A re-run of a release leaves an image that has the version already as it is.
+      - id: published
+        if: env.PUSH == 'true'
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:${{ needs.plan.outputs.version }}
+        run: |
+          if answer=$(docker buildx imagetools inspect "$IMAGE" 2>&1); then
+            echo "$IMAGE is published already: it stays as it is."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$answer" != *": not found"* ]]; then
+            # Not knowing is no reason to push over a published image.
+            echo "$answer"
+            exit 1
+          fi
       - id: meta
+        if: steps.published.outputs.found != 'true'
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}
           flavor: latest=false
           tags: type=raw,value=${{ needs.plan.outputs.version }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - if: steps.published.outputs.found != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ${{ matrix.file }}
@@ -171,13 +193,10 @@ jobs:
         run: |
           notes="$RUNNER_TEMP/notes.md"
           printf '%s\n' "$NOTES" > "$notes"
-          args=(--title "AceSwarm $VERSION" --notes-file "$notes" "--latest=$LATEST")
-          if [ "$PRERELEASE" = true ]; then
-            args+=(--prerelease)
-          fi
+          args=(--title "AceSwarm $VERSION" --notes-file "$notes" "--latest=$LATEST" "--prerelease=$PRERELEASE")
           # A re-run, or a release made by hand first, keeps the release and gets the notes.
           if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release edit "$TAG" "${args[@]}"
+            gh release edit "$TAG" --draft=false "${args[@]}"
           else
             gh release create "$TAG" --verify-tag "${args[@]}"
           fi

@@ -32,7 +32,8 @@ describe("the PR material for release notes", () => {
     expect(kind(pr(["engine/Dockerfile"], "Update busybox Docker tag to v1.38.0", "renovate[bot]"))).toBe(
       "dependencies",
     );
-    expect(kind(pr(["package-lock.json"], "Lock file maintenance"))).toBe("dependencies");
+    expect(kind(pr(["package-lock.json"], "Lock file maintenance", "renovate[bot]"))).toBe("dependencies");
+    expect(kind(pr(["apps/ui/src/grid.ts"], "Update the grid when a stream is added"))).toBe("user");
   });
 
   it("lists the areas in a fixed order, and the settings files a PR changes", () => {

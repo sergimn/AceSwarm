@@ -12,8 +12,9 @@ export interface ReleaseTags {
  *
  * - A pre-release gets its own version only, and moves no tag.
  * - A release gets its version, plus `<major>.<minor>`, `<major>` and `latest` while no newer
- *   release has them: a fix for an older line, 1.4.3 after 1.5.0 say, leaves `1` and `latest`
- *   alone. `0` is never a tag: before 1.0.0 every minor version may break compatibility.
+ *   release has them. Releases come from main, so each is the newest; should an older one come
+ *   anyway (1.4.3 after 1.5.0), it leaves `1` and `latest` alone. `0` is never a tag: before
+ *   1.0.0 every minor version may break compatibility.
  */
 export function releaseTags(version: Version, released: readonly Version[]): ReleaseTags {
   if (isPrerelease(version)) {

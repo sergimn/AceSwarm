@@ -180,6 +180,7 @@ describe("planRelease", () => {
     changelog: "# Changelog\n\n## 1.2.0 - 2026-12-10\n\nNotes.\n",
     existingTags: ["v1.1.0", "v1.0.0", "not-a-release"],
     onMain: true,
+    subject: "Release 1.2.0 (#140)",
     imagePrefix: "ghcr.io/sergimn/aceswarm",
   };
 
@@ -198,6 +199,13 @@ describe("planRelease", () => {
     expect(plan.errors.join("\n")).toMatch(
       /not the version in package.json.*\n.*not on main.*\n.*no notes for 1\.2\.0/,
     );
+  });
+
+  it("warns when the tagged commit is not the merge of the release's pull request", () => {
+    const plan = planRelease({ ...base, tag: "v1.2.0", subject: "Fix something else (#141)" });
+    expect(plan.errors).toEqual([]);
+    expect(plan.warnings).toEqual([expect.stringContaining("not the merge of the release's pull request")]);
+    expect(planRelease({ ...base, subject: "Fix something else (#141)" }).warnings).toEqual([]);
   });
 
   it("refuses a place that holds another version", () => {

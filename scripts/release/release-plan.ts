@@ -23,6 +23,8 @@ export interface PlanInput {
   readonly existingTags: readonly string[];
   /** Whether the commit being released is on main. */
   readonly onMain: boolean;
+  /** The subject of the commit being released. */
+  readonly subject: string;
   /** Such as `ghcr.io/sergimn/aceswarm`: the images are `<prefix>-<image>`. */
   readonly imagePrefix: string;
 }
@@ -68,6 +70,11 @@ export function planRelease(input: PlanInput): ReleasePlan {
   }
   if (!input.onMain) {
     releaseProblems.push("the commit is not on main: release only a commit that main has");
+  }
+  if (publish && !input.subject.startsWith(`Release ${input.repositoryVersion} (#`)) {
+    warnings.push(
+      `the tagged commit is "${input.subject}", not the merge of the release's pull request: its notes and checks may not cover all of it`,
+    );
   }
   const ownTag = `v${input.repositoryVersion}`;
   if (!publish && input.existingTags.includes(ownTag)) {
@@ -116,5 +123,7 @@ function footer(version: string, imagePrefix: string): string {
     "docker compose pull",
     "docker compose up -d",
     "```",
+    "",
+    "Streams keep playing through the update. An engine that was running goes on with its image until its stream restarts, and the next engine has this release's.",
   ].join("\n");
 }

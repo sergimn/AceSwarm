@@ -60,7 +60,7 @@ export function settingsFiles(pr: MergedPr): string[] {
 
 /** Renovate's PRs are dependency updates; a PR that touches only internal areas is internal. */
 export function kind(pr: MergedPr): PrKind {
-  if (/renovate/i.test(pr.author) || /^(Update |Lock file maintenance)/.test(pr.title)) {
+  if (/renovate/i.test(pr.author)) {
     return "dependencies";
   }
   const touched = areas(pr);

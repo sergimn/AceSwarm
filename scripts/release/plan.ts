@@ -45,6 +45,7 @@ const plan = planRelease({
   changelog: readFileSync(path.join(root, "CHANGELOG.md"), "utf8"),
   existingTags: git("tag", "--list").split("\n").filter(Boolean),
   onMain,
+  subject: git("log", "-1", "--format=%s"),
   imagePrefix: values["image-prefix"],
 });
 
