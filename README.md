@@ -36,6 +36,7 @@ cd AceSwarm
 git checkout vX.Y.Z     # the latest release, from the Releases page
 cp .env.example .env    # then review it
 docker compose pull
+docker compose --profile build pull engine
 docker compose up -d
 ```
 
@@ -43,7 +44,7 @@ Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the en
 
 Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`.
 
-Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of `docker compose pull`. Or set `ACESWARM_VERSION=edge` in `.env`, and `docker compose pull && docker compose --profile build pull engine` takes the newest build of `main`.
+Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of the two `pull` commands. Or set `ACESWARM_VERSION=edge` in `.env`, and the two `pull` commands take the newest build of `main`. The second pulls the engine, which the controller only pulls by itself when it has no image of that name: a locally built engine would stay otherwise.
 
 ### Updating
 
@@ -51,6 +52,7 @@ Until the first release, and to run `main`, which is ahead of the releases: stay
 git fetch --tags
 git checkout vX.Y.Z     # the new release
 docker compose pull
+docker compose --profile build pull engine
 docker compose up -d
 ```
 

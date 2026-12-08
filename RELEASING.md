@@ -41,12 +41,12 @@ The owner decides the version and when. An agent prepares the notes and the rele
    Only a pushed tag publishes. Running the workflow by hand is a dry run, even with a tag picked, and re-running a release never rebuilds an image that has the version already. Who may push `v*` tags is up to the repository's settings: a tag ruleset (Settings, Rules) can limit it to the owner.
 
 4. **The Release workflow** (`.github/workflows/release.yml`) then checks that the tag is the version in the repository, that the commit is on `main` and that `CHANGELOG.md` has the release's notes. It builds every image with the version and pushes it under `X.Y.Z`, then, once all of them are there, gives them the release's other tags and creates the GitHub release: the notes, the images and how to update. A pre-release is marked as one.
-5. **Check** the release page, and that a checkout of the tag pulls: `docker compose pull`.
+5. **Check** the release page, and that a checkout of the tag pulls: `docker compose pull && docker compose --profile build pull engine`.
 
 ## When a release fails
 
 - **The plan fails** (wrong version, no notes, a commit off `main`): nothing was published. Fix it on `main` through a pull request, delete the tag (`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new commit.
-- **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there. Once any image has `X.Y.Z`, never move the tag: a re-run refuses an image built from another commit. If the fix needs another commit, release `X.Y.Z+1`.
+- **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there. Once any image has `X.Y.Z`, never move the tag: a re-run refuses an image built from another commit. If the fix needs another commit, release `X.Y.Z+1`, whose notes then also carry X.Y.Z's (gather them with `--since` the last published release).
 - **Giving the other tags or creating the GitHub release fails**: re-run the failed jobs. That job can run again any time.
 - **Once a release is published, its tag and images never change.** A mistake in it is fixed by a new patch release. Fixes reach a release only through `main`: there are no release branches.
 - **The workflow warns** when the tagged commit is not "Release X.Y.Z (#N)": its notes and checks may not cover all of it.

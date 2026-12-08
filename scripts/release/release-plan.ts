@@ -121,6 +121,7 @@ function footer(version: string, imagePrefix: string): string {
     "git fetch --tags",
     `git checkout v${version}`,
     "docker compose pull",
+    "docker compose --profile build pull engine",
     "docker compose up -d",
     "```",
     "",

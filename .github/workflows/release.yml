@@ -32,7 +32,8 @@ on:
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # By event too: a dry run by hand on a tag must not cancel that tag's waiting release.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   # A release runs to the end; a dry run gives way to a newer one.
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 

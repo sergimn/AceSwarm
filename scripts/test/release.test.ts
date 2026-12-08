@@ -195,7 +195,9 @@ describe("planRelease", () => {
     expect(plan.tags).toEqual(["1.2.0", "1.2", "1", "latest"]);
     expect(plan.notes).toMatch(/^Notes\.\n\n### Images\n/);
     expect(plan.notes).toContain("- `ghcr.io/sergimn/aceswarm-engine:1.2.0`");
-    expect(plan.notes).toContain("git checkout v1.2.0");
+    expect(plan.notes).toContain(
+      "git checkout v1.2.0\ndocker compose pull\ndocker compose --profile build pull engine\n",
+    );
   });
 
   it("refuses a tag that is not package.json's version, a commit off main and missing notes", () => {

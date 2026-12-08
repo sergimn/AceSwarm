@@ -18,7 +18,7 @@ node .claude/skills/release/gather-prs.ts             # since the last release, 
 node .claude/skills/release/gather-prs.ts --since v1.2.0 --until <ref>
 ```
 
-`gather-prs.ts` prints every pull request squash-merged into `main` since the newest release tag (pre-releases left out; everything when there is none), in three groups:
+`gather-prs.ts` prints every pull request squash-merged into `main` since the newest release tag (pre-releases left out; everything when there is none), in three groups. A release that was abandoned for the next patch (RELEASING.md, "When a release fails") left its tag without a GitHub release: pass `--since` the last published one, so its changes are in the notes.
 
 - **Users may notice**: anything that touches the apps, the engine image, `compose.yaml`, `.env.example`, monitoring or the docs, each with its areas and its squash commit's body (what changed and why). "Changes .env.example" or "compose.yaml" flags a PR to check for settings to change on update.
 - **Dependency updates**: Renovate's.
@@ -68,7 +68,7 @@ One or two sentences on what this release brings.
 node scripts/release/set-version.ts 1.3.0
 ```
 
-It writes the version everywhere the repository holds it (`package.json` files, `package-lock.json`, the image tags in `compose.yaml`). Add the `CHANGELOG.md` section, commit both as "Release 1.3.0", and open the pull request with the notes in its description. Then follow the `pr-workflow` skill: review, CI and E2E. The pull request also runs a dry run of the Release workflow: its summary shows the image tags and the text the GitHub release will get, and it warns about anything a release would fail on.
+It writes the version everywhere the repository holds it (`package.json` files, `package-lock.json`, the image tags in `compose.yaml`). Add the `CHANGELOG.md` section, commit both as "Release 1.3.0", and open the pull request titled exactly "Release 1.3.0" (the Release workflow looks for that merge commit), with the notes in its description. Then follow the `pr-workflow` skill: review, CI and E2E. The pull request also runs a dry run of the Release workflow: its summary shows the image tags and the text the GitHub release will get, and it warns about anything a release would fail on.
 
 ## 4. After the merge
 
