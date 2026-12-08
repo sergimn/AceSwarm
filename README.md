@@ -1,4 +1,6 @@
-# Ace Swarm
+# <img src="apps/ui/public/favicon.svg" alt="" width="40" height="40" align="top"> Ace Swarm
+
+[![E2E](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml?query=branch%3Amain)
 
 Ace Swarm collects your Acestream streams in one place. You watch them in a browser that works with a TV remote. It keeps them playing and shows how healthy each one is.
 
