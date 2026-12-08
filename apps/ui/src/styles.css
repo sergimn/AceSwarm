@@ -580,14 +580,19 @@ a.button {
 
 /*
  * Over the choices instead, for a setting at the bottom of a dialog. Its one button is narrow, so
- * the tip takes the width its text needs, up to a limit, out to the left.
+ * the tip takes the width its text needs, up to a limit, out to the left: the button stays at the
+ * row's right end (`.segments.at-end`), also when it wraps below the text on a narrow screen.
  */
 .tip.above {
   top: auto;
   bottom: calc(100% + 8px);
   left: auto;
   width: max-content;
-  max-width: min(20rem, 80vw);
+  max-width: min(20rem, calc(100vw - 3rem));
+}
+
+.segments.at-end {
+  margin-left: auto;
 }
 
 /*

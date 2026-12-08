@@ -53,6 +53,8 @@ export class ActivityModes {
   private readonly logger: Logger;
   private readonly now: () => number;
   private readonly holdMs: number;
+  /** The last of `start`, `request` and `check` (see `locked`). */
+  private queue: Promise<void> = Promise.resolve();
 
   constructor(deps: ActivityModesDeps) {
     this.deps = deps;
@@ -76,22 +78,23 @@ export class ActivityModes {
 
   /**
    * Takes up the mode the settings file kept, once it is loaded: Hyperactive goes on with the time
-   * it had left (or with HIPERACTIVE_TIMEOUT, when it had none and now has one), and becomes Normal
-   * if its time ran out while the controller was down, or the admin no longer allows it.
+   * it had left, at most HIPERACTIVE_TIMEOUT (which may be shorter or 0 now), and becomes Normal if
+   * its time ran out while the controller was down, or the admin no longer allows it.
    */
   async start(): Promise<void> {
     this.deps.metrics?.zero();
-    const { mode, hyperactiveUntil } = this.deps.store.stored();
-    if (mode !== "hyperactive") {
-      return;
-    }
-    const until = this.deadline();
-    if (until !== null && hyperactiveUntil === null) {
-      await this.deps.store.update({ hyperactiveUntil: until });
-    } else if (until === null && hyperactiveUntil !== null) {
-      await this.deps.store.update({ hyperactiveUntil: null });
-    }
-    await this.check();
+    await this.locked(async () => {
+      const { mode, hyperactiveUntil } = this.deps.store.stored();
+      if (mode !== "hyperactive") {
+        return;
+      }
+      const until = this.deadline();
+      const later = until === null || hyperactiveUntil === null || hyperactiveUntil > until;
+      if (until !== hyperactiveUntil && later) {
+        await this.deps.store.update({ hyperactiveUntil: until });
+      }
+      await this.expire();
+    });
   }
 
   /** Refuses a mode the admin doesn't allow (see `HyperactiveNotAllowedError`). */
@@ -104,11 +107,27 @@ export class ActivityModes {
   /** Asks for a mode. Hyperactive asked for again, while it is on, gets its whole time again. */
   async request(mode: ActivityMode): Promise<void> {
     this.checkAllowed(mode);
-    await this.change(mode, mode === "hyperactive" ? this.deadline() : null, "asked");
+    await this.locked(async () => this.change(mode, mode === "hyperactive" ? this.deadline() : null, "asked"));
   }
 
   /** Every few seconds: Hyperactive goes back to Normal once nobody asked for it for its time. */
   async check(): Promise<void> {
+    await this.locked(async () => this.expire());
+  }
+
+  /**
+   * Runs `work` once the `start`, `request` or `check` before it is done, so that each decides from
+   * what the one before saved: a check that read a deadline that ran out must not end Hyperactive
+   * right after someone asked for it again, and a change must know which mode it changes from.
+   */
+  private async locked(work: () => Promise<void>): Promise<void> {
+    const run = this.queue.then(work);
+    this.queue = run.catch(() => undefined);
+    await run;
+  }
+
+  /** Hyperactive becomes Normal once its time ran out, or the admin no longer allows it. */
+  private async expire(): Promise<void> {
     const { mode, hyperactiveUntil } = this.deps.store.stored();
     if (mode !== "hyperactive") {
       return;

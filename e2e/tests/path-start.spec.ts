@@ -457,7 +457,10 @@ test("the stream that played on the direct path starts there again, from its kep
   // A histogram's series have the registry's service label before their own.
   const timed = '[^}]*path="direct",result="opened",via="kept-file"';
   const timedBefore = await counted(request, "aceswarm_path_session_open_seconds_count", timed);
-  // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
+  // Turned off, it leaves the direct path's shared engine, which stays two minutes with nobody on
+  // it, so turned on again it comes back to that engine: one that played the content before. The
+  // next case has a new engine, which never had it, open it from the kept file.
+  expect(await engineOf(request, run.playingId)).toContain("shared-direct");
   await setEnabled(request, run.playingId, false);
   await expect.poll(() => engineOf(request, run.playingId), { timeout: 60_000 }).toBeUndefined();
   await setEnabled(request, run.playingId, true);

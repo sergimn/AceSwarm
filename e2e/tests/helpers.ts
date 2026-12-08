@@ -122,9 +122,6 @@ export async function resetStack(request: APIRequestContext): Promise<void> {
   // WireGuard only keeps the last profile, so it goes first.
   const policy = await request.patch("/api/network", { data: { wireguardOnly: false } });
   expect(policy.ok(), await policy.text()).toBe(true);
-  await setMode(request, "hyperactive");
-  const settings = await request.patch("/api/settings", { data: { favouritePath: null } });
-  expect(settings.ok(), await settings.text()).toBe(true);
   const { streams } = await snapshot(request);
   for (const stream of streams) {
     await request.delete(`/api/streams/${stream.id}`);
@@ -133,6 +130,10 @@ export async function resetStack(request: APIRequestContext): Promise<void> {
   for (const profile of profiles) {
     await request.delete(`/api/wireguard/${profile.name}`);
   }
+  // With no stream left, so that nothing starts an engine for it.
+  await setMode(request, "hyperactive");
+  const settings = await request.patch("/api/settings", { data: { favouritePath: null } });
+  expect(settings.ok(), await settings.text()).toBe(true);
   await waitForEnginesRemoved();
 }
 
@@ -170,7 +171,8 @@ export async function watchStream(
   return {
     stop: async () => {
       clearInterval(timer);
-      await report(null);
+      // The viewer goes by itself anyway, and an afterAll may call this once the request context is gone.
+      await report(null).catch(() => undefined);
     },
   };
 }

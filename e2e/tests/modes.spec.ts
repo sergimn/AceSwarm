@@ -304,15 +304,17 @@ test("with ALLOW_HYPERACTIVE_MODE=false, Hyperactive mode ends when the controll
   test.setTimeout(480_000);
   run.restarted = true;
   // As an edit of .env and `docker compose up -d` do: compose recreates the controller alone, and
-  // it takes the streams over.
-  await stackUp({ ALLOW_HYPERACTIVE_MODE: "false" });
+  // it takes the streams over. A shorter VIEWER_PING_SECONDS shortens the wait below.
+  await stackUp({ ALLOW_HYPERACTIVE_MODE: "false", VIEWER_PING_SECONDS: "10" });
   await controllerIsUp(request);
   await expect
     .poll(async () => (await snapshot(request)).mode, { timeout: 30_000 })
     .toEqual({ mode: "normal", hyperactiveAllowed: false });
   // A new run of the controller counts from 0.
   expect(modeChanges(await metrics(request), "hyperactive", "normal", "not-allowed")).toBe(1);
-  // The new run took the streams over on their own engines, and moves them to the shared one.
+  // The new run takes the streams over on their own engines, so the picture goes on, and gives
+  // their viewers, if they had any, two and a half times VIEWER_PING_SECONDS (25 s here) to report
+  // again. Nobody does, so then they move to the shared engine, make-before-break.
   await waitForPlaying(request, run.bystander);
   await whileBystanderPlays(request, () => bothShared(request), 240_000);
 

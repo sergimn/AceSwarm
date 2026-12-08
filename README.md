@@ -159,7 +159,7 @@ Ace Swarm decides by itself which engines each stream gets, so that the streams 
 - `HIPERACTIVE_TIMEOUT=0` keeps it on until it is turned off through the API: `PATCH /api/settings` with `{"mode":"normal"}`.
 - `ALLOW_HYPERACTIVE_MODE=false` greys the button out, and the controller refuses Hyperactive mode. If it was on, Ace Swarm goes back to Normal.
 
-The mode, and the time Hyperactive has left, are kept across restarts. A new install starts in Normal, and so does an update from a version that had the **One engine per path** and **Hot standby on other paths** switches. The dashboard's **Mode** timeline, in the "Viewers" row, shows which mode Ace Swarm was in, and **Mode changes in range** why it changed.
+The mode, and the time Hyperactive has left, are kept across restarts. A new install starts in Normal, and so does an update from a version that had the **One engine per path** and **Hot standby on other paths** switches. A restart doesn't cut a stream that runs on an engine of its own: the controller takes the engine over, and gives the page or player that watches it two and a half minutes to say so again (`VIEWER_PING_SECONDS` times 2.5). After that, a stream nobody watches moves to the shared engine, keeping its picture. The dashboard's **Mode** timeline, in the "Viewers" row, shows which mode Ace Swarm was in, and **Mode changes in range** why it changed.
 
 ### Shared engines
 

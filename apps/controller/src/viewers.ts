@@ -43,7 +43,8 @@ export class Viewers {
   private readonly viewers = new Map<string, Viewer>();
   /** The viewer id of each player outside the page, by its key. */
   private readonly external = new Map<string, string>();
-  private readonly timeoutMs: number;
+  /** How long a page counts after its last report: two and a half reports. */
+  readonly timeoutMs: number;
   private readonly externalTimeoutMs: number;
   private readonly maxViewers: number;
   private readonly now: () => number;

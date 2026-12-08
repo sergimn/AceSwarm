@@ -151,3 +151,36 @@ test("a restart gives Hyperactive the configured time when it had none, and take
   const untimed = await setup({ hyperactiveTimeoutMs: 0 }, never.dataDir);
   expect(untimed.store.stored()).toMatchObject({ mode: "hyperactive", hyperactiveUntil: null });
 });
+
+test("Hyperactive asked for again while a check finds its time ran out stays on", async () => {
+  const { modes, clock, changes } = await setup();
+  await modes.request("hyperactive");
+  clock.now += 10 * MINUTE;
+  // The check every few seconds comes while the request still saves the new deadline.
+  await Promise.all([modes.request("hyperactive"), modes.check()]);
+  expect(modes.mode).toBe("hyperactive");
+  expect(await changes()).toEqual(['aceswarm_mode_changes_total{from="normal",to="hyperactive",reason="asked"} 1']);
+
+  // The other way round, the check ends it first, and the request turns it on again.
+  clock.now += 10 * MINUTE;
+  await Promise.all([modes.check(), modes.request("hyperactive")]);
+  expect(modes.mode).toBe("hyperactive");
+  expect(await changes()).toEqual([
+    'aceswarm_mode_changes_total{from="hyperactive",to="normal",reason="timeout"} 1',
+    'aceswarm_mode_changes_total{from="normal",to="hyperactive",reason="asked"} 2',
+  ]);
+});
+
+test("a restart brings Hyperactive's end forward when HIPERACTIVE_TIMEOUT is shorter now", async () => {
+  const first = await setup();
+  await first.modes.request("hyperactive");
+  expect(first.store.stored().hyperactiveUntil).toBe(first.clock.now + 10 * MINUTE);
+
+  const shorter = await setup({ hyperactiveTimeoutMs: 2 * MINUTE }, first.dataDir);
+  expect(shorter.modes.mode).toBe("hyperactive");
+  expect(shorter.store.stored().hyperactiveUntil).toBe(shorter.clock.now + 2 * MINUTE);
+
+  // A longer one doesn't lengthen the time it has left.
+  const longer = await setup({ hyperactiveTimeoutMs: 30 * MINUTE }, first.dataDir);
+  expect(longer.store.stored().hyperactiveUntil).toBe(shorter.clock.now + 2 * MINUTE);
+});

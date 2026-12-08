@@ -64,7 +64,7 @@ class HyperactiveSetting {
         this.hint,
       ]),
       // The tip comes right after the button: the styles show it while the mouse is on that or a remote focuses it.
-      h("div", { className: "segments" }, [this.button, this.tip]),
+      h("div", { className: "segments at-end" }, [this.button, this.tip]),
     ]);
   }
 

@@ -569,6 +569,7 @@ export class Orchestrator {
       shared: this.deps.shared,
       sharedEngines: () => !this.modes.runsInFull(stream.id),
       hotStandby: () => this.modes.runsInFull(stream.id),
+      inFullAfterRestartMs: this.deps.viewers.timeoutMs,
       favouritePath: () => this.deps.settingsStore.get().favouritePath,
       viewers: () => this.deps.viewers.count(stream.id),
     });
