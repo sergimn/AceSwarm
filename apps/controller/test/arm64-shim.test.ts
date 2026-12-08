@@ -10,8 +10,8 @@ const SHIM = fileURLToPath(new URL("../../../engine/arm64-shim.py", import.meta.
 
 /**
  * How long a test of this file may take. Each test starts python3 and waits for it (the first one
- * may also pay for loading it), and on a very slow CI runner (a unit test step that took 185 s
- * instead of 16 s) the first one took more than the 5 seconds vitest gives a test, though the shim
+ * may also pay for loading it), and on a slow CI runner (a unit test step that took 185 s, twice
+ * as long as usual) the first one took more than the 5 seconds vitest gives a test, though the shim
  * did nothing wrong.
  */
 const SLOW_RUNNER_MS = 20_000;
@@ -31,6 +31,7 @@ function runShim(snippet: string): unknown {
     encoding: "utf8",
     // The test's own limit cannot end a call that blocks, so a python3 that hangs is ended here.
     timeout: SLOW_RUNNER_MS,
+    killSignal: "SIGKILL",
     stdio: ["ignore", "pipe", "pipe"],
   });
   return JSON.parse(out);
