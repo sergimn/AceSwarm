@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { CommandResult, CommandRunner } from "../src/exec.ts";
-import { Firewall, PRIVATE_NETWORKS } from "../src/network.ts";
+import { Firewall } from "../src/network.ts";
 
 /** Records the iptables rules the firewall adds to the forwarding chains. */
 function recorder() {
@@ -27,11 +27,21 @@ it("drops engine connections to private addresses before any engine is allowed o
   const accept = rules.indexOf("-A ACESWARM-FWD -s 172.31.250.130/32 -o eth0 -j ACCEPT");
   expect(jump).toBeGreaterThan(-1);
   expect(accept).toBeGreaterThan(jump);
-  // Rootless Podman's address for the host, where the published ports are.
-  expect(PRIVATE_NETWORKS).toContain("169.254.0.0/16");
-  // Every private network is dropped, with no exception ahead of it.
+  // Every private network is dropped, with no exception ahead of it. Written out rather than taken
+  // from PRIVATE_NETWORKS, so that a range missing from it fails here.
+  const dropped = [
+    "0.0.0.0/8",
+    "10.0.0.0/8",
+    "100.64.0.0/10",
+    "127.0.0.0/8",
+    "169.254.0.0/16", // Rootless Podman's address for the host, where the published ports are.
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+  ];
   expect(rules.filter((rule) => rule.startsWith("-A ACESWARM-DST"))).toEqual(
-    PRIVATE_NETWORKS.map((network) => `-A ACESWARM-DST -d ${network} -j DROP`),
+    dropped.map((network) => `-A ACESWARM-DST -d ${network} -j DROP`),
   );
 });
 
