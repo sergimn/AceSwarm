@@ -3,10 +3,20 @@ import type { AddressInfo } from "node:net";
 import type { BulkAddResponse, Settings } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService } from "@aceswarm/shared/service";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { UnknownPathError, type Orchestrator } from "../src/orchestrator.ts";
 import { registerRoutes } from "../src/server.ts";
 import { DuplicateStreamError, type NewStream } from "../src/stream-store.ts";
+
+/**
+ * How long a test of this file may take. Most of what the first test takes is setting the service
+ * and its routes up (about 0.1 s on an idle machine), not what it times, the close of the server
+ * (a few ms). On a 1 vCPU CI runner that ran four times slower than usual the test took 9.9 s, more
+ * than the 5 seconds vitest gives a test, though the server did nothing wrong. The test still
+ * says that the close takes less than a second.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
 
 test("closing the server ends the open event streams instead of waiting for them", async () => {
   const service = createService({ name: "controller", logger: createLogger("test", "silent") });

@@ -12,7 +12,7 @@ const MB = 1024 * 1024;
  * How long a test of this file may take. The tests make real files and change their times, up to
  * about 370 file system calls in one, and on a very slow CI runner (a unit test step that took 185 s
  * instead of 16 s) one of them took more than the 5 seconds vitest gives a test, though `StuckRuns`
- * did nothing wrong. Six tests make 250 calls or more, so the limit is for the whole file.
+ * did nothing wrong. Six tests make 248 calls or more, so the limit is for the whole file.
  */
 const SLOW_RUNNER_MS = 20_000;
 vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
