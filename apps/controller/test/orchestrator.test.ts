@@ -89,6 +89,8 @@ async function harness(video = true, options: HarnessOptions = {}) {
   const events: string[] = [];
   // Why the engines of a stream were removed, one for each "remove engines" event.
   const removalReasons: string[] = [];
+  /** The single engines removed (shared ones, for one), as "<name> <reason>". */
+  const removedEngines: string[] = [];
   /** Promises the fakes wait for before they answer, set by a test to hold something up. */
   const holds: { teardown?: Promise<void>; stats?: Promise<void> | undefined } = {};
   /** The streams to keep, as `removeOrphans` was asked on each start. */
@@ -163,7 +165,10 @@ async function harness(video = true, options: HarnessOptions = {}) {
       removalReasons.push(reason);
       return Promise.resolve();
     },
-    remove: () => Promise.resolve(),
+    remove: (handle: EngineHandle, reason: string) => {
+      removedEngines.push(`${handle.name} ${reason}`);
+      return Promise.resolve();
+    },
     create: async (streamId: string, generation: number, onAddress?: OnEngineAddress) => {
       events.push(`create engine ${streamId}`);
       const handle = addressed(generation, { streamId, containerId: `c-${streamId}-${String(generation)}` });
@@ -222,7 +227,10 @@ async function harness(video = true, options: HarnessOptions = {}) {
    */
   const start = async (
     more: Partial<
-      Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes" | "modeCheckMs">
+      Pick<
+        OrchestratorDeps,
+        "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes" | "modeCheckMs" | "teardownWaitMs"
+      >
     > & {
       mode?: ActivityMode;
     } = {},
@@ -268,7 +276,7 @@ async function harness(video = true, options: HarnessOptions = {}) {
     await orchestrator.start();
     return { orchestrator, store };
   };
-  return { start, pipelines, reported, events, removalReasons, holds, orphanChecks, syncs, metrics };
+  return { start, pipelines, reported, events, removalReasons, removedEngines, holds, orphanChecks, syncs, metrics };
 }
 
 test("in Normal, a stream nobody watches plays from its path's shared engine, and one someone watches from its own", async () => {
@@ -309,13 +317,89 @@ test("in Normal, a stream nobody watches plays from its path's shared engine, an
 });
 
 test("asleep, no engine runs: the streams stop, and start again once a player outside the page wakes it up", async () => {
-  const { start, events, removalReasons } = await harness();
+  const { start, events, removalReasons, removedEngines } = await harness();
   const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: 300 };
   const { orchestrator } = await start({ mode: "normal", modes, modeCheckMs: 20, pathPollMs: 20 });
   const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  // Someone watches it, which keeps AceSwarm awake until they leave.
+  const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
+  // Someone watches the first, which keeps AceSwarm awake until they leave. The second plays from
+  // the path's shared engine.
   orchestrator.reportViewer("aaaaaaaa", one.id, "Chrome");
-  const plays = async (id: string) => {
+  const plays = async (id: string, shared: boolean) => {
+    await vi.waitFor(
+      () => {
+        expect(orchestrator.getStream(id)).toMatchObject({ state: "playing", engine: { shared } });
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+  };
+  await plays(one.id, false);
+  await plays(two.id, true);
+  orchestrator.reportViewer("aaaaaaaa", null, "Chrome");
+  await vi.waitFor(
+    () => {
+      expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+      for (const id of [one.id, two.id]) {
+        expect(orchestrator.getStream(id)).toMatchObject({ state: "stopped", enabled: true, engine: null });
+      }
+    },
+    { timeout: 10_000, interval: 20 },
+  );
+  // Their engines went, and their pipelines, as when they are disabled, and the shared engine too.
+  await vi.waitFor(
+    () => {
+      for (const id of [one.id, two.id]) {
+        expect(events).toContain(`remove engines ${id}`);
+        expect(events).toContain(`stop pipeline ${id}`);
+      }
+      expect(removedEngines).toEqual(["aceswarm-engine-shared-direct-1 idle"]);
+    },
+    { timeout: 10_000, interval: 20 },
+  );
+  expect(removalReasons.slice(-2)).toEqual(["stopped", "stopped"]);
+
+  // A stream added meanwhile waits too.
+  events.length = 0;
+  const three = await orchestrator.addStream({ aceId: "c".repeat(40), name: "Three" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(events.filter((event) => event.startsWith("create"))).toEqual([]);
+  expect(orchestrator.getStream(three.id)?.state).toBe("stopped");
+
+  // A player outside the page asks for a stream that is off: nothing wakes up.
+  await orchestrator.updateStream(three.id, { enabled: false });
+  await orchestrator.wakeForPlayer(three.id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  await orchestrator.wakeForPlayer("zzzzzz", "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+  expect(orchestrator.viewers()).toEqual([]);
+  await orchestrator.updateStream(three.id, { enabled: true });
+
+  // One asks for a stream that is on: it counts as its viewer at once, and AceSwarm wakes up into
+  // Normal. Every stream starts, that one on an engine of its own from the start.
+  await orchestrator.wakeForPlayer(one.id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  expect(orchestrator.snapshot().mode.mode).toBe("normal");
+  expect(orchestrator.getStream(one.id)?.viewers).toBe(1);
+  await plays(one.id, false);
+  await plays(two.id, true);
+  await plays(three.id, true);
+  expect(events.indexOf(`create engine ${one.id}`)).toBeGreaterThanOrEqual(0);
+  expect(events.indexOf(`create engine ${one.id}`)).toBeLessThan(events.indexOf(`start pipeline ${one.id}`));
+});
+
+test("a player that asks while the stream's last run is still going away waits for it, for a while", async () => {
+  const { start, events, holds } = await harness();
+  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: 300 };
+  // A player outside the page counts for 100 ms after it asked, here.
+  const viewers = new Viewers({ pingMs: 60_000, externalTimeoutMs: 100 });
+  const { orchestrator } = await start({
+    mode: "hyperactive",
+    modes,
+    viewers,
+    modeCheckMs: 20,
+    pathPollMs: 20,
+    teardownWaitMs: 1000,
+  });
+  const { id } = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const playing = async () => {
     await vi.waitFor(
       () => {
         expect(orchestrator.getStream(id)?.state).toBe("playing");
@@ -323,42 +407,41 @@ test("asleep, no engine runs: the streams stop, and start again once a player ou
       { timeout: 10_000, interval: 20 },
     );
   };
-  await plays(one.id);
-  orchestrator.reportViewer("aaaaaaaa", null, "Chrome");
-  await vi.waitFor(
-    () => {
-      expect(orchestrator.snapshot().mode.mode).toBe("asleep");
-      expect(orchestrator.getStream(one.id)).toMatchObject({ state: "stopped", enabled: true, engine: null });
-    },
-    { timeout: 10_000, interval: 20 },
-  );
-  // Its engines went, and its pipeline, as when it is disabled.
-  await vi.waitFor(() => {
-    expect(events).toContain(`remove engines ${one.id}`);
-    expect(events).toContain(`stop pipeline ${one.id}`);
+  const fallsAsleep = async (stops: number) => {
+    await vi.waitFor(
+      () => {
+        expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+        expect(events.filter((event) => event === `stop pipeline ${id}`)).toHaveLength(stops);
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+  };
+  await playing();
+  // It falls asleep, and stopping its pipeline takes a while.
+  const slow = Promise.withResolvers<undefined>();
+  holds.teardown = slow.promise;
+  await orchestrator.updateSettings({ mode: "normal" });
+  await fallsAsleep(1);
+  expect(orchestrator.hasExternalPlaylist(id)).toBe(false);
+  let answered = false;
+  const asked = orchestrator.wakeForPlayer(id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20").then(() => {
+    answered = true;
   });
-  expect(removalReasons.at(-1)).toBe("stopped");
-
-  // A stream added meanwhile waits too.
-  events.length = 0;
-  const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
-  await new Promise((resolve) => setTimeout(resolve, 100));
-  expect(events.filter((event) => event.startsWith("create"))).toEqual([]);
-  expect(orchestrator.getStream(two.id)?.state).toBe("stopped");
-
-  // A player outside the page asks for a stream that is off: nothing wakes up.
-  await orchestrator.updateStream(two.id, { enabled: false });
-  await orchestrator.wakeForPlayer(two.id);
-  await orchestrator.wakeForPlayer("zzzzzz");
-  expect(orchestrator.snapshot().mode.mode).toBe("asleep");
-  await orchestrator.updateStream(two.id, { enabled: true });
-
-  // One asks for a stream that is on: AceSwarm wakes up into Normal, and every stream starts.
-  await orchestrator.wakeForPlayer(one.id);
-  orchestrator.reportExternalPlayer(one.id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  await new Promise((resolve) => setTimeout(resolve, 50));
   expect(orchestrator.snapshot().mode.mode).toBe("normal");
-  await plays(one.id);
-  await plays(two.id);
+  expect(answered).toBe(false);
+  slow.resolve(undefined);
+  await asked;
+  expect(orchestrator.hasExternalPlaylist(id)).toBe(true);
+  await playing();
+
+  // When that takes longer than the wait, the request goes on after it, without a playlist yet.
+  holds.teardown = new Promise(() => undefined);
+  await fallsAsleep(2);
+  const before = Date.now();
+  await orchestrator.wakeForPlayer(id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  expect(Date.now() - before).toBeGreaterThanOrEqual(900);
+  expect(orchestrator.hasExternalPlaylist(id)).toBe(false);
 });
 
 test("a controller that starts asleep starts no stream, and removes every stream's engines", async () => {

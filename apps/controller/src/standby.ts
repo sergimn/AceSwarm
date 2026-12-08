@@ -18,7 +18,7 @@ export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby 
  * A stream's hot standbys: on every other network path it may use (or the best `maxPaths` of
  * them), an engine that already pulls the stream, so that a failing stream can move to it within
  * seconds instead of waiting for a new engine to find its peers. Each is an engine of the stream's
- * own, or with engine sharing on, a session on the path's shared engine. The transcoder reads each
+ * own, or, for a stream that shares its path's engine, a session on the path's shared engine. The transcoder reads each
  * standby session and throws the data away (`StandbyReaders`), so the engine keeps downloading as
  * if someone watched it, and the time of its last data says whether it is hot.
  *
@@ -37,7 +37,7 @@ export class StreamStandbys {
   private readonly leaving = new Set<StandbyEngine>();
   /** The paths that lost their standbys, and when each may get a new one. */
   private readonly pathRetries: StandbyPathRetries;
-  /** Whether standbys were wanted at the last check: hot standby is on and the stream played lately. */
+  /** Whether standbys were wanted at the last check: the mode wants them and the stream played lately. */
   private wanted = false;
   /** The work running in the background, and the standby each is for. */
   private readonly running = new Map<Promise<void>, StandbyEngine>();

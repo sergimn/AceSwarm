@@ -16,6 +16,7 @@ import type {
   BulkAddResponse,
   PathAssignment,
   PipelineStatus,
+  RequestableMode,
   Snapshot,
   StreamView,
 } from "../../packages/shared/src/api-types.ts";
@@ -142,7 +143,7 @@ export async function resetStack(request: APIRequestContext): Promise<void> {
  * stream that nobody watches plays from its path's shared engine, without standbys, and a stream
  * someone watches has an engine of its own and its standbys; in Hyperactive, every stream does.
  */
-export async function setMode(request: APIRequestContext, mode: ActivityMode): Promise<void> {
+export async function setMode(request: APIRequestContext, mode: RequestableMode): Promise<void> {
   const response = await request.patch("/api/settings", { data: { mode } });
   expect(response.ok(), await response.text()).toBe(true);
   expect((await response.json()) as { mode: ActivityMode }).toMatchObject({ mode });

@@ -1,10 +1,13 @@
 /* The screen that covers the whole window while Ace Swarm is asleep (see asleep-screen.ts). */
+/* Fixed to the edges, as a modal dialog is: the window as it is now, without a phone's toolbars or a scroll bar. */
 .asleep {
-  width: 100vw;
+  inset: 0;
+  width: auto;
   max-width: none;
-  height: 100vh;
+  height: auto;
   max-height: none;
   margin: 0;
+  overflow: auto;
   padding: 0;
   border: none;
   background: radial-gradient(ellipse at 50% 30%, #18233a 0%, var(--bg) 70%);

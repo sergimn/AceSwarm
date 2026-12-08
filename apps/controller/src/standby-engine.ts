@@ -31,8 +31,8 @@ export type OpenSession = (engine: EngineHandle) => Promise<EngineSession>;
 const STABLE_FRESH_MS = 4000;
 
 /**
- * One hot standby of a stream: an engine of the stream's own on another network path, or with
- * engine sharing on, a session on that path's shared engine. `StreamStandbys` decides when it
+ * One hot standby of a stream: an engine of the stream's own on another network path, or, for a
+ * stream that shares its path's engine, a session on that path's shared engine. `StreamStandbys` decides when it
  * starts, starts again and goes; this does the work.
  */
 export class StandbyEngine {

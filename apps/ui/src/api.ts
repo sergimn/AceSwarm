@@ -74,6 +74,10 @@ export const api = {
     (await json("PATCH", "/api/network", policy)) as NetworkPolicy,
   updateSettings: async (settings: SettingsPatch): Promise<Settings> =>
     (await json("PATCH", "/api/settings", settings)) as Settings,
+  /** Wakes AceSwarm up into Normal if it is asleep, and changes nothing otherwise. */
+  wake: async (): Promise<void> => {
+    await send("POST", "/api/wake");
+  },
   reportViewer: async (viewer: string, stream: string | null): Promise<void> => {
     await send("POST", `/api/viewers/${encodeURIComponent(viewer)}`, { stream });
   },

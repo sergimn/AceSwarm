@@ -260,6 +260,13 @@ export async function registerRoutes(
     }
   });
 
+  // The sleeping screen's Wake up: Normal if AceSwarm is asleep, and nothing otherwise, so that a
+  // page that still showed that screen never ends Hyperactive that someone turned on meanwhile.
+  app.post("/api/wake", async (_request, reply) => {
+    await orchestrator.wake();
+    return reply.code(204).send();
+  });
+
   // Players report the stream they show full screen about once a minute, and `null` once they
   // close it or the page goes away.
   app.post("/api/viewers/:viewer", async (request, reply) => {
@@ -363,7 +370,7 @@ export async function registerRoutes(
     if (external !== undefined && request.method === "GET") {
       // Asleep, a player that asks for a stream's playlist wakes AceSwarm up, and gets the slate
       // until the stream has video. One that only asks about it doesn't (HEAD), as it doesn't count.
-      await orchestrator.wakeForPlayer(external);
+      await orchestrator.wakeForPlayer(external, request.ip, request.headers["user-agent"]);
     }
     if (external !== undefined && !orchestrator.hasExternalPlaylist(external)) {
       return reply.code(404).send({ error: "no such stream" });

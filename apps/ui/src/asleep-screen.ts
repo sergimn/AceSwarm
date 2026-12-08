@@ -2,6 +2,7 @@ import "./asleep-screen.css";
 import type { Snapshot } from "@aceswarm/shared/api-types";
 import { api } from "./api.ts";
 import { errorMessage, h } from "./dom.ts";
+import { isBackKey, keyDirection } from "./spatial.ts";
 
 /** What the screen says about the wait, as the owner asked for it. */
 export const WAKE_UP_WAIT = "After waking up, Ace Swarm may take 2–3 minutes to show images.";
@@ -83,13 +84,15 @@ function sleeperArt(): SVGElement {
 /**
  * The whole window while AceSwarm is asleep (see `ActivityMode`): no engine runs, so nothing can
  * be watched, and one button wakes it up. It is a modal dialog, so the page under it can't be used,
- * and neither Escape nor Back closes it: only waking up does, once a snapshot says so.
+ * and only waking up closes it, once a snapshot says so.
  */
 export class AsleepScreen {
   readonly dialog: HTMLDialogElement;
   private readonly button: HTMLButtonElement;
   private readonly problem: HTMLElement;
   private waking = false;
+  /** What the last snapshot said: the screen stays open while it is asleep. */
+  private asleep = false;
   /** Puts the focus back on the page once it is awake, where closing the screen left it nowhere. */
   private readonly focusPage: () => void;
 
@@ -125,21 +128,23 @@ export class AsleepScreen {
         ]),
       ],
     );
-    // Escape would close a modal dialog: this one only closes once AceSwarm is awake.
+    // Escape would close a modal dialog: this one only closes once AceSwarm is awake. A browser may
+    // close it all the same (Chrome on Android, for a back gesture before anything was pressed): it
+    // shows again at once.
     this.dialog.addEventListener("cancel", (event) => {
       event.preventDefault();
     });
-    // Before the page's own keys (see `Navigator`): Back would close what is open under it, and the
-    // arrows would move to what it covers. The one button keeps the focus.
+    this.dialog.addEventListener("close", () => {
+      if (!this.asleep) {
+        return;
+      }
+      this.dialog.showModal();
+      this.button.focus();
+    });
     addEventListener(
       "keydown",
       (event) => {
-        if (!this.dialog.open || ["Enter", " ", "Tab"].includes(event.key)) {
-          return;
-        }
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        this.button.focus();
+        this.onKey(event);
       },
       { capture: true },
     );
@@ -148,6 +153,7 @@ export class AsleepScreen {
 
   update(snapshot: Snapshot): void {
     const asleep = snapshot.mode.mode === "asleep";
+    this.asleep = asleep;
     if (asleep && !this.dialog.open) {
       this.waking = false;
       this.showWaking();
@@ -163,6 +169,33 @@ export class AsleepScreen {
     }
   }
 
+  /**
+   * Before the page's own keys (see `Navigator`): the arrows would move to what the screen covers,
+   * and Back would close what is open under it, so they only keep the focus on the one button. OK
+   * presses that button, and nothing under the screen hears it: the player would take it to show
+   * its controls. The browser's own shortcuts (with Ctrl, Alt or Meta, as a reload or the zoom)
+   * stay the browser's, as do the keys the page doesn't use.
+   */
+  private onKey(event: KeyboardEvent): void {
+    if (!this.dialog.open || event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.key === "Enter" || event.key === " ") {
+      // The button's press is the key's own action, which this leaves alone.
+      event.stopImmediatePropagation();
+      return;
+    }
+    // Some TV remotes only report the legacy key code for Back.
+    // eslint-disable-next-line @typescript-eslint/no-deprecated, unicorn/prefer-keyboard-event-key
+    const legacyCode = event.keyCode;
+    if (keyDirection(event.key) === undefined && !isBackKey(event.key, legacyCode) && event.key !== "Backspace") {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    this.button.focus();
+  }
+
   private async wakeUp(): Promise<void> {
     if (this.waking) {
       return;
@@ -171,8 +204,9 @@ export class AsleepScreen {
     this.showWaking();
     this.problem.textContent = "";
     try {
-      // The next snapshot says it is awake, which closes the screen.
-      await api.updateSettings({ mode: "normal" });
+      // The next snapshot says it is awake, which closes the screen. Waking asks for no mode, so a
+      // page that still showed this screen never ends Hyperactive that someone turned on meanwhile.
+      await api.wake();
     } catch (error) {
       this.waking = false;
       this.showWaking();

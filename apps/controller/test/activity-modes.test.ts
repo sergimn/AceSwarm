@@ -18,10 +18,12 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
       await rm(dataDir, { recursive: true, force: true });
     });
   }
-  const clock = { now: 1_000_000 };
+  /** `now` goes forward on both clocks; `jump` moves the wall clock alone, as setting the time does. */
+  const clock = { now: 1_000_000, jump: 0 };
+  const wall = () => clock.now + clock.jump;
   const store = new SettingsStore(dataDir);
   expect(await store.load()).toBeNull();
-  const viewers = new Viewers({ pingMs: 60_000, now: () => clock.now });
+  const viewers = new Viewers({ pingMs: 60_000, now: wall });
   const registry = new Registry();
   const current: { modes?: ActivityModes } = {};
   /** The changes the orchestrator would hear of, as "from to". */
@@ -33,7 +35,8 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
     settings: { hyperactiveAllowed: true, hyperactiveTimeoutMs: 10 * MINUTE, ...settings },
     metrics,
     logger: createLogger("test", "silent"),
-    now: () => clock.now,
+    now: wall,
+    monotonic: () => clock.now,
     changed: (from, to) => {
       heard.push(`${from} ${to}`);
     },
@@ -276,4 +279,39 @@ test("Normal gets its whole time after Hyperactive ends, and never falls asleep 
   never.clock.now += 365 * 24 * 60 * MINUTE;
   await never.modes.check();
   expect(never.modes.mode).toBe("normal");
+});
+
+test("the wall clock jumping forward doesn't put it to sleep: Normal's time is only the time that went by", async () => {
+  const { modes, viewers, clock } = await setup({ normalTimeoutMs: 20 * MINUTE });
+  // As a Raspberry Pi with no battery for its clock does once it learns the time, after the
+  // controller started.
+  clock.now += MINUTE;
+  clock.jump += 3 * 24 * 60 * MINUTE;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 19 * MINUTE - 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+
+  // Nor once someone watched: the time from when they left is taken in once.
+  await modes.request("normal");
+  viewers.report("aaaaaaaa", "s1", "Chrome");
+  clock.now += 5 * MINUTE;
+  await modes.check();
+  viewers.report("aaaaaaaa", null, "Chrome");
+  clock.now += 1000;
+  await modes.check();
+  clock.jump += 24 * 60 * MINUTE;
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 20 * MINUTE - 3000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 2000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
 });

@@ -18,10 +18,10 @@ import type { NetgwClient, TranscoderClient } from "./clients.ts";
 import type { KeptEngine } from "./engine-places.ts";
 import type { EngineManager } from "./engines.ts";
 import { PathCanary, playingStreams } from "./path-canary.ts";
+import { Teardowns } from "./teardowns.ts";
 import type { ControllerMetrics } from "./metrics.ts";
 import { NetworkChanges } from "./network-changes.ts";
 import type { NetworkPolicyStore } from "./network-policy-store.ts";
-import { waitAtMost } from "./playback.ts";
 import { SessionOpens } from "./session-opens.ts";
 import type { SettingsStore } from "./settings-store.ts";
 import type { SharedEngines } from "./shared-engines.ts";
@@ -64,24 +64,28 @@ export interface OrchestratorDeps {
   thumbnailsOnly?: boolean;
   /** What the admin set about the modes (see `ActivityModes`). */
   modes?: ModeSettings;
-  /** How often the mode checks whether Hyperactive's time is up (5 s by default). */
+  /** How often the mode checks whether Hyperactive's or Normal's time is up (5 s by default). */
   modeCheckMs?: number;
   pathPollMs?: number;
   /** How long shutting down waits for each stream's step in progress (see `stop`). */
   stopWaitMs?: number;
+  /** How long a player's playlist request waits for the stream's last run to go (`TEARDOWN_WAIT_MS` by default). */
+  teardownWaitMs?: number;
 }
+
+/**
+ * How long a player's playlist request waits for the stream's last run to go (see `wakeForPlayer`):
+ * within the 15 s the request then gets from the transcoder, and before a player gives up.
+ */
+const TEARDOWN_WAIT_MS = 10_000;
 
 /** Owns one supervisor per enabled stream and applies changes coming from the API. */
 export class Orchestrator {
   private readonly deps: OrchestratorDeps;
   private readonly logger: Logger;
   private readonly supervisors = new Map<string, StreamSupervisor>();
-  /**
-   * The supervisors being torn down (a stream disabled or removed), by stream id. Tearing down
-   * removes every engine, session and pipeline of the stream by its id, so a stream enabled again
-   * starts only once its previous run is gone (see `stopRun`).
-   */
-  private readonly teardowns = new Map<string, Promise<void>>();
+  /** The streams' runs being torn down (see `Teardowns`). */
+  private readonly teardowns: Teardowns;
   /** The gateway's paths from its last answer; empty while it doesn't answer: the streams treat them as unknown. */
   private paths: PathStatus[] = [];
   /** What the last answer said, kept for the UI while the gateway doesn't answer: health is then unknown. */
@@ -97,7 +101,7 @@ export class Orchestrator {
   private readonly network: NetworkChanges;
   /**
    * Streams moving off the direct path when WireGuard only is turned on, or off a shared engine
-   * when sharing is turned off, at most two at a time: each move starts an engine, and N at once
+   * when the mode runs them in full, at most two at a time: each move starts an engine, and N at once
    * would briefly need twice the engines' memory.
    */
   private readonly policyMoves = new MoveSlots(2);
@@ -123,6 +127,7 @@ export class Orchestrator {
     this.standbyStarts = new MoveSlots(deps.standbyStartsMax ?? 10);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
+    this.teardowns = new Teardowns(this.logger);
     this.modes = new ActivityModes({
       store: deps.settingsStore,
       viewers: deps.viewers,
@@ -237,10 +242,9 @@ export class Orchestrator {
       clearInterval(this.modeTimer);
     }
     const waitMs = this.deps.stopWaitMs ?? 2000;
-    const tornDown = Promise.all(this.teardowns.values()).then(() => undefined);
     await Promise.all([
       ...this.supervisors.values().map((supervisor) => supervisor.stop(false, waitMs)),
-      waitAtMost(tornDown, waitMs),
+      this.teardowns.waitAll(waitMs),
     ]);
     this.supervisors.clear();
     this.startedAt.clear();
@@ -320,14 +324,28 @@ export class Orchestrator {
     return this.deps.store.get(stream)?.enabled === true && !this.teardowns.has(stream);
   }
 
+  /** Wakes AceSwarm up into Normal if it is asleep (the page's Wake up); changes nothing otherwise. */
+  async wake(): Promise<void> {
+    await this.modes.wake("asked");
+  }
+
   /**
    * A player outside the page asks for the stream's playlist: if AceSwarm is asleep, it wakes up
-   * into Normal (see `ActivityModes.wake`), as long as the stream is there and enabled.
+   * into Normal (see `ActivityModes.wake`), as long as the stream is there and enabled. The player
+   * counts as the stream's viewer first, so that the stream starts as a watched one. The stream's
+   * last run may still be going away (AceSwarm just fell asleep, or the stream restarts): the
+   * request waits for that, up to `TEARDOWN_WAIT_MS`, as only then does the stream have a playlist
+   * (see `hasExternalPlaylist`).
    */
-  async wakeForPlayer(stream: string): Promise<void> {
-    if (this.asleep && this.deps.store.get(stream)?.enabled === true) {
+  async wakeForPlayer(stream: string, address: string, userAgent: string | undefined): Promise<void> {
+    if (this.deps.store.get(stream)?.enabled !== true) {
+      return;
+    }
+    if (this.asleep) {
+      this.deps.viewers.poll(stream, address, userAgent);
       await this.modes.wake("external-player");
     }
+    await this.teardowns.wait(stream, this.deps.teardownWaitMs ?? TEARDOWN_WAIT_MS);
   }
 
   /**
@@ -416,7 +434,7 @@ export class Orchestrator {
     } else {
       this.supervisors.delete(id);
       this.startedAt.delete(id);
-      this.stopRun(id, supervisor);
+      this.teardowns.stop(id, supervisor);
     }
     return this.view(updated);
   }
@@ -428,7 +446,7 @@ export class Orchestrator {
     this.supervisors.delete(id);
     this.startedAt.delete(id);
     if (supervisor !== undefined) {
-      this.stopRun(id, supervisor);
+      this.teardowns.stop(id, supervisor);
     } else if (removed) {
       // Behind a teardown still going, which removes the same engines.
       const previous = this.teardowns.get(id) ?? Promise.resolve();
@@ -581,20 +599,23 @@ export class Orchestrator {
       for (const [id, supervisor] of this.supervisors) {
         this.supervisors.delete(id);
         this.startedAt.delete(id);
-        this.stopRun(id, supervisor);
+        this.teardowns.stop(id, supervisor);
       }
       return;
     }
     for (const stream of this.deps.store.list()) {
-      if (stream.enabled && !this.supervisors.has(stream.id)) {
+      if (stream.enabled) {
         this.launch(stream);
       }
     }
   }
 
-  /** Starts supervising the stream, unless AceSwarm is asleep: then it starts once it wakes up. */
+  /**
+   * Starts supervising the stream, unless AceSwarm is asleep (then it starts once it wakes up) or a
+   * supervisor has it already.
+   */
   private launch(stream: StreamConfig): void {
-    if (this.asleep) {
+    if (this.asleep || this.supervisors.has(stream.id)) {
       return;
     }
     const supervisor = new StreamSupervisor(stream, {
@@ -626,24 +647,6 @@ export class Orchestrator {
     this.startedAt.set(stream.id, Date.now());
     // A stream enabled again while its previous run is still being torn down starts behind it.
     supervisor.start(this.teardowns.get(stream.id));
-  }
-
-  /**
-   * Stops a stream's supervisor for good in the background, removing its engines, session and
-   * pipeline once the step in progress is done. The stream's id stays in `teardowns` until then.
-   */
-  private stopRun(id: string, supervisor: StreamSupervisor): void {
-    const done: Promise<void> = supervisor
-      .stop(true)
-      .catch((error: unknown) => {
-        this.logger.warn({ err: error, stream: id }, "could not stop the stream's previous run");
-      })
-      .finally(() => {
-        if (this.teardowns.get(id) === done) {
-          this.teardowns.delete(id);
-        }
-      });
-    this.teardowns.set(id, done);
   }
 
   private view(stream: StreamConfig): StreamView {

@@ -43,8 +43,8 @@ export const DEFAULT_MODE_SETTINGS: ModeSettings = {
   normalTimeoutMs: DEFAULT_NORMAL_TIMEOUT_MS,
 };
 
-/** Why AceSwarm wakes up by itself (see `ActivityModes.wake`). */
-export type WakeReason = "external-player";
+/** Why AceSwarm wakes up (see `ActivityModes.wake`): the page's Wake up, or a player outside the page. */
+export type WakeReason = "asked" | "external-player";
 
 export interface ActivityModesDeps {
   /** Keeps the mode, and when Hyperactive ends, across restarts. */
@@ -56,6 +56,11 @@ export interface ActivityModesDeps {
   metrics?: ModeMetrics | undefined;
   logger: Logger;
   now?: () => number;
+  /**
+   * A clock that only goes forward, for Normal's time (`performance.now` by default): the wall clock
+   * may jump, as when a Raspberry Pi with no battery for its clock sets it once it boots.
+   */
+  monotonic?: () => number;
 }
 
 /**
@@ -72,8 +77,14 @@ export class ActivityModes {
   private readonly logger: Logger;
   private readonly now: () => number;
   private readonly holdMs: number;
-  /** When AceSwarm last woke up or left Hyperactive (or the controller started): Normal's time counts from then too. */
-  private awakeSince: number;
+  private readonly monotonic: () => number;
+  /**
+   * Where Normal's time counts from, on the monotonic clock: when someone last watched a stream, but
+   * never before AceSwarm last woke up or left Hyperactive (or the controller started).
+   */
+  private idleSince: number;
+  /** The last `Viewers.lastWatched` that `idleFor` took in: each is moved to the monotonic clock once. */
+  private watchedSeen: number | undefined;
   /** The last of `start`, `request`, `wake` and `check` (see `locked`). */
   private queue: Promise<void> = Promise.resolve();
 
@@ -82,7 +93,8 @@ export class ActivityModes {
     this.logger = deps.logger.child({ component: "modes" });
     this.now = deps.now ?? Date.now;
     this.holdMs = deps.settings.watchedHoldMs ?? WATCHED_HOLD_MS;
-    this.awakeSince = this.now();
+    this.monotonic = deps.monotonic ?? (() => performance.now());
+    this.idleSince = this.monotonic();
   }
 
   get mode(): ActivityMode {
@@ -106,7 +118,7 @@ export class ActivityModes {
    */
   async start(): Promise<void> {
     this.deps.metrics?.zero();
-    this.awakeSince = this.now();
+    this.idleSince = this.monotonic();
     await this.locked(async () => {
       const { mode, hyperactiveUntil } = this.deps.store.stored();
       if (mode !== "hyperactive") {
@@ -178,8 +190,7 @@ export class ActivityModes {
     const { mode, hyperactiveUntil } = this.deps.store.stored();
     if (mode === "normal") {
       const timeoutMs = this.deps.settings.normalTimeoutMs ?? DEFAULT_NORMAL_TIMEOUT_MS;
-      const idleSince = Math.max(this.awakeSince, this.deps.viewers.lastWatched() ?? 0);
-      if (timeoutMs > 0 && this.now() - idleSince >= timeoutMs) {
+      if (timeoutMs > 0 && this.idleFor() >= timeoutMs) {
         await this.change("asleep", null, "timeout");
       }
       return;
@@ -192,6 +203,21 @@ export class ActivityModes {
     } else if (hyperactiveUntil !== null && this.now() >= hyperactiveUntil) {
       await this.change("normal", null, "timeout");
     }
+  }
+
+  /**
+   * How long nobody watched any stream, on the monotonic clock. The viewers say when on the wall
+   * clock (`Viewers.lastWatched`, now while someone watches): each new answer is taken in as how
+   * long ago that was, so that a jump of the wall clock afterwards doesn't count as time nobody
+   * watched.
+   */
+  private idleFor(): number {
+    const watched = this.deps.viewers.lastWatched();
+    if (watched !== undefined && watched !== this.watchedSeen) {
+      this.watchedSeen = watched;
+      this.idleSince = Math.max(this.idleSince, this.monotonic() - Math.max(0, this.now() - watched));
+    }
+    return this.monotonic() - this.idleSince;
   }
 
   /** When Hyperactive asked for now ends; null when it doesn't by itself. */
@@ -207,7 +233,7 @@ export class ActivityModes {
       return;
     }
     if (mode !== "asleep") {
-      this.awakeSince = this.now();
+      this.idleSince = this.monotonic();
     }
     this.deps.metrics?.changes.inc({ from, to: mode, reason });
     const until = hyperactiveUntil === null ? undefined : new Date(hyperactiveUntil).toISOString();

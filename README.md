@@ -167,7 +167,7 @@ Ace Swarm decides by itself which engines each stream gets, so that the streams 
 
 - **The page shows a sleeping screen** over the whole window, with a single **Wake up** button. Waking up goes to Normal. The streams start again from scratch, so it may take 2–3 minutes before they show images.
 - **An external player or IPTV app wakes it** when it asks for a stream's playlist, and that stream starts as a watched one. Downloading the [IPTV playlist](#iptv-apps) doesn't wake it, since the app only lists the streams then. Until the stream's video is ready, the player gets the [waiting picture](#external-players).
-- **Through the API**, `PATCH /api/settings` with `{"mode":"normal"}` wakes it up, and `{"mode":"hyperactive"}` wakes it straight into Hyperactive. The API refuses `{"mode":"asleep"}`: nothing but the time puts Ace Swarm to sleep.
+- **Through the API**, `POST /api/wake` wakes it up as **Wake up** does. `PATCH /api/settings` with `{"mode":"normal"}` wakes it up too, and `{"mode":"hyperactive"}` wakes it straight into Hyperactive. The API refuses `{"mode":"asleep"}`: nothing but the time puts Ace Swarm to sleep.
 - **While it is asleep**, the streams keep their settings and their place in the page, and every engine is gone, the shared ones too.
 
 The mode, and the time Hyperactive has left, are kept across restarts, so Ace Swarm stays asleep through a restart too. A new install starts in Normal, and so does an update from a version that had the **One engine per path** and **Hot standby on other paths** switches. A restart doesn't cut a stream that runs on an engine of its own: the controller takes the engine over, and gives the page or player that watches it two and a half minutes to say so again (`VIEWER_PING_SECONDS` times 2.5). After that, a stream nobody watches moves to the shared engine, keeping its picture. The dashboard's **Mode** timeline, in the "Viewers" row, shows which mode Ace Swarm was in, and **Mode changes in range** why it changed.
@@ -189,7 +189,7 @@ The mode, and the time Hyperactive has left, are kept across restarts, so Ace Sw
 
 ### Who is watching
 
-The player tells Ace Swarm which stream it shows full screen, right away and then every `VIEWER_PING_SECONDS` (60). That is how Ace Swarm knows which streams to run in full in Normal [mode](#modes). Each page load makes up a random viewer id and keeps it only in memory: there are no cookies and nothing is stored in the browser, so every visit is a new viewer. The "Viewers" dashboard row shows who watches what, with a rough guess of the device (such as "Chrome on TV").
+The player tells Ace Swarm which stream it shows full screen, right away and then every `VIEWER_PING_SECONDS` (60). That is how Ace Swarm knows which streams to run in full in Normal [mode](#modes), and when to fall asleep. A page in a tab or window that is hidden reports nothing, so a stream left playing there for `NORMAL_TIMEOUT` minutes stops when Ace Swarm falls asleep. Each page load makes up a random viewer id and keeps it only in memory: there are no cookies and nothing is stored in the browser, so every visit is a new viewer. The "Viewers" dashboard row shows who watches what, with a rough guess of the device (such as "Chrome on TV").
 
 A player outside the page, such as VLC, reports nothing itself. It counts while it asks for the stream's playlist, and for 30 seconds after its last request. It gets a random viewer id too, and shows by its name, such as "VLC". See [External players](#external-players).
 

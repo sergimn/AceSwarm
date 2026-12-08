@@ -390,12 +390,12 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   request,
 }) => {
   test.setTimeout(600_000);
-  // Half a minute with nobody watching, counted from the controller's start.
+  // Half a minute with nobody watching, counted from the controller's start, which comes after this.
+  const started = Date.now();
   await stackUp({ NORMAL_TIMEOUT: "0.5" });
   await controllerIsUp(request);
-  const started = Date.now();
-  await expect.poll(() => modeNow(request), { timeout: 90_000, intervals: [1000] }).toBe("asleep");
-  expect(Date.now() - started).toBeGreaterThan(20_000);
+  await expect.poll(() => modeNow(request), { timeout: 120_000, intervals: [1000] }).toBe("asleep");
+  expect(Date.now() - started).toBeGreaterThanOrEqual(29_000);
   // Every engine goes, the shared one too, and the streams stay enabled, stopped.
   await expect.poll(() => stackEngines(), { timeout: 120_000, intervals: [2000] }).toEqual([]);
   for (const id of [run.watched, run.bystander]) {
@@ -417,9 +417,11 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   await expect(wake).toBeFocused();
   await expect(screen.getByRole("button")).toHaveCount(1);
   // Back and the arrows don't take it away.
-  await page.keyboard.press("Escape");
-  await page.keyboard.press("ArrowLeft");
-  await expect(wake).toBeFocused();
+  for (const key of ["Escape", "Backspace", "ArrowLeft", "ArrowDown"]) {
+    await page.keyboard.press(key);
+    await expect(screen).toBeVisible();
+    await expect(wake).toBeFocused();
+  }
   // Someone watches as soon as it is awake, which keeps it so.
   await page.keyboard.press("Enter");
   await expect(screen).toBeHidden({ timeout: 15_000 });

@@ -63,9 +63,9 @@ export interface StreamStandbysDeps {
 
 /** What the stream's supervisor knows on each check (see `StreamStandbys.maintain`). */
 export interface StandbyContext {
-  /** Hot standby is on. */
+  /** The mode wants standbys for the stream: it runs in full (see `ActivityModes.runsInFull`). */
   enabled: boolean;
-  /** Engine sharing is on: standbys are sessions on the other paths' shared engines. */
+  /** The stream shares its path's engine: standbys are sessions on the other paths' shared engines. */
   sharing: boolean;
   /** The gateway's paths are known. Until then nothing changes but the transcoder's readers. */
   known: boolean;

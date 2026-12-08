@@ -229,6 +229,7 @@ logger.info(
     mode: orchestrator.modes.mode,
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
     hyperactiveTimeoutMinutes: config.HIPERACTIVE_TIMEOUT,
+    normalTimeoutMinutes: config.NORMAL_TIMEOUT,
     // Where the engines started from now on keep their stream cache.
     engineCache: config.ENGINE_CACHE_DIR === "" ? "memory" : config.ENGINE_CACHE_DIR,
   },
