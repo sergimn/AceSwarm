@@ -60,7 +60,7 @@ One or two sentences on what this release brings.
 - **Dependency updates users notice** (Node.js, ffmpeg, the Acestream engine, a new major of Grafana or Prometheus) go under "Changed", with what they change. Leave the rest out.
 - **A point may end with its pull requests** (`(#123, #130)`) for readers who want the details. Leave empty headings out.
 - **Check the version against the notes.** Anything under "Before you update" needs a new major version (a new minor one before 1.0.0), a new feature a new minor one, and fixes alone a patch. Tell the owner when the version they picked doesn't fit.
-- **The first release** has no earlier one to compare with: say in a short overview what AceSwarm does (the README's feature list), not what changed. Also remove the README's "Until the first release" sentence in the release pull request.
+- **The first release** has no earlier one to compare with: say in a short overview what AceSwarm does (the README's feature list), not what changed. It still needs a "Before you update" point for everyone who ran `main` before: remove `ACESWARM_VERSION`, `ENGINE_IMAGE` and `ACESWARM_IMAGE_PREFIX` from `.env`, which earlier copies of `.env.example` set to `latest`, then check out the tag. Also remove the README's "Until the first release" sentence in the release pull request.
 
 ## 3. Open the release pull request
 

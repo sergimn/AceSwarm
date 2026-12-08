@@ -12,7 +12,14 @@ export function releaseNotes(changelog: string, version: string): string | undef
     return undefined;
   }
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => line.startsWith("## "));
+  // A `## ` line inside a fenced code block of the notes is no heading.
+  let fenced = false;
+  const end = rest.findIndex((line) => {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+    }
+    return !fenced && line.startsWith("## ");
+  });
   const notes = (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
   return notes === "" ? undefined : notes;
 }

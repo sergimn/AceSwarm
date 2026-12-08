@@ -28,7 +28,7 @@ Releases come from `main` only, so each one is newer than the last, and older li
 
 The owner decides the version and when. An agent prepares the notes and the release pull request with the `release` skill (`.claude/skills/release/`), whose `gather-prs.ts` lists the pull requests merged since the last release.
 
-1. **Release pull request.** On a branch, run `node scripts/release/set-version.ts X.Y.Z` and add the release's notes to the top of [CHANGELOG.md](CHANGELOG.md), under `## X.Y.Z - YYYY-MM-DD`. The notes are for people who run AceSwarm: what is new, what changed, what was fixed, and what to do before updating. The pull request runs CI, E2E and a dry run of the Release workflow, whose summary shows the image tags and the release's text. It is reviewed and merged like every other.
+1. **Release pull request.** On a branch, run `node scripts/release/set-version.ts X.Y.Z` and add the release's notes to the top of [CHANGELOG.md](CHANGELOG.md), under `## X.Y.Z - YYYY-MM-DD`. A pre-release has a section of its own (`## X.Y.Z-rc.N`), which stays when the release's comes. The notes are for people who run AceSwarm: what is new, what changed, what was fixed, and what to do before updating. The pull request runs CI, E2E and a dry run of the Release workflow, whose summary shows the image tags and the release's text. It is reviewed and merged like every other.
 2. **Check `main`.** CI and E2E of the merge commit are green. A dry run on `main` is optional: Actions, Release, "Run workflow".
 3. **Tag the release pull request's merge commit**, "Release X.Y.Z (#N)", not whatever `main` has since. This publishes the release:
 
@@ -46,6 +46,7 @@ The owner decides the version and when. An agent prepares the notes and the rele
 ## When a release fails
 
 - **The plan fails** (wrong version, no notes, a commit off `main`): nothing was published. Fix it on `main` through a pull request, delete the tag (`git push --delete origin vX.Y.Z` and `git tag -d vX.Y.Z`) and tag the new commit.
-- **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there.
+- **An image fails to build**: re-run the failed jobs. Images that were built keep their `X.Y.Z` tag; `X.Y`, `X`, `latest` and the GitHub release only come once every image is there. Once any image has `X.Y.Z`, never move the tag: a re-run refuses an image built from another commit. If the fix needs another commit, release `X.Y.Z+1`.
+- **Giving the other tags or creating the GitHub release fails**: re-run the failed jobs. That job can run again any time.
 - **Once a release is published, its tag and images never change.** A mistake in it is fixed by a new patch release. Fixes reach a release only through `main`: there are no release branches.
 - **The workflow warns** when the tagged commit is not "Release X.Y.Z (#N)": its notes and checks may not cover all of it.

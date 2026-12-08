@@ -166,6 +166,11 @@ describe("releaseNotes", () => {
     expect(releaseNotes(changelog, "1.0.0")).toBe("First release.");
   });
 
+  it("keeps a code block of the notes whole", () => {
+    const notes = "## 1.0.0\n\nRun:\n\n```sh\n## not a heading\n```\n\nDone.\n\n## 0.9.0\n\nOld.\n";
+    expect(releaseNotes(notes, "1.0.0")).toBe("Run:\n\n```sh\n## not a heading\n```\n\nDone.");
+  });
+
   it("finds none for a release without a section, or with an empty one", () => {
     expect(releaseNotes(changelog, "1.2.0")).toBeUndefined();
     expect(releaseNotes(changelog, "1.1")).toBeUndefined();

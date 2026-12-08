@@ -21,6 +21,13 @@ const { values } = parseArgs({
   },
 });
 const until = values.until;
+// Piped into `head`, the output may stop being read before it ends.
+process.stdout.on("error", (error: NodeJS.ErrnoException) => {
+  if (error.code !== "EPIPE") {
+    throw error;
+  }
+  process.exit(0);
+});
 const git = (...args: string[]): string => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
 
 if (git("rev-parse", "--is-shallow-repository").trim() === "true") {

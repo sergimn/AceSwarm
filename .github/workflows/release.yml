@@ -111,14 +111,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      # A re-run of a release leaves an image that has the version already as it is.
+      # A re-run of a release leaves an image that has the version already as it is, if it was
+      # built from this commit. One built from another commit means the tag moved after images
+      # were pushed: the release would mix two commits, so it stops.
       - id: published
         if: env.PUSH == 'true'
         env:
           IMAGE: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:${{ needs.plan.outputs.version }}
         run: |
-          if answer=$(docker buildx imagetools inspect "$IMAGE" 2>&1); then
-            echo "$IMAGE is published already: it stays as it is."
+          label='{{ index (index .Image "linux/amd64").Config.Labels "org.opencontainers.image.revision" }}'
+          if answer=$(docker buildx imagetools inspect "$IMAGE" --format "$label" 2>&1); then
+            if [ "$answer" != "$GITHUB_SHA" ]; then
+              echo "::error::$IMAGE was published from commit $answer, not $GITHUB_SHA: release a new version instead."
+              exit 1
+            fi
+            echo "$IMAGE is published already from this commit: it stays as it is."
             echo "found=true" >> "$GITHUB_OUTPUT"
           elif [[ "$answer" != *": not found"* ]]; then
             # Not knowing is no reason to push over a published image.
