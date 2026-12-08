@@ -4,6 +4,10 @@
 #
 # Works with rootful and rootless Docker (set DOCKER_SOCKET for rootless). Monitoring is optional:
 # COMPOSE_PROFILES in .env picks `metrics` (Prometheus), `logs` (Alloy + Loki) and `grafana`.
+#
+# Every AceSwarm image runs this checkout's version, the default of ACESWARM_VERSION below: the
+# parts of AceSwarm only work with parts of the same version. A checkout of a release's tag
+# (RELEASING.md) runs that release's images.
 
 name: aceswarm
 
@@ -23,7 +27,7 @@ services:
   # Web UI, REST API and orchestration. Creates one engine container per stream on demand.
   controller:
     <<: *hardening
-    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-controller:${ACESWARM_VERSION:-latest}
+    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-controller:${ACESWARM_VERSION:-0.1.0}
     build:
       context: .
       target: controller
@@ -48,7 +52,7 @@ services:
     environment:
       DOCKER_HOST: tcp://docker-proxy:2375
       STACK_NAME: ${ACESWARM_STACK_NAME:-aceswarm}
-      ENGINE_IMAGE: ${ENGINE_IMAGE:-ghcr.io/sergimn/aceswarm-engine:latest}
+      ENGINE_IMAGE: ${ENGINE_IMAGE:-${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-engine:${ACESWARM_VERSION:-0.1.0}}
       ENGINE_NETWORK: ${ACESWARM_ENGINE_NETWORK:-aceswarm_engines}
       ENGINE_GATEWAY_IP: 172.31.250.2
       ENGINE_IP_RANGE: 172.31.250.128/25
@@ -105,7 +109,7 @@ services:
   # does after an update, leaves them.
   cleanup:
     <<: *hardening
-    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-controller:${ACESWARM_VERSION:-latest}
+    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-controller:${ACESWARM_VERSION:-0.1.0}
     build:
       context: .
       target: controller
@@ -147,7 +151,7 @@ services:
   # ffmpeg per stream: full-quality HLS for the player, small previews and thumbnails for the grid.
   transcoder:
     <<: *hardening
-    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-transcoder:${ACESWARM_VERSION:-latest}
+    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-transcoder:${ACESWARM_VERSION:-0.1.0}
     build:
       context: .
       target: transcoder
@@ -187,7 +191,7 @@ services:
   # Routes every engine through the direct path or a WireGuard tunnel and tracks their peers.
   netgw:
     <<: *hardening
-    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-netgw:${ACESWARM_VERSION:-latest}
+    image: ${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-netgw:${ACESWARM_VERSION:-0.1.0}
     build:
       context: .
       target: netgw
@@ -239,7 +243,7 @@ services:
   # Build-only service for the engine image. Engines are started on demand by the controller, so
   # this never runs; `docker compose --profile build build` builds every image locally.
   engine:
-    image: ${ENGINE_IMAGE:-ghcr.io/sergimn/aceswarm-engine:latest}
+    image: ${ENGINE_IMAGE:-${ACESWARM_IMAGE_PREFIX:-ghcr.io/sergimn/aceswarm}-engine:${ACESWARM_VERSION:-0.1.0}}
     build:
       context: .
       dockerfile: engine/Dockerfile

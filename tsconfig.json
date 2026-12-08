@@ -10,6 +10,8 @@
     "apps/netgw/src/**/*.ts",
     "apps/netgw/test/**/*.ts",
     "e2e/**/*.ts",
+    "scripts/**/*.ts",
+    ".claude/skills/**/*.ts",
     "*.config.ts"
   ]
 }
