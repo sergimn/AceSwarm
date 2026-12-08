@@ -66,6 +66,12 @@ WORKDIR /app/apps/controller
 # The node image's "node" user.
 USER 1000:1000
 EXPOSE 8080
+# The version the image reports: a release's, "edge" for the published builds of main, "dev" for
+# any other build. Last, so that only this layer changes with it.
+ARG ACESWARM_VERSION=dev
+ARG ACESWARM_COMMIT=""
+ENV ACESWARM_VERSION=${ACESWARM_VERSION} \
+    ACESWARM_COMMIT=${ACESWARM_COMMIT}
 CMD ["node", "src/main.ts"]
 
 FROM runtime AS transcoder
@@ -80,6 +86,12 @@ WORKDIR /app/apps/transcoder
 # The node image's "node" user.
 USER 1000:1000
 EXPOSE 8081
+# The version the image reports: a release's, "edge" for the published builds of main, "dev" for
+# any other build. Last, so that only this layer changes with it.
+ARG ACESWARM_VERSION=dev
+ARG ACESWARM_COMMIT=""
+ENV ACESWARM_VERSION=${ACESWARM_VERSION} \
+    ACESWARM_COMMIT=${ACESWARM_COMMIT}
 CMD ["node", "src/main.ts"]
 
 # The gateway needs root (NET_ADMIN) to manage WireGuard interfaces, routes and iptables rules.
@@ -106,6 +118,12 @@ COPY apps/netgw/package.json apps/netgw/
 COPY apps/netgw/src apps/netgw/src
 WORKDIR /app/apps/netgw
 EXPOSE 8082
+# The version the image reports: a release's, "edge" for the published builds of main, "dev" for
+# any other build. Last, so that only this layer changes with it.
+ARG ACESWARM_VERSION=dev
+ARG ACESWARM_COMMIT=""
+ENV ACESWARM_VERSION=${ACESWARM_VERSION} \
+    ACESWARM_COMMIT=${ACESWARM_COMMIT}
 # Fail closed before anything else runs. The network namespace starts with forwarding on (the
 # ip_forward sysctl) and an ACCEPT policy, and Node.js takes a moment to start.
 CMD ["/bin/sh", "-c", "\"${IPTABLES:-iptables}\" -P FORWARD DROP && exec node src/main.ts"]

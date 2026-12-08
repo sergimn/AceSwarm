@@ -33,14 +33,28 @@ You need Docker with the Compose plugin, or Podman 5 with Docker Compose (see [P
 ```sh
 git clone https://github.com/sergimn/AceSwarm.git
 cd AceSwarm
+git checkout vX.Y.Z     # the latest release, from the Releases page
 cp .env.example .env    # then review it
-docker compose --profile build build
+docker compose pull
 docker compose up -d
 ```
 
 Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the engine 10–30 seconds to find peers.
 
-The build step makes every image locally. Once images are published, `docker compose pull` replaces it.
+Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`.
+
+Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of `docker compose pull`. Or set `ACESWARM_VERSION=edge` in `.env`, and `docker compose pull` takes the newest build of `main`.
+
+### Updating
+
+```sh
+git fetch --tags
+git checkout vX.Y.Z     # the new release
+docker compose pull
+docker compose up -d
+```
+
+Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
 
 Ace Swarm has no login. Keep port 8080 on your local network and don't expose it to the internet.
 
@@ -296,6 +310,7 @@ pipx install pre-commit && pre-commit install
 
 - **End-to-end tests use real engines, no mocks.** They run on three GitHub runners: AceSwarm with real Acestream engines, real broadcasts of dummy streams, and a real WireGuard server. They run on every pull request, and on any branch with "Run workflow" in the E2E workflow. They don't run on one machine. See [e2e/README.md](e2e/README.md), which also has diagrams.
 - **Unit tests use small fakes** (Docker client, iptables, clock) to test logic without Docker.
+- **Releases.** One version for the whole repository, in `package.json`. A pushed tag `vX.Y.Z` builds and publishes every image with it and creates the GitHub release: see [RELEASING.md](RELEASING.md). `main`'s images are `edge`.
 - **Dependencies.** Renovate keeps dependencies current and waits until a release is 30 days old. TypeScript stays on 6.0 until typescript-eslint supports newer versions. npm is the one that comes with Node.js: `packageManager` in package.json names it, and CI fails when a Node.js update brings another npm until the field is set to it in the same pull request.
 
 ## Credits
