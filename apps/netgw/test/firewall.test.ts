@@ -35,16 +35,6 @@ it("drops engine connections to private addresses before any engine is allowed o
   expect(rules.some((rule) => rule.includes("RETURN"))).toBe(false);
 });
 
-it("lets engines reach the private networks listed as allowed", async () => {
-  const { runner, rules } = recorder();
-  const firewall = new Firewall(runner, "172.31.250.0/24", "iptables", ["192.168.1.0/24"]);
-  await firewall.init("eth2");
-
-  const allowed = rules.indexOf("-A ACESWARM-DST -d 192.168.1.0/24 -j RETURN");
-  expect(allowed).toBeGreaterThan(-1);
-  expect(allowed).toBeLessThan(rules.indexOf("-A ACESWARM-DST -d 192.168.0.0/16 -j DROP"));
-});
-
 it("keeps one jump, after the reply accept and before every engine, when the gateway sets up again", async () => {
   const { runner, rules } = recorder();
   const firewall = new Firewall(runner, "172.31.250.0/24");

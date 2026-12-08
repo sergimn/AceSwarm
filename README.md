@@ -129,7 +129,7 @@ Open **Network** and upload a WireGuard `.conf` file, or paste its contents.
 
 The gateway pings through every path and scores it. With `sticky-best`, a stream stays on its path until recovery needs to move it. It then moves to the best path, starting a new engine before stopping the old one so the picture isn't interrupted.
 
-The gateway fails closed: an engine without an assigned path can't reach the internet at all, so a stream on a VPN never leaks out the direct connection. Engines also can't reach the host, its published ports or the LAN; set `ENGINE_ALLOWED_PRIVATE` (for example `192.168.1.0/24`) to let them reach LAN peers.
+The gateway fails closed: an engine without an assigned path can't reach the internet at all, so a stream on a VPN never leaks out the direct connection. Engines also can't reach the host, its published ports or the LAN, so keep `ENGINE_DNS` on public resolvers: with a LAN DNS server, engines can't resolve anything and no stream starts.
 
 ### WireGuard only
 
@@ -140,7 +140,7 @@ Turn on **WireGuard only** under **Network** to stop using the direct connection
 - If every WireGuard path is down, new streams wait and say so, and streams already on WireGuard keep recovering there. None fall back to the direct connection.
 - The gateway enforces it too: it refuses to route any engine through the direct connection.
 - While it is on, the top bar counts only the WireGuard paths, since streams may not use the direct one, and **Network** shows the direct path as Off.
-- Engines on a WireGuard path reach everything through the tunnel, including the networks in `ENGINE_ALLOWED_PRIVATE`, and a VPN provider can't reach your LAN. Keep `ENGINE_DNS` on public resolvers: with a LAN DNS server, engines can't resolve anything and no stream starts.
+- Engines on a WireGuard path send all their internet traffic through the tunnel.
 - Turning it off allows the direct connection again. Streams stay on their current path until they have a reason to move.
 
 ## One engine per path
