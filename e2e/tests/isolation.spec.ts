@@ -1,11 +1,15 @@
 import { expect, test } from "@playwright/test";
+import type { Snapshot } from "../../packages/shared/src/api-types.ts";
 import {
   addStream,
   compose,
   engineContainers,
   engineNetworkIp,
   fetchFromEngine,
+  metricValue,
+  openApp,
   resetStack,
+  snapshot,
   waitForPlaying,
 } from "./helpers.ts";
 import { broadcasts } from "./mesh.ts";
@@ -53,4 +57,48 @@ test("the gateway drops engine connections to private addresses before any engin
   }
   // No exception lets engines through to any of them.
   expect(destinations).not.toMatch(/-j (RETURN|ACCEPT)/);
+});
+
+// Docker needs a normal engines network and Podman an internal one: ACESWARM_ENGINES_INTERNAL, which
+// e2e/podman.sh sets on the Podman runner. The controller tells the two apart through its socket
+// proxy, and finds the setting right on every runner, so the UI shows no warning.
+test("the controller finds the engines network setting right for the container runtime", async ({ page, request }) => {
+  const podman = process.env["E2E_RUNTIME"] === "podman";
+  const runtime = podman ? "podman" : "docker";
+  await expect
+    .poll(async () => (await snapshot(request)).enginesNetwork, { timeout: 30_000 })
+    .toEqual({ runtime, internal: podman, problem: null });
+  const metrics = await (await request.get("/metrics")).text();
+  const labels = `runtime="${runtime}",internal="${String(podman)}"`;
+  expect(metricValue(metrics, "aceswarm_engines_network_setting_wrong", labels)).toBe(0);
+  await openApp(page);
+  // The summary is written from the first snapshot, which also decides on the warning.
+  await expect(page.locator("#summary")).not.toBeEmpty();
+  await expect(page.locator("#setup-problem")).toBeHidden();
+});
+
+// The page gets the snapshots of a controller that found the setting wrong.
+test("the UI warns above the streams while the engines network setting is wrong", async ({ page, request }) => {
+  const problem =
+    "Ace Swarm runs on Podman, but its engines network is not internal. Set ACESWARM_ENGINES_INTERNAL=true in .env.";
+  const current = async (): Promise<Snapshot> => ({
+    ...(await snapshot(request)),
+    enginesNetwork: { runtime: "podman", internal: false, problem },
+  });
+  await page.route("**/api/snapshot", async (route) => {
+    await route.fulfill({ json: await current() });
+  });
+  await page.route("**/api/events", async (route) => {
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify(await current())}\n\n`,
+    });
+  });
+  await openApp(page);
+  const warning = page.getByRole("alert").filter({ hasText: "The engines network setting doesn't suit Podman" });
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText(problem);
+  // Above the streams, whatever streams there are.
+  const [warningBox, gridBox] = [await warning.boundingBox(), await page.locator("#grid").boundingBox()];
+  expect(warningBox!.y + warningBox!.height).toBeLessThanOrEqual(gridBox!.y);
 });

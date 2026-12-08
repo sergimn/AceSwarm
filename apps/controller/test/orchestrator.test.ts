@@ -221,7 +221,9 @@ async function harness(video = true, options: HarnessOptions = {}) {
    * stream has an engine of its own.
    */
   const start = async (
-    more: Partial<Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes">> & {
+    more: Partial<
+      Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes" | "enginesNetwork">
+    > & {
       mode?: ActivityMode;
     } = {},
   ): Promise<{ orchestrator: Orchestrator; store: StreamStore }> => {
@@ -324,6 +326,16 @@ test("tells every screen whether the admin allows thumbnails only in the tiles",
   await orchestrator.stop();
   const restricted = await start({ thumbnailsOnly: true });
   expect(restricted.orchestrator.snapshot().tilePreviews).toEqual({ thumbnailsOnly: true });
+});
+
+test("tells every screen what the engines network check found, and nothing before it ran", async () => {
+  const { start } = await harness();
+  const { orchestrator } = await start();
+  expect(orchestrator.snapshot().enginesNetwork).toEqual({ runtime: null, internal: null, problem: null });
+  await orchestrator.stop();
+  const found = { runtime: "podman" as const, internal: false, problem: "Ace Swarm runs on Podman, but ..." };
+  const checked = await start({ enginesNetwork: () => found });
+  expect(checked.orchestrator.snapshot().enginesNetwork).toEqual(found);
 });
 
 test("a disabled stream says when it last had video, is on no path and can't be restarted", async () => {

@@ -1,6 +1,7 @@
 import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
 import { buildInfo, isReleaseVersion } from "@aceswarm/shared/version";
 import { z } from "zod";
+import { parseInternal } from "./engines-network.ts";
 
 /**
  * The engine image of the controller's own version, which compose.yaml also names: a release's
@@ -86,6 +87,14 @@ const schema = z
     // Unset, the engine of the controller's own version: see loadConfig.
     ENGINE_IMAGE: z.string(),
     ENGINE_NETWORK: z.string().default("aceswarm_engines"),
+    /**
+     * The engines network is internal (ACESWARM_ENGINES_INTERNAL, which compose.yaml also gives the
+     * network). The controller only checks that it suits the container runtime: see `EnginesNetworkCheck`.
+     */
+    ENGINES_NETWORK_INTERNAL: z
+      .string()
+      .optional()
+      .transform((value) => (value === undefined ? undefined : parseInternal(value))),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),
     /**
