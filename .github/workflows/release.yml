@@ -1,0 +1,210 @@
+# Releases AceSwarm (RELEASING.md). Pushing a tag vX.Y.Z, or vX.Y.Z-rc.N for a pre-release:
+#
+#   plan     checks that the tag is the version in package.json (and everywhere else the repository
+#            holds it), that the commit is on main and that CHANGELOG.md has the release's notes;
+#            works out the image tags (scripts/release/plan.ts)
+#   images   builds every AceSwarm image for amd64 and arm64 with the version, and pushes it to
+#            GHCR under the version
+#   release  once every image is there, gives them the release's other tags (`X.Y`, `X`, `latest`,
+#            none for a pre-release) and creates the GitHub release with the notes
+#
+# Only a pushed tag publishes. Every other run is a dry run: the same, but it pushes and releases
+# nothing, for the version in package.json. Run one by hand (Actions, Release, "Run workflow", even
+# with a tag picked), and it runs by itself on a pull request that changes this workflow, its
+# scripts or CHANGELOG.md. Its summary shows the tags and the text the release would get, and what a
+# release would fail on.
+#
+# A re-run of a release builds only the images that don't have the version yet: a published image
+# never changes.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release/**
+      - CHANGELOG.md
+  workflow_dispatch:
+
+# Each job sets its own permissions.
+permissions: {}
+
+concurrency:
+  # By event too: a dry run by hand on a tag must not cancel that tag's waiting release.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  # A release runs to the end; a dry run gives way to a newer one.
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/aceswarm
+
+jobs:
+  plan:
+    name: Version, tags and notes
+    runs-on: ubuntu-slim
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      floating-tags: ${{ steps.plan.outputs.floating-tags }}
+      images: ${{ steps.plan.outputs.images }}
+      latest: ${{ steps.plan.outputs.latest }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      notes: ${{ steps.plan.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Every tag, for the releases before this one, and main, to check the commit is on it.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - id: plan
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF_TYPE" = tag ]; then
+            node scripts/release/plan.ts --tag "$GITHUB_REF_NAME" --image-prefix "$IMAGE_PREFIX"
+          else
+            node scripts/release/plan.ts --dry-run --image-prefix "$IMAGE_PREFIX"
+          fi
+
+  images:
+    name: Image ${{ matrix.image }} (amd64 + arm64)
+    needs: plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      # An image that failed doesn't stop the others: a re-run then builds only what is missing.
+      fail-fast: false
+      # The same images as ci.yml (scripts/test/release.test.ts checks).
+      matrix:
+        include:
+          - image: controller
+            file: Dockerfile
+            target: controller
+          - image: transcoder
+            file: Dockerfile
+            target: transcoder
+          - image: netgw
+            file: Dockerfile
+            target: netgw
+          - image: engine
+            file: engine/Dockerfile
+            target: ""
+    env:
+      PUSH: ${{ needs.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - if: env.PUSH == 'true'
+        uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # A re-run of a release leaves an image that has the version already as it is, if it was
+      # built from this commit. One built from another commit means the tag moved after images
+      # were pushed: the release would mix two commits, so it stops.
+      - id: published
+        if: env.PUSH == 'true'
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}:${{ needs.plan.outputs.version }}
+        run: |
+          label='{{ index (index .Image "linux/amd64").Config.Labels "org.opencontainers.image.revision" }}'
+          if answer=$(docker buildx imagetools inspect "$IMAGE" --format "$label" 2>&1); then
+            if [ "$answer" != "$GITHUB_SHA" ]; then
+              echo "::error::$IMAGE was published from commit $answer, not $GITHUB_SHA: release a new version instead."
+              exit 1
+            fi
+            echo "$IMAGE is published already from this commit: it stays as it is."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$answer" != *": not found"* ]]; then
+            # Not knowing is no reason to push over a published image.
+            echo "$answer"
+            exit 1
+          fi
+      - id: meta
+        if: steps.published.outputs.found != 'true'
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.image }}
+          flavor: latest=false
+          tags: type=raw,value=${{ needs.plan.outputs.version }}
+      - if: steps.published.outputs.found != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.PUSH == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            ACESWARM_VERSION=${{ needs.plan.outputs.version }}
+            ACESWARM_COMMIT=${{ github.sha }}
+          # main's builds of the same commit (ci.yml) fill most of the cache.
+          cache-from: type=gha,scope=${{ matrix.image }}
+
+  release:
+    name: Tags and GitHub release
+    needs: [plan, images]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Only now that every image has the version, so that `latest` never names a mix of releases.
+      - name: Give the images the release's other tags
+        env:
+          IMAGES: ${{ needs.plan.outputs.images }}
+          FLOATING_TAGS: ${{ needs.plan.outputs.floating-tags }}
+        run: |
+          for image in $IMAGES; do
+            source="$IMAGE_PREFIX-$image:$VERSION"
+            targets=()
+            for tag in $FLOATING_TAGS; do
+              targets+=(--tag "$IMAGE_PREFIX-$image:$tag")
+            done
+            if [ "${#targets[@]}" -gt 0 ]; then
+              docker buildx imagetools create "${targets[@]}" "$source"
+            fi
+          done
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          LATEST: ${{ needs.plan.outputs.latest }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          NOTES: ${{ needs.plan.outputs.notes }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          printf '%s\n' "$NOTES" > "$notes"
+          args=(--title "AceSwarm $VERSION" --notes-file "$notes" "--latest=$LATEST" "--prerelease=$PRERELEASE")
+          # A re-run, or a release made by hand first, keeps the release and gets the notes.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --draft=false "${args[@]}"
+          else
+            gh release create "$TAG" --verify-tag "${args[@]}"
+          fi

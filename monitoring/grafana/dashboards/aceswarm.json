@@ -3098,6 +3098,84 @@
       }
     },
     {
+      "type": "stat",
+      "title": "Engines network",
+      "id": 96,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Whether ACESWARM_ENGINES_INTERNAL in .env suits the container runtime: false on Docker, true on Podman. The wrong value can keep the network gateway from getting engine traffic it can forward, and streams from starting (always on Docker, and on Podman where it masquerades engine traffic): set it, then run docker compose down and docker compose up -d. The UI and the controller's log say the same. The controller asks the Docker API which runtime it is when it starts (aceswarm_engines_network_setting_wrong); \"Not known\" until it answered, and when the setting isn't checked: an API that is neither Docker's nor Podman's, or a compose.yaml that doesn't pass the controller the setting (one from before the check).",
+      "gridPos": {
+        "h": 8,
+        "w": 4,
+        "x": 8,
+        "y": 204
+      },
+      "targets": [
+        {
+          "expr": "max(2 * aceswarm_engines_network_setting_wrong + (0 * aceswarm_engines_network_setting_wrong{runtime=\"podman\"} + 1 or 0 * aceswarm_engines_network_setting_wrong))",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Not known",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Right for Docker",
+                  "color": "green"
+                },
+                "1": {
+                  "text": "Right for Podman",
+                  "color": "green"
+                },
+                "2": {
+                  "text": "Wrong for Docker",
+                  "color": "red"
+                },
+                "3": {
+                  "text": "Wrong for Podman",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
       "type": "table",
       "title": "Engines restarted or removed",
       "id": 49,
@@ -3108,8 +3186,8 @@
       "description": "Every time an engine was removed, restarted or exited in the dashboard's range, newest first: the engines of the streams picked above, and with All also the shared engines and the canary engines. An engine's name has its stream's id, or its path for a shared engine or a canary engine; the Ace Swarm streams dashboard has this table for each stream by name. From the controller's log, so it needs the logs data source. What: Removed, Restarted in its container by the controller, or Exited: the engine's process ended, and the container runtime starts it again. Why: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine goes for other reasons: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and a canary engine once it checked its path (checked). More: what the controller adds to the reason. Was: what the engine was for when it went (playing, standby, kept, starting, shared, canary or other), on the network path in Path; both are empty for an engine that went within seconds of its start. Ran for: from the engine's start, or its last restart, until then.",
       "gridPos": {
         "h": 8,
-        "w": 16,
-        "x": 8,
+        "w": 12,
+        "x": 12,
         "y": 204
       },
       "targets": [

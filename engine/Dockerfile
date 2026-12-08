@@ -42,5 +42,11 @@ ENV ACESWARM_ENGINE_USER=1000:1000 \
     ACESWARM_ENGINE_LOG_LEVEL=debug \
     ACESWARM_ENGINE_FLAGS=""
 EXPOSE 6878
+# The version the image reports: a release's, "edge" for the published builds of main, "dev" for
+# any other build. Last, so that only this layer changes with it.
+ARG ACESWARM_VERSION=dev
+ARG ACESWARM_COMMIT=""
+ENV ACESWARM_VERSION=${ACESWARM_VERSION} \
+    ACESWARM_COMMIT=${ACESWARM_COMMIT}
 ENTRYPOINT ["/usr/local/lib/aceswarm/entrypoint.sh"]
 CMD []

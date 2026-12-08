@@ -37,14 +37,30 @@ You need Docker with the Compose plugin, or Podman 5 with Docker Compose (see [P
 ```sh
 git clone https://github.com/sergimn/AceSwarm.git
 cd AceSwarm
+git checkout vX.Y.Z     # the latest release, from the Releases page
 cp .env.example .env    # then review it
-docker compose --profile build build
+docker compose pull
+docker compose --profile build pull engine
 docker compose up -d
 ```
 
 Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the engine 10–30 seconds to find peers.
 
-The build step makes every image locally. Once images are published, `docker compose pull` replaces it.
+Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`.
+
+Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of the two `pull` commands. Or set `ACESWARM_VERSION=edge` in `.env`, and the two `pull` commands take the newest build of `main`. The second pulls the engine, which the controller only pulls by itself when it has no image of that name: a locally built engine would stay otherwise.
+
+### Updating
+
+```sh
+git fetch --tags
+git checkout vX.Y.Z     # the new release
+docker compose pull
+docker compose --profile build pull engine
+docker compose up -d
+```
+
+Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. A `.env` made before releases existed sets `ACESWARM_VERSION=latest` and `ENGINE_IMAGE=...:latest`: remove those lines (and `ACESWARM_IMAGE_PREFIX`), or the checkout's version doesn't apply. Streams keep playing through the update: an engine that was running goes on with its image until its stream restarts, and the next engine has the new one. When engines of the old release must not run on, the notes say so, and to run `docker compose down` first. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
 
 Ace Swarm has no login. Keep port 8080 on your local network and don't expose it to the internet.
 
@@ -63,7 +79,7 @@ All settings live in `.env`. `.env.example` explains each one. The most importan
 | `LOW_CPU_PREVIEWS`          | `false`                | `true` shows thumbnails only in the tiles, on every screen: the cheapest previews, whatever `PREVIEW_MODE` says. |
 | `PATH_STRATEGY`             | `sticky-best`          | `sticky-best` moves a stream only when its path fails. `round-robin` spreads streams over the paths that are up. |
 | `STALE_SOURCE_SECONDS`      | `60`                   | A broadcast whose live edge doesn't move for this long counts as stopped: its stream waits for it.               |
-| `ACESWARM_ENGINES_INTERNAL` | `false`                | Set to `true` on Podman.                                                                                         |
+| `ACESWARM_ENGINES_INTERNAL` | `false`                | Set to `true` on Podman. The UI says when it doesn't suit Docker or Podman.                                      |
 | `HLS_TMPFS_SIZE`            | `1g`                   | Memory for the video the transcoder serves: about 45 MB per 8 Mbit/s stream. An older `.env` has `512m`.         |
 
 ### Raspberry Pi 5
@@ -112,6 +128,8 @@ DOCKER_SOCKET=/run/user/<uid>/podman/podman.sock
 ACESWARM_ENGINES_INTERNAL=true
 ```
 
+Without `ACESWARM_ENGINES_INTERNAL=true`, streams may not start on Podman (and with `true` on Docker they don't). The controller notices: the UI shows a warning above the streams, and the controller's log has the same error. The value takes effect when the engines network is made again: run `docker compose down`, then `docker compose up -d`.
+
 Rootless Podman and rootless Docker can't load kernel modules. Load `wireguard` on the host (for example in `/etc/modules-load.d/`), or the gateway falls back to the slower `wireguard-go`.
 
 Rootless Podman sends the gateway's ping probes out through unprivileged ICMP sockets, which the host only allows for the groups in `net.ipv4.ping_group_range`. If `sysctl net.ipv4.ping_group_range` prints `1 0` (no group), every path stays down and streams wait with "no network path is up". Allow your group, for example every group:
@@ -133,7 +151,7 @@ Open **Network** and upload a WireGuard `.conf` file, or paste its contents.
 
 The gateway pings through every path and scores it. With `sticky-best`, a stream stays on its path until recovery needs to move it. It then moves to the best path, starting a new engine before stopping the old one so the picture isn't interrupted.
 
-The gateway fails closed: an engine without an assigned path can't reach the internet at all, so a stream on a VPN never leaks out the direct connection. Engines also can't reach the host, its published ports or the LAN; set `ENGINE_ALLOWED_PRIVATE` (for example `192.168.1.0/24`) to let them reach LAN peers.
+The gateway fails closed: an engine without an assigned path can't reach the internet at all, so a stream on a VPN never leaks out the direct connection. Engines also can't reach the host, its published ports, the LAN or a VPN's private addresses, so keep `ENGINE_DNS` on public resolvers: with a LAN resolver or a VPN's private one, engines can't resolve anything and no stream starts.
 
 ### WireGuard only
 
@@ -144,7 +162,7 @@ Turn on **WireGuard only** under **Network** to stop using the direct connection
 - If every WireGuard path is down, new streams wait and say so, and streams already on WireGuard keep recovering there. None fall back to the direct connection.
 - The gateway enforces it too: it refuses to route any engine through the direct connection.
 - While it is on, the top bar counts only the WireGuard paths, since streams may not use the direct one, and **Network** shows the direct path as Off.
-- Engines on a WireGuard path reach everything through the tunnel, including the networks in `ENGINE_ALLOWED_PRIVATE`, and a VPN provider can't reach your LAN. Keep `ENGINE_DNS` on public resolvers: with a LAN DNS server, engines can't resolve anything and no stream starts.
+- Engines on a WireGuard path send all their internet traffic through the tunnel, DNS lookups included.
 - Turning it off allows the direct connection again. Streams stay on their current path until they have a reason to move.
 
 ## Modes
@@ -323,6 +341,7 @@ pipx install pre-commit && pre-commit install
 
 - **End-to-end tests use real engines, no mocks.** They run on three GitHub runners: AceSwarm with real Acestream engines, real broadcasts of dummy streams, and a real WireGuard server. They run on every pull request, and on any branch with "Run workflow" in the E2E workflow. They don't run on one machine. See [e2e/README.md](e2e/README.md), which also has diagrams.
 - **Unit tests use small fakes** (Docker client, iptables, clock) to test logic without Docker.
+- **Releases.** One version for the whole repository, in `package.json`. A pushed tag `vX.Y.Z` builds and publishes every image with it and creates the GitHub release: see [RELEASING.md](RELEASING.md). `main`'s images are `edge`.
 - **Dependencies.** Renovate keeps dependencies current and waits until a release is 30 days old. TypeScript stays on 6.0 until typescript-eslint supports newer versions. npm is the one that comes with Node.js: `packageManager` in package.json names it, and CI fails when a Node.js update brings another npm until the field is set to it in the same pull request.
 
 ## Credits

@@ -2,6 +2,9 @@ config:
   default: true
   # Prettier owns line wrapping.
   MD013: false
+  # CHANGELOG.md has a "New" and a "Fixed" under every release.
+  MD024:
+    siblings_only: true
   MD033:
     allowed_elements: [details, summary, br, img]
 ignores:
