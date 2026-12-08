@@ -177,7 +177,7 @@ const schema = z
      */
     FAVOURITE_PATH_STABLE_SECONDS: z.coerce.number().int().min(1).default(20),
     /**
-     * With engine sharing on, a path's shared engine restarts once more than this many of its streams
+     * A path's shared engine restarts once more than this many of its streams
      * failed within SHARED_ENGINE_FAILURE_WINDOW_SECONDS (or when the stream someone watches fails).
      */
     SHARED_ENGINE_MAX_FAILURES: envInt(2),
@@ -199,6 +199,8 @@ const schema = z
      * HYPERACTIVE_TIMEOUT is read too, when this one is not set (see `loadConfig`).
      */
     HIPERACTIVE_TIMEOUT: minutes(10),
+    /** Minutes with nobody watching any stream after which Normal mode falls asleep; 0 never does. */
+    NORMAL_TIMEOUT: minutes(20),
   })
   .superRefine((config, ctx) => {
     // An engine whose full cache doesn't fit under its limit is killed over and over, or sets off
@@ -241,7 +243,7 @@ const schema = z
 export type Config = z.infer<typeof schema>;
 
 /** The timeouts' variables that compose passes empty when `.env` doesn't set them (see compose.yaml). */
-const TIMEOUT_VARIABLES = new Set(["HIPERACTIVE_TIMEOUT", "HYPERACTIVE_TIMEOUT"]);
+const TIMEOUT_VARIABLES = new Set(["HIPERACTIVE_TIMEOUT", "HYPERACTIVE_TIMEOUT", "NORMAL_TIMEOUT"]);
 
 /**
  * The same variables, with an empty timeout left out (so that it has its default, where a number

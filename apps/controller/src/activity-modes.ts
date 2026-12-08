@@ -1,4 +1,4 @@
-import type { ActivityMode, ModeView } from "@aceswarm/shared/api-types";
+import type { ActivityMode, ModeView, RequestableMode } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { ModeChangeReason, ModeMetrics } from "./mode-metrics.ts";
 import type { SettingsStore } from "./settings-store.ts";
@@ -27,15 +27,32 @@ export interface ModeSettings {
   hyperactiveTimeoutMs: number;
   /** How long a stream runs in full after its last viewer left (`WATCHED_HOLD_MS` by default; tests shorten it). */
   watchedHoldMs?: number;
+  /**
+   * How long Normal lasts with nobody watching any stream before AceSwarm falls asleep
+   * (NORMAL_TIMEOUT); 0 never does. 20 minutes when not given.
+   */
+  normalTimeoutMs?: number;
 }
 
-export const DEFAULT_MODE_SETTINGS: ModeSettings = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000 };
+/** NORMAL_TIMEOUT's default: 20 minutes. */
+const DEFAULT_NORMAL_TIMEOUT_MS = 1_200_000;
+
+export const DEFAULT_MODE_SETTINGS: ModeSettings = {
+  hyperactiveAllowed: true,
+  hyperactiveTimeoutMs: 600_000,
+  normalTimeoutMs: DEFAULT_NORMAL_TIMEOUT_MS,
+};
+
+/** Why AceSwarm wakes up by itself (see `ActivityModes.wake`). */
+export type WakeReason = "external-player";
 
 export interface ActivityModesDeps {
   /** Keeps the mode, and when Hyperactive ends, across restarts. */
   store: SettingsStore;
-  viewers: Pick<Viewers, "watchedWithin">;
+  viewers: Pick<Viewers, "watchedWithin" | "lastWatched">;
   settings: ModeSettings;
+  /** Called after every change of mode, once it is saved: the orchestrator stops or starts the streams. */
+  changed?: (from: ActivityMode, to: ActivityMode) => void;
   metrics?: ModeMetrics | undefined;
   logger: Logger;
   now?: () => number;
@@ -46,14 +63,18 @@ export interface ActivityModesDeps {
  * own and a hot standby on each other path. In Hyperactive every stream does; in Normal only the
  * ones someone watches, while the others share one engine per path and have no standby. Each
  * stream's supervisor asks on every check, and moves its stream to the kind of engine it gets
- * (make-before-break, see `StreamEngines.moveToWanted`) and starts or drops its standbys.
+ * (make-before-break, see `StreamEngines.moveToWanted`) and starts or drops its standbys. Asleep,
+ * no stream runs at all: the orchestrator stops every stream when AceSwarm falls asleep, and starts
+ * them again when it wakes up (see `changed`).
  */
 export class ActivityModes {
   private readonly deps: ActivityModesDeps;
   private readonly logger: Logger;
   private readonly now: () => number;
   private readonly holdMs: number;
-  /** The last of `start`, `request` and `check` (see `locked`). */
+  /** When AceSwarm last woke up or left Hyperactive (or the controller started): Normal's time counts from then too. */
+  private awakeSince: number;
+  /** The last of `start`, `request`, `wake` and `check` (see `locked`). */
   private queue: Promise<void> = Promise.resolve();
 
   constructor(deps: ActivityModesDeps) {
@@ -61,6 +82,7 @@ export class ActivityModes {
     this.logger = deps.logger.child({ component: "modes" });
     this.now = deps.now ?? Date.now;
     this.holdMs = deps.settings.watchedHoldMs ?? WATCHED_HOLD_MS;
+    this.awakeSince = this.now();
   }
 
   get mode(): ActivityMode {
@@ -79,10 +101,12 @@ export class ActivityModes {
   /**
    * Takes up the mode the settings file kept, once it is loaded: Hyperactive goes on with the time
    * it had left, at most HIPERACTIVE_TIMEOUT (which may be shorter or 0 now), and becomes Normal if
-   * its time ran out while the controller was down, or the admin no longer allows it.
+   * its time ran out while the controller was down, or the admin no longer allows it. Asleep stays
+   * asleep; Normal gets its whole NORMAL_TIMEOUT again.
    */
   async start(): Promise<void> {
     this.deps.metrics?.zero();
+    this.awakeSince = this.now();
     await this.locked(async () => {
       const { mode, hyperactiveUntil } = this.deps.store.stored();
       if (mode !== "hyperactive") {
@@ -98,19 +122,38 @@ export class ActivityModes {
   }
 
   /** Refuses a mode the admin doesn't allow (see `HyperactiveNotAllowedError`). */
-  checkAllowed(mode: ActivityMode): void {
+  checkAllowed(mode: RequestableMode): void {
     if (mode === "hyperactive" && !this.deps.settings.hyperactiveAllowed) {
       throw new HyperactiveNotAllowedError();
     }
   }
 
-  /** Asks for a mode. Hyperactive asked for again, while it is on, gets its whole time again. */
-  async request(mode: ActivityMode): Promise<void> {
+  /**
+   * Asks for a mode. Hyperactive asked for again, while it is on, gets its whole time again. Either
+   * wakes AceSwarm up.
+   */
+  async request(mode: RequestableMode): Promise<void> {
     this.checkAllowed(mode);
     await this.locked(async () => this.change(mode, mode === "hyperactive" ? this.deadline() : null, "asked"));
   }
 
-  /** Every few seconds: Hyperactive goes back to Normal once nobody asked for it for its time. */
+  /** Wakes AceSwarm up into Normal, if it is asleep, for `reason`. Returns true when it was asleep. */
+  async wake(reason: WakeReason): Promise<boolean> {
+    let woke = false;
+    await this.locked(async () => {
+      if (this.mode !== "asleep") {
+        return;
+      }
+      await this.change("normal", null, reason);
+      woke = true;
+    });
+    return woke;
+  }
+
+  /**
+   * Every few seconds: Hyperactive goes back to Normal once nobody asked for it for its time, and
+   * Normal falls asleep once nobody watched any stream for its time.
+   */
   async check(): Promise<void> {
     await this.locked(async () => this.expire());
   }
@@ -126,9 +169,21 @@ export class ActivityModes {
     await run;
   }
 
-  /** Hyperactive becomes Normal once its time ran out, or the admin no longer allows it. */
+  /**
+   * Hyperactive becomes Normal once its time ran out, or the admin no longer allows it. Normal
+   * becomes Asleep once nobody watched any stream for NORMAL_TIMEOUT, counted from when it last
+   * woke up or left Hyperactive at the earliest.
+   */
   private async expire(): Promise<void> {
     const { mode, hyperactiveUntil } = this.deps.store.stored();
+    if (mode === "normal") {
+      const timeoutMs = this.deps.settings.normalTimeoutMs ?? DEFAULT_NORMAL_TIMEOUT_MS;
+      const idleSince = Math.max(this.awakeSince, this.deps.viewers.lastWatched() ?? 0);
+      if (timeoutMs > 0 && this.now() - idleSince >= timeoutMs) {
+        await this.change("asleep", null, "timeout");
+      }
+      return;
+    }
     if (mode !== "hyperactive") {
       return;
     }
@@ -151,8 +206,12 @@ export class ActivityModes {
     if (from === mode) {
       return;
     }
+    if (mode !== "asleep") {
+      this.awakeSince = this.now();
+    }
     this.deps.metrics?.changes.inc({ from, to: mode, reason });
     const until = hyperactiveUntil === null ? undefined : new Date(hyperactiveUntil).toISOString();
     this.logger.info({ from, to: mode, reason, until }, "mode changed");
+    this.deps.changed?.(from, mode);
   }
 }

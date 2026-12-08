@@ -24,6 +24,8 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
   const viewers = new Viewers({ pingMs: 60_000, now: () => clock.now });
   const registry = new Registry();
   const current: { modes?: ActivityModes } = {};
+  /** The changes the orchestrator would hear of, as "from to". */
+  const heard: string[] = [];
   const metrics = new ModeMetrics(registry, () => current.modes?.mode);
   const modes = new ActivityModes({
     store,
@@ -32,6 +34,9 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
     metrics,
     logger: createLogger("test", "silent"),
     now: () => clock.now,
+    changed: (from, to) => {
+      heard.push(`${from} ${to}`);
+    },
   });
   current.modes = modes;
   await modes.start();
@@ -40,7 +45,7 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
       .split("\n")
       .filter((line) => line.startsWith("aceswarm_mode_changes_total{") && !line.endsWith(" 0"));
   const gauge = async () => (await registry.metrics()).split("\n").filter((line) => line.startsWith("aceswarm_mode{"));
-  return { modes, store, viewers, clock, dataDir, changes, gauge };
+  return { modes, store, viewers, clock, dataDir, changes, gauge, heard };
 }
 
 test("starts in Normal, where only the streams someone watches run in full", async () => {
@@ -56,7 +61,11 @@ test("starts in Normal, where only the streams someone watches run in full", asy
   expect(modes.runsInFull("s1")).toBe(true);
   clock.now += 1000;
   expect(modes.runsInFull("s1")).toBe(false);
-  expect(await gauge()).toEqual(['aceswarm_mode{mode="hyperactive"} 0', 'aceswarm_mode{mode="normal"} 1']);
+  expect(await gauge()).toEqual([
+    'aceswarm_mode{mode="hyperactive"} 0',
+    'aceswarm_mode{mode="normal"} 1',
+    'aceswarm_mode{mode="asleep"} 0',
+  ]);
 });
 
 test("Hyperactive runs every stream in full, and goes back to Normal once not asked for again", async () => {
@@ -183,4 +192,88 @@ test("a restart brings Hyperactive's end forward when HIPERACTIVE_TIMEOUT is sho
   // A longer one doesn't lengthen the time it has left.
   const longer = await setup({ hyperactiveTimeoutMs: 30 * MINUTE }, first.dataDir);
   expect(longer.store.stored().hyperactiveUntil).toBe(shorter.clock.now + 2 * MINUTE);
+});
+
+test("Normal falls asleep once nobody watched any stream for NORMAL_TIMEOUT, and a player outside the page wakes it up", async () => {
+  const { modes, viewers, clock, changes, gauge, heard } = await setup({ normalTimeoutMs: 20 * MINUTE });
+  // Someone watches for a while: it stays awake, however long that is.
+  viewers.report("aaaaaaaa", "s1", "Chrome");
+  for (let minute = 0; minute < 30; minute += 1) {
+    clock.now += MINUTE;
+    viewers.report("aaaaaaaa", "s1", "Chrome");
+    await modes.check();
+  }
+  expect(modes.mode).toBe("normal");
+  // Its time counts from when they left.
+  viewers.report("aaaaaaaa", null, "Chrome");
+  clock.now += 20 * MINUTE - 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+  expect(modes.runsInFull("s1")).toBe(false);
+  expect(heard).toEqual(["normal asleep"]);
+  expect(await gauge()).toContain('aceswarm_mode{mode="asleep"} 1');
+
+  // Asleep it stays, until a player outside the page asks for a stream.
+  clock.now += 60 * MINUTE;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+  expect(await modes.wake("external-player")).toBe(true);
+  expect(modes.mode).toBe("normal");
+  expect(await modes.wake("external-player")).toBe(false);
+  expect(heard).toEqual(["normal asleep", "asleep normal"]);
+  // Awake, it gets its whole time again, though nobody watched since.
+  clock.now += 20 * MINUTE - 1000;
+  await modes.check();
+  expect(modes.mode).toBe("normal");
+  clock.now += 1000;
+  await modes.check();
+  expect(modes.mode).toBe("asleep");
+  expect(await changes()).toEqual([
+    'aceswarm_mode_changes_total{from="normal",to="asleep",reason="timeout"} 2',
+    'aceswarm_mode_changes_total{from="asleep",to="normal",reason="external-player"} 1',
+  ]);
+});
+
+test("asleep, asking for Normal or Hyperactive wakes it up, and it stays asleep across a restart", async () => {
+  const first = await setup({ normalTimeoutMs: MINUTE });
+  first.clock.now += MINUTE;
+  await first.modes.check();
+  expect(first.modes.mode).toBe("asleep");
+
+  const again = await setup({ normalTimeoutMs: MINUTE }, first.dataDir);
+  expect(again.modes.mode).toBe("asleep");
+  await again.modes.request("normal");
+  expect(again.modes.mode).toBe("normal");
+  again.clock.now += MINUTE;
+  await again.modes.check();
+  await again.modes.request("hyperactive");
+  expect(again.modes.mode).toBe("hyperactive");
+  expect(await again.changes()).toEqual([
+    'aceswarm_mode_changes_total{from="normal",to="asleep",reason="timeout"} 1',
+    'aceswarm_mode_changes_total{from="asleep",to="normal",reason="asked"} 1',
+    'aceswarm_mode_changes_total{from="asleep",to="hyperactive",reason="asked"} 1',
+  ]);
+});
+
+test("Normal gets its whole time after Hyperactive ends, and never falls asleep with a NORMAL_TIMEOUT of 0", async () => {
+  const timed = await setup({ normalTimeoutMs: 20 * MINUTE });
+  await timed.modes.request("hyperactive");
+  // Hyperactive never falls asleep, and nobody watched all along.
+  timed.clock.now += 10 * MINUTE;
+  await timed.modes.check();
+  expect(timed.modes.mode).toBe("normal");
+  timed.clock.now += 20 * MINUTE - 1000;
+  await timed.modes.check();
+  expect(timed.modes.mode).toBe("normal");
+  timed.clock.now += 1000;
+  await timed.modes.check();
+  expect(timed.modes.mode).toBe("asleep");
+
+  const never = await setup({ normalTimeoutMs: 0 });
+  never.clock.now += 365 * 24 * 60 * MINUTE;
+  await never.modes.check();
+  expect(never.modes.mode).toBe("normal");
 });

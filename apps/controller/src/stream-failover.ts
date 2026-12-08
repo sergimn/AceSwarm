@@ -41,7 +41,7 @@ export interface StreamFailoverHost {
   sleep: (ms: number) => Promise<void>;
   /** Hot standby is on. */
   enabled: () => boolean;
-  /** Engine sharing is on. */
+  /** The stream shares its path's engine (it doesn't run in full, see `ActivityModes`). */
   sharing: () => boolean;
   playing: () => PlayingStream;
   /** The stream waits for its broadcast, which sends nothing new (see `StreamSupervisor`). */

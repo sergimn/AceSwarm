@@ -212,7 +212,13 @@ test("whoever gets a stream's playlist for external players counts as its viewer
   const players: unknown[][] = [];
   /** The streams that are enabled: `abcdef` is; `mnopqr` is in the list, disabled; `ghijkl` is not in it. */
   const enabled = new Set(["abcdef"]);
+  /** The streams whose playlist woke AceSwarm up (the orchestrator does only when it is asleep). */
+  const woken: string[] = [];
   const orchestrator = {
+    wakeForPlayer: (stream: string) => {
+      woken.push(stream);
+      return Promise.resolve();
+    },
     hasExternalPlaylist: (stream: string) => enabled.has(stream),
     reportExternalPlayer: (...player: unknown[]) => {
       players.push(player);
@@ -229,6 +235,7 @@ test("whoever gets a stream's playlist for external players counts as its viewer
   expect(playlist.statusCode).toBe(200);
   expect(playlist.body).toBe("#EXTM3U\n");
   expect(players).toEqual([["abcdef", "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20"]]);
+  expect(woken).toEqual(["abcdef"]);
   // Each request counts, with what the player says of itself.
   await ask("/hls/abcdef/external/index.m3u8?again", "Lavf/61.7.100");
   expect(players.at(-1)).toEqual(["abcdef", "192.0.2.7", "Lavf/61.7.100"]);
@@ -248,6 +255,8 @@ test("whoever gets a stream's playlist for external players counts as its viewer
   // Neither does a playlist the player only asked about.
   expect((await ask("/hls/abcdef/external/index.m3u8", "curl/8.5.0", "HEAD")).statusCode).toBe(200);
   expect(players).toHaveLength(2);
+  // Nor do they wake AceSwarm up.
+  expect(woken).toEqual(["abcdef", "abcdef"]);
 
   // Only an enabled stream has that playlist. The transcoder is not asked about another: it would
   // start one, with the slate in it, for a stream that plays nothing.

@@ -4,7 +4,12 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import fastifyStatic from "@fastify/static";
 import { MAX_ACE_ID_LIST_LENGTH, parseAceIdList, parseOneAceId } from "@aceswarm/shared/ace-id-list";
-import { ACTIVITY_MODES, type BulkAddResponse, type BulkAddResult, type Settings } from "@aceswarm/shared/api-types";
+import {
+  REQUESTABLE_MODES,
+  type BulkAddResponse,
+  type BulkAddResult,
+  type SettingsPatch,
+} from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
 import type { Service } from "@aceswarm/shared/service";
@@ -50,7 +55,8 @@ const networkSchema = z.object({ wireguardOnly: z.boolean() }).strict();
 
 const settingsSchema = z
   .object({
-    mode: z.enum(ACTIVITY_MODES).optional(),
+    // AceSwarm falls asleep by itself (NORMAL_TIMEOUT); "normal" wakes it up.
+    mode: z.enum(REQUESTABLE_MODES).optional(),
     favouritePath: z.string().min(1).max(64).nullable().optional(),
   })
   .strict();
@@ -229,9 +235,9 @@ export async function registerRoutes(
   app.patch("/api/settings", async (request, reply) => {
     const parsed = settingsSchema.safeParse(request.body);
     if (!parsed.success) {
-      return badRequest(reply, `expected { mode?, favouritePath? }, with mode one of ${ACTIVITY_MODES.join(", ")}`);
+      return badRequest(reply, `expected { mode?, favouritePath? }, with mode one of ${REQUESTABLE_MODES.join(", ")}`);
     }
-    const patch: Partial<Settings> = {};
+    const patch: SettingsPatch = {};
     if (parsed.data.mode !== undefined) {
       patch.mode = parsed.data.mode;
     }
@@ -354,6 +360,11 @@ export async function registerRoutes(
     // only an enabled one has those playlists. The address is read as the transcoder will read it,
     // so that it can't be written past this.
     const external = externalPlaylistStream(target.pathname);
+    if (external !== undefined && request.method === "GET") {
+      // Asleep, a player that asks for a stream's playlist wakes AceSwarm up, and gets the slate
+      // until the stream has video. One that only asks about it doesn't (HEAD), as it doesn't count.
+      await orchestrator.wakeForPlayer(external);
+    }
     if (external !== undefined && !orchestrator.hasExternalPlaylist(external)) {
       return reply.code(404).send({ error: "no such stream" });
     }

@@ -621,7 +621,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Which mode Ace Swarm was in (aceswarm_mode): Normal, where a stream someone watches has an engine of its own and hot standbys and the others share one engine per network path, or Hyperactive, where every stream has an engine of its own and hot standbys. No colour while the controller was down.",
+      "description": "Which mode Ace Swarm was in (aceswarm_mode): Normal, where a stream someone watches has an engine of its own and hot standbys and the others share one engine per network path, Hyperactive, where every stream has an engine of its own and hot standbys, or Asleep, where no engine runs because nobody watched a stream for NORMAL_TIMEOUT minutes. No colour while the controller was down.",
       "gridPos": {
         "h": 6,
         "w": 12,
@@ -630,7 +630,7 @@
       },
       "targets": [
         {
-          "expr": "max(1 * aceswarm_mode{mode=\"normal\"} or 2 * aceswarm_mode{mode=\"hyperactive\"})",
+          "expr": "max(1 * aceswarm_mode{mode=\"normal\"} or 2 * aceswarm_mode{mode=\"hyperactive\"} or 3 * aceswarm_mode{mode=\"asleep\"})",
           "range": true,
           "instant": false,
           "legendFormat": "Mode",
@@ -654,6 +654,10 @@
                 "2": {
                   "text": "Hyperactive",
                   "color": "orange"
+                },
+                "3": {
+                  "text": "Asleep",
+                  "color": "blue"
                 }
               }
             }
@@ -678,7 +682,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button in Settings does), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press) or not-allowed (it ended because ALLOW_HYPERACTIVE_MODE is false). Changes not made in the range are not listed.",
+      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button and the Wake up button do), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press, or Normal fell asleep after NORMAL_TIMEOUT minutes with nobody watching), not-allowed (Hyperactive ended because ALLOW_HYPERACTIVE_MODE is false) or external-player (a player outside the page asked for a stream while asleep). Changes not made in the range are not listed.",
       "gridPos": {
         "h": 6,
         "w": 12,

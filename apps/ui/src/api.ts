@@ -2,6 +2,7 @@ import type {
   BulkAddResponse,
   NetworkPolicy,
   Settings,
+  SettingsPatch,
   Snapshot,
   StreamView,
   WireguardProfileView,
@@ -71,7 +72,7 @@ export const api = {
   },
   setNetworkPolicy: async (policy: NetworkPolicy): Promise<NetworkPolicy> =>
     (await json("PATCH", "/api/network", policy)) as NetworkPolicy,
-  updateSettings: async (settings: Partial<Settings>): Promise<Settings> =>
+  updateSettings: async (settings: SettingsPatch): Promise<Settings> =>
     (await json("PATCH", "/api/settings", settings)) as Settings,
   reportViewer: async (viewer: string, stream: string | null): Promise<void> => {
     await send("POST", `/api/viewers/${encodeURIComponent(viewer)}`, { stream });

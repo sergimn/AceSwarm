@@ -485,7 +485,7 @@ export function stackEngines(): string[] {
     .toSorted((a, b) => a.localeCompare(b, "en"));
 }
 
-/** Names of the shared engine containers (one per network path while engine sharing is on). */
+/** Names of the shared engine containers (one per network path that streams share, in Normal mode). */
 export function sharedEngineContainers(): string[] {
   return docker("ps", "--filter", "label=aceswarm.shared-path", "--format", "{{.Names}}")
     .split("\n")

@@ -144,6 +144,7 @@ const orchestrator: Orchestrator = new Orchestrator({
   modes: {
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
     hyperactiveTimeoutMs: Math.round(config.HIPERACTIVE_TIMEOUT * 60_000),
+    normalTimeoutMs: Math.round(config.NORMAL_TIMEOUT * 60_000),
   },
   standby: {
     maxPaths: config.STANDBY_MAX_PATHS,

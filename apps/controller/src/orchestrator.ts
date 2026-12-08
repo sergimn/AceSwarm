@@ -3,6 +3,7 @@ import type {
   PathStatus,
   PathView,
   Settings,
+  SettingsPatch,
   Snapshot,
   StreamView,
   ViewerView,
@@ -125,6 +126,9 @@ export class Orchestrator {
     this.modes = new ActivityModes({
       store: deps.settingsStore,
       viewers: deps.viewers,
+      changed: () => {
+        this.applyMode();
+      },
       settings: deps.modes ?? DEFAULT_MODE_SETTINGS,
       metrics: deps.metrics.modes,
       logger: deps.logger,
@@ -154,7 +158,8 @@ export class Orchestrator {
             ace: deps.ace,
             gateway: deps.netgw,
             opens: this.opens,
-            paths: () => (this.gatewayReachable ? this.pathViews() : []),
+            // Asleep, no engine runs: a canary's neither.
+            paths: () => (this.gatewayReachable && !this.asleep ? this.pathViews() : []),
             pathAllowed: (path) => isPathAllowed(this.deps.policy.get(), path),
             playing: () => playingStreams(this.supervisors.values().map((supervisor) => supervisor.view())),
             runs: deps.metrics.pathStarts.canaryRuns,
@@ -195,10 +200,11 @@ export class Orchestrator {
       await this.deps.engines.ensureImage();
       // A disabled stream has no engine: one left by a teardown that failed, or that the last
       // controller was stopped in the middle of, would run for as long as the stream stays disabled.
+      // Asleep, no stream has one.
       const wanted = new Set(
         this.deps.store
           .list()
-          .filter((stream) => stream.enabled)
+          .filter((stream) => stream.enabled && !this.asleep)
           .map((stream) => stream.id),
       );
       const removed = await this.deps.engines.removeOrphans(wanted);
@@ -283,7 +289,7 @@ export class Orchestrator {
    * Changes settings: the favourite path (see `NetworkChanges.updateFavouritePath`) and the mode
    * (see `ActivityModes.request`). A mode the admin doesn't allow changes neither.
    */
-  async updateSettings(patch: Partial<Settings>): Promise<Settings> {
+  async updateSettings(patch: SettingsPatch): Promise<Settings> {
     if (patch.mode !== undefined) {
       this.modes.checkAllowed(patch.mode);
     }
@@ -312,6 +318,16 @@ export class Orchestrator {
    */
   hasExternalPlaylist(stream: string): boolean {
     return this.deps.store.get(stream)?.enabled === true && !this.teardowns.has(stream);
+  }
+
+  /**
+   * A player outside the page asks for the stream's playlist: if AceSwarm is asleep, it wakes up
+   * into Normal (see `ActivityModes.wake`), as long as the stream is there and enabled.
+   */
+  async wakeForPlayer(stream: string): Promise<void> {
+    if (this.asleep && this.deps.store.get(stream)?.enabled === true) {
+      await this.modes.wake("external-player");
+    }
   }
 
   /**
@@ -547,7 +563,40 @@ export class Orchestrator {
     );
   }
 
+  private get asleep(): boolean {
+    return this.modes.mode === "asleep";
+  }
+
+  /**
+   * After a change of mode: falling asleep stops every stream and removes its engines (as disabling
+   * it does, though it stays enabled); waking up starts them again. Shared engines nobody uses then
+   * go at the next sweep.
+   */
+  private applyMode(): void {
+    if (!this.launched) {
+      // `start` launches the streams there are, unless AceSwarm is asleep.
+      return;
+    }
+    if (this.asleep) {
+      for (const [id, supervisor] of this.supervisors) {
+        this.supervisors.delete(id);
+        this.startedAt.delete(id);
+        this.stopRun(id, supervisor);
+      }
+      return;
+    }
+    for (const stream of this.deps.store.list()) {
+      if (stream.enabled && !this.supervisors.has(stream.id)) {
+        this.launch(stream);
+      }
+    }
+  }
+
+  /** Starts supervising the stream, unless AceSwarm is asleep: then it starts once it wakes up. */
   private launch(stream: StreamConfig): void {
+    if (this.asleep) {
+      return;
+    }
     const supervisor = new StreamSupervisor(stream, {
       engines: this.deps.engines,
       ace: this.deps.ace,

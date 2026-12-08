@@ -221,7 +221,9 @@ async function harness(video = true, options: HarnessOptions = {}) {
    * stream has an engine of its own.
    */
   const start = async (
-    more: Partial<Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes">> & {
+    more: Partial<
+      Pick<OrchestratorDeps, "thumbnailsOnly" | "canary" | "pathPollMs" | "viewers" | "modes" | "modeCheckMs">
+    > & {
       mode?: ActivityMode;
     } = {},
   ): Promise<{ orchestrator: Orchestrator; store: StreamStore }> => {
@@ -304,6 +306,74 @@ test("in Normal, a stream nobody watches plays from its path's shared engine, an
   await orchestrator.updateSettings({ mode: "hyperactive" });
   expect(orchestrator.snapshot().mode.mode).toBe("hyperactive");
   await playsFrom(false);
+});
+
+test("asleep, no engine runs: the streams stop, and start again once a player outside the page wakes it up", async () => {
+  const { start, events, removalReasons } = await harness();
+  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: 300 };
+  const { orchestrator } = await start({ mode: "normal", modes, modeCheckMs: 20, pathPollMs: 20 });
+  const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  // Someone watches it, which keeps AceSwarm awake until they leave.
+  orchestrator.reportViewer("aaaaaaaa", one.id, "Chrome");
+  const plays = async (id: string) => {
+    await vi.waitFor(
+      () => {
+        expect(orchestrator.getStream(id)?.state).toBe("playing");
+      },
+      { timeout: 10_000, interval: 20 },
+    );
+  };
+  await plays(one.id);
+  orchestrator.reportViewer("aaaaaaaa", null, "Chrome");
+  await vi.waitFor(
+    () => {
+      expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+      expect(orchestrator.getStream(one.id)).toMatchObject({ state: "stopped", enabled: true, engine: null });
+    },
+    { timeout: 10_000, interval: 20 },
+  );
+  // Its engines went, and its pipeline, as when it is disabled.
+  await vi.waitFor(() => {
+    expect(events).toContain(`remove engines ${one.id}`);
+    expect(events).toContain(`stop pipeline ${one.id}`);
+  });
+  expect(removalReasons.at(-1)).toBe("stopped");
+
+  // A stream added meanwhile waits too.
+  events.length = 0;
+  const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(events.filter((event) => event.startsWith("create"))).toEqual([]);
+  expect(orchestrator.getStream(two.id)?.state).toBe("stopped");
+
+  // A player outside the page asks for a stream that is off: nothing wakes up.
+  await orchestrator.updateStream(two.id, { enabled: false });
+  await orchestrator.wakeForPlayer(two.id);
+  await orchestrator.wakeForPlayer("zzzzzz");
+  expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+  await orchestrator.updateStream(two.id, { enabled: true });
+
+  // One asks for a stream that is on: AceSwarm wakes up into Normal, and every stream starts.
+  await orchestrator.wakeForPlayer(one.id);
+  orchestrator.reportExternalPlayer(one.id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
+  expect(orchestrator.snapshot().mode.mode).toBe("normal");
+  await plays(one.id);
+  await plays(two.id);
+});
+
+test("a controller that starts asleep starts no stream, and removes every stream's engines", async () => {
+  const setup = await harness();
+  const { orchestrator } = await setup.start();
+  const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  await orchestrator.stop();
+
+  setup.orphanChecks.length = 0;
+  setup.events.length = 0;
+  const again = await setup.start({ mode: "asleep" });
+  expect(setup.orphanChecks).toEqual([[]]);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(setup.events.filter((event) => event.startsWith("create"))).toEqual([]);
+  expect(again.orchestrator.getStream(one.id)?.state).toBe("stopped");
 });
 
 test("Hyperactive is refused, and nothing changes, while the admin doesn't allow it", async () => {

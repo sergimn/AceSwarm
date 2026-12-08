@@ -1,4 +1,4 @@
-import type { Settings, Snapshot } from "@aceswarm/shared/api-types";
+import type { Settings, SettingsPatch, Snapshot } from "@aceswarm/shared/api-types";
 import { api } from "./api.ts";
 import { dialogShell, errorMessage, h, setText, toast } from "./dom.ts";
 import { favouritePathHint, hyperactiveHint } from "./hints.ts";
@@ -110,7 +110,7 @@ class HyperactiveSetting {
   }
 }
 
-async function saveSetting<K extends keyof Settings>(key: K, value: Settings[K]): Promise<Settings[K]> {
+async function saveSetting<K extends keyof SettingsPatch>(key: K, value: SettingsPatch[K]): Promise<Settings[K]> {
   const settings = await api.updateSettings({ [key]: value });
   return settings[key];
 }
