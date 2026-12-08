@@ -158,7 +158,7 @@ The network policy can turn the direct path off, so streams only use WireGuard. 
   - A policy file that can't be read or understood keeps the direct path off.
 - **Turning it on moves streams right away.** The gateway has already cut the engine off, so a stream on the direct path moves to the best WireGuard path on its next check, make-before-break, without waiting to stall. This isn't counted as a recovery. A failed move waits before trying again, with the recovery ladder's delays. At most two streams move at once, so their new engines don't all start together; the others wait their turn.
 - **No WireGuard path up means waiting.** A stream that has no engine yet waits with a message, and its engine only starts once a WireGuard path is up. A stream whose WireGuard path goes down recovers as usual: in place, or on another WireGuard path that is up. Neither ever falls back to the direct path.
-- **Private networks stay out of reach.** A WireGuard path's routing table sends all engine traffic into the tunnel, and the private-address drop applies on every path, so engines can't reach the LAN on any path. A LAN resolver in `ENGINE_DNS` means engines can't resolve anything and no stream starts, so `ENGINE_DNS` should stay on public resolvers.
+- **Private networks stay out of reach.** The private-address drop applies on every path, so with WireGuard only on, engines still can't reach the LAN, and a LAN resolver in `ENGINE_DNS` means no stream starts.
 - **Turning it off changes nothing right away.** Paths stay sticky: streams stay on their WireGuard path until recovery has a reason to move them.
 
 ### Shared engines

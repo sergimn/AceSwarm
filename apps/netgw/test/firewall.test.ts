@@ -29,10 +29,10 @@ it("drops engine connections to private addresses before any engine is allowed o
   expect(accept).toBeGreaterThan(jump);
   // Rootless Podman's address for the host, where the published ports are.
   expect(PRIVATE_NETWORKS).toContain("169.254.0.0/16");
-  for (const network of PRIVATE_NETWORKS) {
-    expect(rules).toContain(`-A ACESWARM-DST -d ${network} -j DROP`);
-  }
-  expect(rules.some((rule) => rule.includes("RETURN"))).toBe(false);
+  // Every private network is dropped, with no exception ahead of it.
+  expect(rules.filter((rule) => rule.startsWith("-A ACESWARM-DST"))).toEqual(
+    PRIVATE_NETWORKS.map((network) => `-A ACESWARM-DST -d ${network} -j DROP`),
+  );
 });
 
 it("keeps one jump, after the reply accept and before every engine, when the gateway sets up again", async () => {

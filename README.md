@@ -140,7 +140,7 @@ Turn on **WireGuard only** under **Network** to stop using the direct connection
 - If every WireGuard path is down, new streams wait and say so, and streams already on WireGuard keep recovering there. None fall back to the direct connection.
 - The gateway enforces it too: it refuses to route any engine through the direct connection.
 - While it is on, the top bar counts only the WireGuard paths, since streams may not use the direct one, and **Network** shows the direct path as Off.
-- Engines on a WireGuard path send all their internet traffic through the tunnel.
+- Engines on a WireGuard path send all their internet traffic through the tunnel, DNS lookups included.
 - Turning it off allows the direct connection again. Streams stay on their current path until they have a reason to move.
 
 ## One engine per path
