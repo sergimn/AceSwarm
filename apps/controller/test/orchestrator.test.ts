@@ -20,6 +20,20 @@ import { WireguardStore } from "../src/wireguard-store.ts";
 const ACE_ID = "6d325cda6ed591647ef5e91edd043147bce8be30";
 const LOAD_FAILED = "start session: failed to load content";
 
+/**
+ * How long a test of this file may take, and how long it waits for what the orchestrator does
+ * (its stores write real files, and every step is a few file system calls). On a slow CI runner a
+ * stream took more than the 1 second vitest gives a wait to start playing, though the orchestrator
+ * did nothing wrong, and a test that waits for longer needs more than the 5 seconds it gets. A
+ * wait ends sooner than its test does, so that its failure says what it waited for, not only that
+ * the test ran out of time. A wait that is met returns at once, so a passing test is no slower.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
+
+/** Waits until `check` stops throwing, for half as long as a test may take. */
+const eventually = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: SLOW_RUNNER_MS / 2 });
+
 const direct: PathStatus = {
   id: "direct",
   kind: "direct",
@@ -248,7 +262,7 @@ test("a disabled stream says when it last had video, is on no path and can't be 
   const { start, pipelines, reported } = await harness();
   const { orchestrator } = await start();
   const added = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
   const playing = orchestrator.getStream(added.id);
@@ -264,7 +278,7 @@ test("a disabled stream says when it last had video, is on no path and can't be 
 
   // The frames that came between the last check and the stop count too: the stream ends up with
   // the last frame time its pipeline ever reported.
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(pipelines.has(added.id)).toBe(false);
     expect(orchestrator.getStream(added.id)?.lastFrameAt).toBe(reported.get(added.id));
   });
@@ -286,7 +300,7 @@ test("a disabled stream says when it last had video, is on no path and can't be 
   const enabled = await restarted.orchestrator.updateStream(added.id, { enabled: true });
   expect(enabled).toMatchObject({ enabled: true, lastFrameAt: stopped });
   expect(restarted.orchestrator.runningSince(added.id)).toBeGreaterThanOrEqual(Date.parse(stopped ?? ""));
-  await vi.waitFor(() => {
+  await eventually(() => {
     const now = restarted.orchestrator.getStream(added.id);
     expect(now).toMatchObject({ state: "playing", path: "direct" });
     expect(Date.parse(now?.lastFrameAt ?? "")).toBeGreaterThan(Date.parse(stopped ?? ""));
@@ -297,14 +311,14 @@ test("a stream that never had video has no last frame time, also once it is disa
   const { start, pipelines } = await harness(false);
   const { orchestrator, store } = await start();
   const added = await orchestrator.addStream({ aceId: ACE_ID });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(store.get(added.id)?.session).not.toBeNull();
   });
   expect(orchestrator.getStream(added.id)).toMatchObject({ state: "starting", lastFrameAt: null });
 
   const disabled = await orchestrator.updateStream(added.id, { enabled: false });
   expect(disabled).toMatchObject({ state: "stopped", lastFrameAt: null, path: null });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(pipelines.has(added.id)).toBe(false);
     expect(store.get(added.id)?.session).toBeNull();
   });
@@ -315,7 +329,7 @@ test("a stream that never had video has no last frame time, also once it is disa
 async function playingStream(setup: Awaited<ReturnType<typeof harness>>) {
   const { orchestrator, store } = await setup.start();
   const added = await orchestrator.addStream({ aceId: ACE_ID });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
   setup.events.length = 0;
@@ -333,7 +347,7 @@ test("a stream enabled while its previous run is still being torn down starts be
   const teardown = Promise.withResolvers<undefined>();
   holds.teardown = teardown.promise;
   await orchestrator.updateStream(id, { enabled: false });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain(`stop pipeline ${id}`);
   });
 
@@ -347,7 +361,7 @@ test("a stream enabled while its previous run is still being torn down starts be
   // Once the old run is gone, the new one starts its own engine and pipeline, and plays without a
   // recovery: nothing of the old one is taken over, and nothing of the new one is removed.
   teardown.resolve(undefined);
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(id)).toMatchObject({ state: "playing", path: "direct", recoveries: 0 });
   });
   expect(events).toEqual([
@@ -365,7 +379,7 @@ test("a stream enabled and disabled again while it waits for its previous run is
   const teardown = Promise.withResolvers<undefined>();
   holds.teardown = teardown.promise;
   await orchestrator.updateStream(id, { enabled: false });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain(`stop pipeline ${id}`);
   });
 
@@ -375,7 +389,7 @@ test("a stream enabled and disabled again while it waits for its previous run is
   teardown.resolve(undefined);
 
   // Nothing started in between, and the second teardown, which has nothing to remove, also ran.
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events.filter((event) => event === `stop pipeline ${id}`)).toHaveLength(2);
   });
   expect(events.filter((event) => event.startsWith("create") || event.startsWith("start"))).toEqual([]);
@@ -391,7 +405,7 @@ test("a stream disabled again while it waits keeps the last video time its previ
   // A step of the run is in progress when the stream is disabled and enabled again.
   const step = Promise.withResolvers<undefined>();
   holds.stats = step.promise;
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain("stats held");
   });
   await orchestrator.updateStream(id, { enabled: false });
@@ -403,7 +417,7 @@ test("a stream disabled again while it waits keeps the last video time its previ
   holds.teardown = teardown.promise;
   holds.stats = undefined;
   step.resolve(undefined);
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain(`stop pipeline ${id}`);
   });
   const saved = store.get(id)?.lastFrameAt ?? "";
@@ -423,7 +437,7 @@ test("a removed stream's engines are removed after its teardown in progress", as
   const teardown = Promise.withResolvers<undefined>();
   holds.teardown = teardown.promise;
   await orchestrator.updateStream(id, { enabled: false });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain(`stop pipeline ${id}`);
   });
 
@@ -431,7 +445,7 @@ test("a removed stream's engines are removed after its teardown in progress", as
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(events).toEqual([`stop pipeline ${id}`]);
   teardown.resolve(undefined);
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toEqual([`stop pipeline ${id}`, `remove engines ${id}`, `remove engines ${id}`]);
   });
   // By the stream's teardown, then by its removal: both because it stopped.
@@ -445,7 +459,7 @@ test("shutting down waits a moment for a teardown in progress, not for ever", as
   const teardown = Promise.withResolvers<undefined>();
   holds.teardown = teardown.promise;
   await orchestrator.updateStream(id, { enabled: false });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(events).toContain(`stop pipeline ${id}`);
   });
 
@@ -461,7 +475,7 @@ test("shutting down waits a moment for a teardown in progress, not for ever", as
   holds.teardown = stuck.promise;
   const { orchestrator: restarted } = await setup.start();
   await restarted.updateStream(id, { enabled: true });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(restarted.getStream(id)).toMatchObject({ state: "playing" });
   });
   await restarted.updateStream(id, { enabled: false });
@@ -502,7 +516,7 @@ test("a player outside the page counts as a viewer of a stream in the list, and 
   // still has that run's, which goes with its pipeline.
   await orchestrator.updateStream(added.id, { enabled: true });
   expect(orchestrator.hasExternalPlaylist(added.id)).toBe(false);
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.hasExternalPlaylist(added.id)).toBe(true);
   });
   orchestrator.reportExternalPlayer(added.id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
@@ -520,7 +534,7 @@ test("a list of streams is added together: the new ones start unless they are ad
   const { start, events } = await harness();
   const { orchestrator } = await start();
   const known = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(known.id)).toMatchObject({ state: "playing" });
   });
   events.length = 0;
@@ -536,7 +550,7 @@ test("a list of streams is added together: the new ones start unless they are ad
   expect(same).toMatchObject({ id: known.id, name: "One", state: "playing" });
   expect(waiting).toMatchObject({ enabled: false, state: "stopped", path: null, engine: null });
 
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(started?.id ?? "")).toMatchObject({ state: "playing", path: "direct" });
   });
   // Only the enabled new stream got an engine: not the disabled one, and no second one for the first.
@@ -550,7 +564,7 @@ test("a list of streams is added together: the new ones start unless they are ad
 
   // The disabled one starts once it is enabled, as any disabled stream does.
   await orchestrator.updateStream(waiting?.id ?? "", { enabled: true });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(waiting?.id ?? "")).toMatchObject({ state: "playing" });
   });
 });
@@ -586,19 +600,19 @@ test("a canary engine checks a path where a standby could not load the stream's 
   });
   const { orchestrator } = await setup.start({ canary: { delayMs: 20, maxWaitMs: 1000 }, pathPollMs: 5 });
   const added = await orchestrator.addStream({ aceId: ACE_ID });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
   // The standby on the VPN can't load the content there, while the stream loads on the direct path.
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.pathViews().find((path) => path.id === "wg:a")?.startHealth).toBe("suspect");
   });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(setup.events).toContain("create canary wg:a");
   });
   // While its session is being opened, every list of engine paths sent to the gateway has it.
   const from = setup.syncs.length;
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(setup.syncs.length).toBeGreaterThan(from + 1);
   });
   for (const assignments of setup.syncs.slice(from)) {
@@ -611,12 +625,12 @@ test("a canary engine checks a path where a standby could not load the stream's 
     const { values } = await setup.metrics.pathStarts[metric].get();
     return values.find((value) => JSON.stringify(value.labels) === JSON.stringify(labels))?.value ?? 0;
   };
-  await vi.waitFor(async () => {
+  await eventually(async () => {
     expect(await counted("canaryRuns", { path: "wg:a", result: "opened" })).toBeGreaterThan(0);
   });
   expect(await counted("opens", { path: "wg:a", result: "opened", by: "canary", via: "id" })).toBeGreaterThan(0);
   // Once its engine is gone, the gateway no longer routes its address.
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(setup.syncs.at(-1)).not.toContainEqual({ ip: canaryIp, path: "wg:a" });
   });
 });
@@ -630,7 +644,7 @@ test("no canary engine starts with a delay of 0", async () => {
   });
   const { orchestrator } = await setup.start({ canary: { delayMs: 0, maxWaitMs: 1000 }, pathPollMs: 5 });
   await orchestrator.addStream({ aceId: ACE_ID });
-  await vi.waitFor(() => {
+  await eventually(() => {
     expect(orchestrator.pathViews().find((path) => path.id === "wg:a")?.startHealth).toBe("suspect");
   });
   await new Promise((resolve) => setTimeout(resolve, 100));
