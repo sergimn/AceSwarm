@@ -69,19 +69,11 @@ export class Firewall {
   private readonly runner: CommandRunner;
   private readonly engineSubnet: string;
   private readonly command: string;
-  private readonly allowedPrivate: readonly string[];
 
-  /** `allowedPrivate` lists private networks engines may still reach, such as LAN peers. */
-  constructor(
-    runner: CommandRunner,
-    engineSubnet: string,
-    command = "iptables",
-    allowedPrivate: readonly string[] = [],
-  ) {
+  constructor(runner: CommandRunner, engineSubnet: string, command = "iptables") {
     this.runner = runner;
     this.engineSubnet = engineSubnet;
     this.command = command;
-    this.allowedPrivate = allowedPrivate;
   }
 
   /**
@@ -129,9 +121,6 @@ export class Firewall {
     // connections an engine was allowed to open were accepted above).
     await this.iptables(["-N", DESTINATION_CHAIN], true);
     await this.iptables(["-F", DESTINATION_CHAIN]);
-    for (const network of this.allowedPrivate) {
-      await this.iptables(["-A", DESTINATION_CHAIN, "-d", network, "-j", "RETURN"]);
-    }
     for (const network of PRIVATE_NETWORKS) {
       await this.iptables(["-A", DESTINATION_CHAIN, "-d", network, "-j", "DROP"]);
     }

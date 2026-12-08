@@ -51,4 +51,6 @@ test("the gateway drops engine connections to private addresses before any engin
   for (const network of ["169.254.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8"]) {
     expect(destinations).toContain(`-d ${network} -j DROP`);
   }
+  // No exception lets engines through to any of them.
+  expect(destinations).not.toMatch(/-j (RETURN|ACCEPT)/);
 });
