@@ -12,6 +12,7 @@ import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import { isPathAllowed, type NetworkPolicy } from "@aceswarm/shared/network-policy";
 import type { AcestreamClient } from "./acestream.ts";
+import { ActivityModes, DEFAULT_MODE_SETTINGS, type ModeSettings } from "./activity-modes.ts";
 import type { NetgwClient, TranscoderClient } from "./clients.ts";
 import type { KeptEngine } from "./engine-places.ts";
 import type { EngineManager } from "./engines.ts";
@@ -37,9 +38,9 @@ export interface OrchestratorDeps {
   store: StreamStore;
   wireguard: WireguardStore;
   policy: NetworkPolicyStore;
-  /** Settings changed from the UI, such as engine sharing. */
+  /** Settings changed from the UI, such as the mode. */
   settingsStore: SettingsStore;
-  /** The engines streams share, one per path, while engine sharing is on. */
+  /** The engines streams share, one per path: the ones nobody watches, in Normal. */
   shared: SharedEngines;
   /** Who watches which stream: pages that show it full screen, and players outside the page. */
   viewers: Viewers;
@@ -60,6 +61,10 @@ export interface OrchestratorDeps {
   standbyStartsMax?: number;
   /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
   thumbnailsOnly?: boolean;
+  /** What the admin set about the modes (see `ActivityModes`). */
+  modes?: ModeSettings;
+  /** How often the mode checks whether Hyperactive's time is up (5 s by default). */
+  modeCheckMs?: number;
   pathPollMs?: number;
   /** How long shutting down waits for each stream's step in progress (see `stop`). */
   stopWaitMs?: number;
@@ -107,6 +112,9 @@ export class Orchestrator {
   private readonly opens: SessionOpens;
   /** Checks a path that may not start streams with an engine of its own; undefined while it is off. */
   private readonly canary: PathCanary | undefined;
+  /** The mode, which decides the engines each stream gets. */
+  readonly modes: ActivityModes;
+  private modeTimer: NodeJS.Timeout | undefined;
 
   constructor(deps: OrchestratorDeps) {
     this.deps = deps;
@@ -114,6 +122,13 @@ export class Orchestrator {
     this.standbyStarts = new MoveSlots(deps.standbyStartsMax ?? 10);
     this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
     this.logger = deps.logger.child({ component: "orchestrator" });
+    this.modes = new ActivityModes({
+      store: deps.settingsStore,
+      viewers: deps.viewers,
+      settings: deps.modes ?? DEFAULT_MODE_SETTINGS,
+      metrics: deps.metrics.modes,
+      logger: deps.logger,
+    });
     this.network = new NetworkChanges({
       ...deps,
       logger: this.logger,
@@ -153,6 +168,16 @@ export class Orchestrator {
     if (settingsError !== null) {
       this.logger.error({ error: settingsError }, "settings unreadable; using the defaults until they are saved again");
     }
+    try {
+      await this.modes.start();
+    } catch (error) {
+      this.logger.error({ err: error }, "could not save the mode; it is checked again in a moment");
+    }
+    this.modeTimer = setInterval(() => {
+      void this.modes.check().catch((error: unknown) => {
+        this.logger.warn({ err: error }, "could not change the mode");
+      });
+    }, this.deps.modeCheckMs ?? 5000);
     await this.deps.wireguard.init();
     const policyError = await this.deps.policy.load();
     if (policyError !== null) {
@@ -202,6 +227,9 @@ export class Orchestrator {
     if (this.pathTimer !== undefined) {
       clearInterval(this.pathTimer);
     }
+    if (this.modeTimer !== undefined) {
+      clearInterval(this.modeTimer);
+    }
     const waitMs = this.deps.stopWaitMs ?? 2000;
     const tornDown = Promise.all(this.teardowns.values()).then(() => undefined);
     await Promise.all([
@@ -228,13 +256,8 @@ export class Orchestrator {
       gatewayReachable: this.gatewayReachable,
       pathStrategy: this.deps.settings.pathStrategy,
       wireguardOnly: this.deps.policy.get().wireguardOnly,
-      sharedEngines: {
-        enabled: this.deps.settingsStore.get().sharedEngines,
-        maxFailures: this.deps.shared.settings.maxFailures,
-        failureWindowSeconds: Math.round(this.deps.shared.settings.failureWindowMs / 1000),
-      },
+      mode: this.modes.view(),
       hotStandby: {
-        enabled: this.deps.settingsStore.get().hotStandby,
         maxPaths: this.standby.maxPaths,
         failoverSeconds: Math.round(this.standby.failoverAfterMs / 1000),
       },
@@ -256,9 +279,21 @@ export class Orchestrator {
     return this.deps.settingsStore.get();
   }
 
-  /** Changes settings (see `NetworkChanges.updateSettings`). */
+  /**
+   * Changes settings: the favourite path (see `NetworkChanges.updateFavouritePath`) and the mode
+   * (see `ActivityModes.request`). A mode the admin doesn't allow changes neither.
+   */
   async updateSettings(patch: Partial<Settings>): Promise<Settings> {
-    return this.network.updateSettings(patch);
+    if (patch.mode !== undefined) {
+      this.modes.checkAllowed(patch.mode);
+    }
+    if (patch.favouritePath !== undefined) {
+      await this.network.updateFavouritePath(patch.favouritePath);
+    }
+    if (patch.mode !== undefined) {
+      await this.modes.request(patch.mode);
+    }
+    return this.getSettings();
   }
 
   /** A player reported the stream it shows full screen (`null` once it closed). */
@@ -458,7 +493,8 @@ export class Orchestrator {
       return;
     }
     try {
-      await this.deps.shared.sweepIdle(this.deps.settingsStore.get().sharedEngines);
+      // Only Normal has streams on shared engines, so only then does a path's idle engine wait for one.
+      await this.deps.shared.sweepIdle(this.modes.mode === "normal");
       const tried = this.supervisors.values().every((supervisor) => supervisor.triedEngine);
       if (this.allSettled() && tried) {
         await this.deps.shared.sweepOrphans();
@@ -531,8 +567,8 @@ export class Orchestrator {
       opens: this.opens,
       canaryChecks: (path) => this.canary?.canCheck(path) === true,
       shared: this.deps.shared,
-      sharedEngines: () => this.deps.settingsStore.get().sharedEngines,
-      hotStandby: () => this.deps.settingsStore.get().hotStandby,
+      sharedEngines: () => !this.modes.runsInFull(stream.id),
+      hotStandby: () => this.modes.runsInFull(stream.id),
       favouritePath: () => this.deps.settingsStore.get().favouritePath,
       viewers: () => this.deps.viewers.count(stream.id),
     });

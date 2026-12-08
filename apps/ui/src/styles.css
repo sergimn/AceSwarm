@@ -528,7 +528,8 @@ a.button {
   max-width: 100%;
 }
 
-.segment[aria-pressed="true"] {
+.segment[aria-pressed="true"],
+.segment.on {
   border-color: var(--accent);
   color: var(--accent);
 }
@@ -575,6 +576,18 @@ a.button {
   transition:
     opacity 0.15s,
     visibility 0.15s;
+}
+
+/*
+ * Over the choices instead, for a setting at the bottom of a dialog. Its one button is narrow, so
+ * the tip takes the width its text needs, up to a limit, out to the left.
+ */
+.tip.above {
+  top: auto;
+  bottom: calc(100% + 8px);
+  left: auto;
+  width: max-content;
+  max-width: min(20rem, 80vw);
 }
 
 /*

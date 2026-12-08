@@ -4,11 +4,11 @@ import {
   addStream,
   compose,
   docker,
-  engineContainers,
   engineSaysConnected,
   gatewayAssignments,
   openNetwork,
   resetStack,
+  setMode,
   streamById,
   tryGatewayAssignments,
   waitForPlaying,
@@ -18,7 +18,10 @@ import { MESH, broadcasts, lastAnnounce, newestSegment, remoteWireguardProfile, 
 
 /**
  * Network paths: real engines on this runner play a broadcast from a second runner, directly or
- * through a WireGuard server on a third runner. See e2e/README.md for the setup.
+ * through a WireGuard server on a third runner. See e2e/README.md for the setup. It runs in Normal
+ * mode: the stream, which nobody watches, plays from its path's shared engine, without a standby.
+ * A hot standby on the VPN would keep it playing through the direct path's outage: the engines
+ * swap pieces over the engines' network.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -30,6 +33,7 @@ const run = { infohash: "", streamId: "" };
 test.beforeAll(async ({ request }) => {
   setDirectPathBlocked(false);
   await resetStack(request);
+  await setMode(request, "normal");
   run.infohash = (await broadcasts(1))[0]!.infohash;
 });
 
@@ -42,6 +46,7 @@ test("plays a broadcast from another runner on the direct path", async ({ reques
   run.streamId = stream.id;
   const playing = await waitForPlaying(request, stream.id);
   expect(playing.path).toBe("direct");
+  expect(playing.engine?.shared).toBe(true);
 
   // The gateway sees the broadcast runner as a peer ("ES" in GEOIP_STATIC) on the direct path, and
   // the engine announced from this runner's own mesh address.
@@ -80,10 +85,12 @@ test("moves the stream to the VPN when the direct path loses the broadcast", asy
   // The engine still says it is connected to the Internet: it asks large websites (Google,
   // Wikipedia, Amazon, Microsoft), which the direct path still reaches. Asked at once, before
   // recovery restarts it: the engine tries the websites at each call.
-  const [engine] = engineContainers(run.streamId);
+  const engine = (await streamById(request, run.streamId))?.engine?.name;
   expect(engine).toBeDefined();
   expect(engineSaysConnected(engine!)).toBe(true);
-  // Recovery restarts the session, then the engine, then moves the stream to another path.
+  // Recovery restarts the session, then the session again where an engine of its own would
+  // restart (the shared engine is replaced instead, as every stream on it fails), then moves the
+  // stream to the other path's shared engine.
   await expect
     .poll(async () => (await streamById(request, run.streamId))?.path, { timeout: 300_000, intervals: [2000] })
     .toBe(VPN_PATH);
@@ -105,9 +112,9 @@ test("moves the stream to the VPN when the direct path loses the broadcast", asy
 });
 
 test("blocks engines while the gateway has no path for them, then restores their VPN path", async ({ request }) => {
-  // The move started a new engine on the VPN before removing the old one.
-  await expect.poll(() => engineContainers(run.streamId).length, { timeout: 30_000 }).toBe(1);
-  const [engine] = engineContainers(run.streamId);
+  // The stream plays from the VPN's shared engine now.
+  const engine = (await waitForPlaying(request, run.streamId)).engine?.name;
+  expect(engine).toContain("shared");
   const ip = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", engine!).trim();
 
   // Freeze the controller, so it can't send the paths again, to see what the gateway does alone.

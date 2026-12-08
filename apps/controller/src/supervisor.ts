@@ -203,7 +203,7 @@ export class StreamSupervisor {
     return streamView(this.stream, this.deps.viewers?.() ?? 0, live);
   }
 
-  /** Streams on the same path share one engine. */
+  /** The stream shares its path's engine with the other streams there. */
   private get sharing(): boolean {
     return this.deps.shared !== undefined && this.deps.sharedEngines?.() === true;
   }

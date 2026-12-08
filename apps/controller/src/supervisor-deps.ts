@@ -31,9 +31,12 @@ export interface SupervisorDeps extends StreamEnginesDeps {
   opens?: SessionOpens;
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
   canaryChecks?: (path: string) => boolean;
-  /** Whether streams share one engine per path (the setting can change at any time). */
+  /**
+   * Whether the stream shares its path's engine with the other streams there, rather than have one
+   * of its own (the mode decides, see `ActivityModes.runsInFull`, and it can change at any time).
+   */
   sharedEngines?: () => boolean;
-  /** Whether streams keep hot standbys on the other paths (the setting can change at any time). */
+  /** Whether the stream keeps hot standbys on the other paths (the mode decides, as above). */
   hotStandby?: () => boolean;
   /** The favourite path, or null for none (the setting can change at any time). */
   favouritePath?: () => string | null;

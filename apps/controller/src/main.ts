@@ -96,6 +96,7 @@ const metrics: ControllerMetrics = new ControllerMetrics(
     viewers: () => orchestrator.viewers(),
     paths: () => orchestrator.pathViews(),
     sharedEngines: () => sharedEngines.view(),
+    mode: () => orchestrator.modes.mode,
     engines: () => engineResources.running(),
     runningSince: (stream) => orchestrator.runningSince(stream),
     enginePlaces: (engines, streams) => enginePlaces.resolve(engines, streams),
@@ -140,6 +141,10 @@ const orchestrator: Orchestrator = new Orchestrator({
     maxWaitMs: config.PATH_CANARY_MAX_WAIT_SECONDS * 1000,
   },
   thumbnailsOnly: config.LOW_CPU_PREVIEWS,
+  modes: {
+    hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
+    hyperactiveTimeoutMs: Math.round(config.HIPERACTIVE_TIMEOUT * 60_000),
+  },
   standby: {
     maxPaths: config.STANDBY_MAX_PATHS,
     failoverAfterMs: config.STANDBY_FAILOVER_SECONDS * 1000,
@@ -220,6 +225,9 @@ logger.info(
     port: config.PORT,
     strategy: config.PATH_STRATEGY,
     lowCpuPreviews: config.LOW_CPU_PREVIEWS,
+    mode: orchestrator.modes.mode,
+    hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
+    hyperactiveTimeoutMinutes: config.HIPERACTIVE_TIMEOUT,
     // Where the engines started from now on keep their stream cache.
     engineCache: config.ENGINE_CACHE_DIR === "" ? "memory" : config.ENGINE_CACHE_DIR,
   },

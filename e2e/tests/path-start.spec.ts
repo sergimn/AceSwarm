@@ -1,16 +1,17 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
-import type { PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types";
+import type { BulkAddResponse, PathView, Snapshot, StreamView } from "@aceswarm/shared/api-types";
 import {
   addStream,
   docker,
-  engineContainers,
   engineSaysConnected,
   metricValue,
   resetStack,
+  setMode,
   snapshot,
   streamById,
   waitForPlaying,
   waitForSteadyPlaying,
+  watchStream,
 } from "./helpers.ts";
 import {
   MESH,
@@ -29,7 +30,9 @@ import {
  * Its canary engine then can't load the content there either, so the path can't start streams,
  * until the lookup works again and the canary's next check opens a session. A stream that played
  * before still starts there meanwhile, from the transport file the controller kept of it, which
- * needs no lookup: so does a standby. See e2e/README.md.
+ * needs no lookup: so does a standby. It runs in Normal mode: the streams nobody watches play from
+ * their path's shared engine, without standbys, and the test watches a stream when it needs its
+ * standbys. See e2e/README.md.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -47,6 +50,8 @@ const run = {
   /** What the canary counted on the direct path before the block (earlier specs may have counted). */
   canary: { opened: 0, loadFailed: 0, opens: 0, loadFailures: 0 },
   recoveries: 0,
+  /** Stops watching the streams the test watches (see `watchStream`). */
+  watchers: [] as { stop: () => Promise<void> }[],
 };
 
 async function patchSettings(request: APIRequestContext, data: Record<string, string | boolean | null>): Promise<void> {
@@ -57,12 +62,16 @@ async function patchSettings(request: APIRequestContext, data: Record<string, st
 test.beforeAll(async ({ request }) => {
   setDirectLookupBlocked(false);
   await resetStack(request);
+  await setMode(request, "normal");
   run.broadcasts = await broadcasts(3);
 });
 
 test.afterAll(async ({ request }) => {
   setDirectLookupBlocked(false);
-  await patchSettings(request, { favouritePath: null, hotStandby: false });
+  for (const watcher of run.watchers.splice(0)) {
+    await watcher.stop();
+  }
+  await patchSettings(request, { favouritePath: null });
   // What is held against the direct path stays in the controller's memory through the next spec's
   // reset: a test that failed before the canary cleared it would have canaries start there.
   await expect
@@ -139,6 +148,11 @@ async function counted(request: APIRequestContext, name: string, labels: string)
   return metricValue(await response.text(), name, labels) ?? 0;
 }
 
+/** The engine a stream plays from, by name; undefined while it has none. */
+async function engineOf(request: APIRequestContext, streamId: string): Promise<string | undefined> {
+  return (await streamById(request, streamId))?.engine?.name;
+}
+
 /**
  * Whether the engine a stream plays from on this path says it is connected to the Internet, as the
  * controller exports it: 1 or 0, undefined before the engine first answered. The controller asks
@@ -149,10 +163,58 @@ async function engineConnected(
   streamId: string,
   path: string,
 ): Promise<number | undefined> {
+  const engine = await engineOf(request, streamId);
+  if (engine === undefined) {
+    return undefined;
+  }
   const response = await request.get("/metrics");
   expect(response.ok()).toBe(true);
-  const labels = `stream="${streamId}",engine="[^"]+",role="playing",path="${path}"`;
+  // A shared engine's series has no stream: it is the path's.
+  const labels = `(?=[^}]*engine="${engine}")(?=[^}]*path="${path}")`;
   return metricValue(await response.text(), "aceswarm_engine_connected", labels);
+}
+
+/**
+ * Adds a stream that someone watches from its start, so that it starts on an engine of its own
+ * with its standbys: it is added disabled, watched, then enabled. The watcher goes in
+ * `run.watchers`.
+ */
+async function addWatched(
+  request: APIRequestContext,
+  aceId: string,
+  name: string,
+): Promise<{ stream: StreamView; watcher: { stop: () => Promise<void> } }> {
+  const added = await request.post("/api/streams/bulk", { data: { text: aceId, enabled: false } });
+  expect(added.status(), await added.text()).toBe(200);
+  const { results } = (await added.json()) as BulkAddResponse;
+  const id = results[0]?.stream?.id;
+  expect(id, JSON.stringify(results)).toBeDefined();
+  const named = await request.patch(`/api/streams/${id!}`, { data: { name } });
+  expect(named.ok(), await named.text()).toBe(true);
+  const watcher = await watchStream(request, id!);
+  run.watchers.push(watcher);
+  await setEnabled(request, id!, true);
+  return { stream: (await streamById(request, id!))!, watcher };
+}
+
+/** Stops watching a stream, and waits until it plays from its path's shared engine again, without standbys. */
+async function stopWatching(
+  request: APIRequestContext,
+  id: string,
+  watcher: { stop: () => Promise<void> },
+): Promise<void> {
+  run.watchers.splice(run.watchers.indexOf(watcher), 1);
+  await watcher.stop();
+  // A minute after its last viewer left, it moves to the shared engine, and its standbys go.
+  await expect
+    .poll(
+      async () => {
+        const view = await streamById(request, id);
+        return `shared=${String(view?.engine?.shared)}; ${String(view?.standbys.length)} standbys`;
+      },
+      { timeout: 240_000, intervals: [2000] },
+    )
+    .toBe("shared=true; 0 standbys");
 }
 
 /**
@@ -266,10 +328,9 @@ test("a new stream cannot load its content on the direct path while its lookup i
     self: await lastAnnounce(added.infohash, MESH.self),
     wg: await lastAnnounce(added.infohash, MESH.wg),
   };
-  // Its standbys race its start.
-  await patchSettings(request, { hotStandby: true });
   setDirectLookupBlocked(true);
-  const stream = await addStream(request, added.contentId, "Added during the block");
+  // Watched from its start: it gets an engine of its own and hot standbys, which race its start.
+  const { stream, watcher } = await addWatched(request, added.contentId, "Added during the block");
   run.vpnId = stream.id;
   // It starts on the direct path, the favourite, where the engine gives up on each kind of id after
   // about 45 s: its session fails to open after about 90 s. Its standby on the VPN, where the lookup
@@ -312,10 +373,11 @@ test("a new stream cannot load its content on the direct path while its lookup i
   expect((await pathView(request, VPN_PATH))?.startHealth).toBe("ok");
   expect(await lastAnnounce(added.infohash, MESH.self)).toBe(announced.self);
 
-  // The tests that follow run without standbys.
-  await patchSettings(request, { hotStandby: false });
-  await expect.poll(async () => standbys(request, stream.id), { timeout: 60_000 }).toEqual([]);
-  await expect.poll(async () => standbys(request, run.playingId), { timeout: 60_000 }).toEqual([]);
+  // The tests that follow run without standbys: nobody watches it any more, so it moves to the
+  // VPN's shared engine. The other stream, which nobody watched, never had any.
+  await stopWatching(request, stream.id, watcher);
+  expect((await streamById(request, stream.id))?.path).toBe(VPN_PATH);
+  expect(await standbys(request, run.playingId)).toEqual([]);
   await expect
     .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })
     .toBe(true);
@@ -343,7 +405,7 @@ test("the engine on the direct path says it is not connected to the Internet dur
   await expect.poll(() => engineConnected(request, run.playingId, "direct"), { timeout: 120_000 }).toBe(0);
   await expect.poll(() => engineConnected(request, run.vpnId, VPN_PATH), { timeout: 120_000 }).toBe(1);
   // Asked at this moment: the engine tries the websites at each call.
-  const [engine] = engineContainers(run.playingId);
+  const engine = await engineOf(request, run.playingId);
   expect(engine).toBeDefined();
   const asked = Date.now();
   expect(engineSaysConnected(engine!)).toBe(false);
@@ -385,7 +447,7 @@ test("a canary engine can't load the VPN stream's content on the direct path eit
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);
 });
 
-test("the stream that played on the direct path starts there again on a new engine, from its kept transport file", async ({
+test("the stream that played on the direct path starts there again, from its kept transport file", async ({
   request,
 }) => {
   test.setTimeout(420_000);
@@ -397,7 +459,7 @@ test("the stream that played on the direct path starts there again on a new engi
   const timedBefore = await counted(request, "aceswarm_path_session_open_seconds_count", timed);
   // Turned off, it loses its engine; turned on, it gets a new one, which never had the content.
   await setEnabled(request, run.playingId, false);
-  await expect.poll(() => engineContainers(run.playingId), { timeout: 60_000 }).toEqual([]);
+  await expect.poll(() => engineOf(request, run.playingId), { timeout: 60_000 }).toBeUndefined();
   await setEnabled(request, run.playingId, true);
   const shown = await followUntilPlaying(request, run.playingId, 300_000);
   note(`the stream that played before the block, turned off and on:\n${timeline(shown)}`);
@@ -438,15 +500,17 @@ test("a standby of the stream on the VPN starts on the direct path, from that st
   const fromFile = await directOpens(request, "opened", "standby", "kept-file");
   // Without a favourite path for now: the stream has a file, so the direct path is no longer kept
   // from it, and as the favourite it would move to its standby there once that is stable.
-  await patchSettings(request, { favouritePath: null, hotStandby: true });
+  await patchSettings(request, { favouritePath: null });
+  // Watched, it moves to an engine of its own on the VPN, and gets its standby.
+  const watcher = await watchStream(request, run.vpnId);
+  run.watchers.push(watcher);
   await expect
     .poll(async () => (await standbys(request, run.vpnId)).join(", "), { timeout: 300_000, intervals: [2000] })
     .toBe("direct hot");
   expect(await directOpens(request, "opened", "standby", "kept-file")).toBeGreaterThan(fromFile);
   expect((await pathView(request, "direct"))?.startHealth).toBe("known-only");
 
-  await patchSettings(request, { hotStandby: false });
-  await expect.poll(async () => standbys(request, run.vpnId), { timeout: 60_000 }).toEqual([]);
+  await stopWatching(request, run.vpnId, watcher);
   await patchSettings(request, { favouritePath: "direct" });
   // The streams play on where they were.
   expect((await waitForSteadyPlaying(request, run.vpnId)).path).toBe(VPN_PATH);

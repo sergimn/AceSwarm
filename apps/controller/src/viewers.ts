@@ -50,6 +50,8 @@ export class Viewers {
   private readonly newId: () => string;
   /** New at every start, so that a key says nothing outside this run. */
   private readonly salt = randomBytes(16);
+  /** When each stream last lost a viewer (see `watchedWithin`). */
+  private readonly lastLeft = new Map<string, number>();
 
   constructor(options: ViewersOptions) {
     this.pingMs = options.pingMs;
@@ -98,6 +100,19 @@ export class Viewers {
         this.remove(id);
       }
     }
+    this.lastLeft.delete(stream);
+  }
+
+  /**
+   * Whether someone watches the stream, or did until less than `ms` ago: a viewer who goes back to
+   * the grid and opens it again, or flips between streams, still counts as watching it meanwhile.
+   */
+  watchedWithin(stream: string, ms: number): boolean {
+    if (this.count(stream) > 0) {
+      return true;
+    }
+    const left = this.lastLeft.get(stream);
+    return left !== undefined && this.now() - left < ms;
   }
 
   /** Number of viewers watching the stream. */
@@ -144,7 +159,11 @@ export class Viewers {
   }
 
   private remove(id: string): void {
-    const key = this.viewers.get(id)?.key;
+    const viewer = this.viewers.get(id);
+    if (viewer !== undefined) {
+      this.lastLeft.set(viewer.stream, this.now());
+    }
+    const key = viewer?.key;
     this.viewers.delete(id);
     if (key !== undefined && this.external.get(key) === id) {
       this.external.delete(key);

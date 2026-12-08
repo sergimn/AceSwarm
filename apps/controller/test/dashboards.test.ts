@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { ACTIVITY_MODES } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import { Registry } from "@prometheus-io/client";
 import { expect, test } from "vitest";
@@ -107,6 +108,30 @@ test("the overview's row on how fast streams start only asks for metrics the con
     "aceswarm_stream_start_seconds",
   ]);
   expect([...asked].filter((metric) => !exported.has(metric))).toEqual([]);
+});
+
+test("the overview's Viewers row shows the mode and why it changed, from what the controller exports", () => {
+  const exported = controllerMetrics();
+  const { panels } = dashboard("aceswarm.json");
+  const row = panels.findIndex(({ title }) => title === "Viewers");
+  const next = panels.findIndex((panel, index) => index > row && panel.panels !== undefined);
+  const ofRow = panels.slice(row + 1, next);
+  const mode = ofRow.find(({ title }) => title === "Mode");
+  const changes = ofRow.find(({ title }) => title === "Mode changes in range");
+  expect(mode?.targets?.[0]?.expr).toMatch(/aceswarm_mode\{/);
+  expect(changes?.targets?.[0]?.expr).toMatch(/sum by \(from, to, reason\) \(increase\(aceswarm_mode_changes_total\[/);
+  // Every mode has a name of its own on the timeline.
+  const named = Object.values(mode?.fieldConfig?.defaults.mappings?.[0]?.options ?? {}).map(({ text }) =>
+    text.toLowerCase(),
+  );
+  expect(named.toSorted((one, other) => one.localeCompare(other))).toEqual(
+    [...ACTIVITY_MODES].toSorted((one, other) => one.localeCompare(other)),
+  );
+  for (const name of ACTIVITY_MODES) {
+    expect(mode?.targets?.[0]?.expr).toContain(`aceswarm_mode{mode="${name}"}`);
+  }
+  const asked = [mode, changes].flatMap((panel) => panel?.targets?.[0]?.expr.match(/aceswarm_[a-z_]+/g) ?? []);
+  expect(asked.filter((name) => !exported.has(name))).toEqual([]);
 });
 
 test("the overview's starts won by a standby count the controller's starts by path and why the standby could", () => {

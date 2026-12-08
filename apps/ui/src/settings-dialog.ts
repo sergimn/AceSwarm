@@ -1,7 +1,7 @@
-import type { HotStandbyView, Settings, Snapshot } from "@aceswarm/shared/api-types";
+import type { Settings, Snapshot } from "@aceswarm/shared/api-types";
 import { api } from "./api.ts";
-import { dialogShell, errorMessage, h, setText, switchSetting, toast, type SwitchSetting } from "./dom.ts";
-import { favouritePathHint, sharedEnginesHint } from "./hints.ts";
+import { dialogShell, errorMessage, h, setText, toast } from "./dom.ts";
+import { favouritePathHint, hyperactiveHint } from "./hints.ts";
 import type { Navigator } from "./navigation.ts";
 import { favouriteOptions, type FavouriteOption } from "./paths.ts";
 import { effectivePreviewMode, THUMBNAILS_ONLY_TIP, type PreviewMode } from "./preview-mode.ts";
@@ -13,68 +13,99 @@ const TILE_PREVIEWS_HINT = [
   "which is lighter for a TV or a phone. Each browser keeps its own choice.",
 ].join(" ");
 
-function hotStandbyHint(view: HotStandbyView | undefined, sharing: boolean): string {
-  if (view?.enabled !== true) {
-    return "Off: a failing stream starts a new engine on another path, which can take a minute to find peers.";
-  }
-  const paths = view.maxPaths === 0 ? "every other network path" : `up to ${String(view.maxPaths)} other paths`;
-  const engines = sharing ? "a session on that path's engine" : "an engine of its own there";
-  return [
-    `On: every stream also pulls its video through ${paths}, with ${engines}, so it moves there within`,
-    `seconds when its path fails (after ${String(view.failoverSeconds)} s without video). It costs that much`,
-    "more download, and memory for each engine.",
-  ].join(" ");
-}
+const HYPERACTIVE_NOT_ALLOWED_TIP =
+  "Hyperactive mode is turned off on this server (ALLOW_HYPERACTIVE_MODE in its .env).";
 
-/** An on/off switch for one of the settings, with a hint that follows the snapshot. */
-class SettingSwitch {
+/** What a snapshot says about the mode. */
+type ModeSnapshot = Pick<Snapshot, "mode" | "hotStandby">;
+
+/**
+ * The "Hyperactive mode" setting, at the bottom: a button that turns it on. Nobody turns it off
+ * here: AceSwarm goes back to Normal by itself. Pressed while it is on, it asks for it again. While
+ * the admin doesn't allow it, the button is greyed out, and stays focusable so that a remote
+ * reaches it and shows why.
+ */
+class HyperactiveSetting {
   readonly element: HTMLElement;
-  private readonly control: SwitchSetting;
-  private readonly save: (on: boolean) => Promise<boolean>;
-  private readonly saved: (on: boolean) => string;
+  private readonly button: HTMLButtonElement;
+  private readonly hint: HTMLElement;
+  private readonly tip: HTMLElement;
+  private last: ModeSnapshot | undefined;
   private saving = false;
 
-  constructor(
-    id: string,
-    label: string,
-    hint: string,
-    save: (on: boolean) => Promise<boolean>,
-    saved: (on: boolean) => string,
-  ) {
-    this.save = save;
-    this.saved = saved;
-    this.control = switchSetting(id, label, hint);
-    this.element = this.control.element;
-    this.control.button.addEventListener("click", () => {
-      void this.toggle();
+  constructor() {
+    this.hint = h("p", {
+      className: "muted small",
+      text: hyperactiveHint(undefined, undefined),
+      attrs: { id: "hyperactive-hint" },
     });
+    this.tip = h("span", {
+      className: "tip above",
+      text: HYPERACTIVE_NOT_ALLOWED_TIP,
+      attrs: { id: "hyperactive-tip", role: "tooltip", hidden: true },
+    });
+    // Its name says what it is for, then what pressing it does: "Hyperactive mode Turn on".
+    this.button = h("button", {
+      className: "segment",
+      text: "Turn on",
+      attrs: {
+        type: "button",
+        id: "hyperactive-button",
+        "aria-labelledby": "hyperactive-label hyperactive-button",
+        "aria-describedby": "hyperactive-hint",
+      },
+    });
+    this.button.addEventListener("click", () => {
+      void this.turnOn();
+    });
+    this.element = h("div", { className: "setting" }, [
+      h("div", { className: "setting-text" }, [
+        h("span", { className: "row-title", text: "Hyperactive mode", attrs: { id: "hyperactive-label" } }),
+        this.hint,
+      ]),
+      // The tip comes right after the button: the styles show it while the mouse is on that or a remote focuses it.
+      h("div", { className: "segments" }, [this.button, this.tip]),
+    ]);
   }
 
-  render(on: boolean, hint: string): void {
+  render(snapshot: ModeSnapshot): void {
+    this.last = snapshot;
     if (this.saving) {
       return;
     }
-    this.control.show(on);
-    setText(this.control.hint, hint);
+    const { mode, hyperactiveAllowed } = snapshot.mode;
+    const on = mode === "hyperactive";
+    setText(this.button, on ? "On" : "Turn on");
+    this.button.classList.toggle("on", on);
+    setText(this.hint, hyperactiveHint(mode, snapshot.hotStandby));
+    this.tip.hidden = hyperactiveAllowed;
+    if (hyperactiveAllowed) {
+      this.button.removeAttribute("aria-disabled");
+      this.button.setAttribute("aria-describedby", "hyperactive-hint");
+    } else {
+      this.button.setAttribute("aria-disabled", "true");
+      this.button.setAttribute("aria-describedby", "hyperactive-tip hyperactive-hint");
+    }
   }
 
-  private async toggle(): Promise<void> {
-    if (this.saving) {
+  private async turnOn(): Promise<void> {
+    if (this.saving || this.last?.mode.hyperactiveAllowed === false) {
       return;
     }
-    const { button } = this.control;
-    const wanted = button.getAttribute("aria-checked") !== "true";
     this.saving = true;
-    button.setAttribute("aria-busy", "true");
+    this.button.setAttribute("aria-busy", "true");
     try {
-      const on = await this.save(wanted);
-      this.control.show(on);
-      toast(this.saved(on));
+      const saved = await saveSetting("mode", "hyperactive");
+      toast("Hyperactive mode is on");
+      this.saving = false;
+      if (this.last !== undefined) {
+        this.render({ ...this.last, mode: { ...this.last.mode, mode: saved } });
+      }
     } catch (error) {
       toast(errorMessage(error), "error");
     } finally {
       this.saving = false;
-      button.removeAttribute("aria-busy");
+      this.button.removeAttribute("aria-busy");
     }
   }
 }
@@ -85,10 +116,7 @@ async function saveSetting<K extends keyof Settings>(key: K, value: Settings[K])
 }
 
 /** What a snapshot says about the favourite path and the paths to choose from. */
-type FavouriteSnapshot = Pick<
-  Snapshot,
-  "paths" | "wireguardOnly" | "gatewayReachable" | "favouritePath" | "hotStandby"
->;
+type FavouriteSnapshot = Pick<Snapshot, "paths" | "wireguardOnly" | "gatewayReachable" | "favouritePath" | "mode">;
 
 /** A choice's button: its label, and in brackets why no stream can move to its path now. */
 function favouriteLabel(option: FavouriteOption): string {
@@ -115,7 +143,7 @@ class FavouritePathSetting {
   constructor() {
     this.hint = h("p", {
       className: "muted small",
-      text: favouritePathHint(undefined, 0, false).text,
+      text: favouritePathHint(undefined, 0, "normal").text,
       attrs: { id: "favourite-path-hint" },
     });
     this.choices = h("div", {
@@ -140,7 +168,7 @@ class FavouritePathSetting {
     const options = favouriteOptions(snapshot);
     this.show(options);
     const chosen = options.find((option) => option.selected);
-    const hint = favouritePathHint(chosen, snapshot.favouritePath.stableSeconds, snapshot.hotStandby.enabled);
+    const hint = favouritePathHint(chosen, snapshot.favouritePath.stableSeconds, snapshot.mode.mode);
     setText(this.hint, hint.text);
     this.hint.classList.toggle("caution", hint.caution);
   }
@@ -210,8 +238,8 @@ class FavouritePathSetting {
 
 /**
  * The Settings at the bottom of the rail: how the tiles show their previews, which only this
- * browser keeps, and the engine sharing, hot standby and favourite path settings, which the
- * controller keeps for every screen.
+ * browser keeps, and the favourite path and Hyperactive mode, which the controller keeps for every
+ * screen.
  */
 export class SettingsDialog {
   private readonly navigator: Navigator;
@@ -219,9 +247,8 @@ export class SettingsDialog {
   private readonly previewButtons: Record<PreviewMode, HTMLButtonElement>;
   /** Says why Live video is greyed out, under it, while the admin allows thumbnails only. */
   private readonly thumbnailsOnlyTip: HTMLElement;
-  private readonly sharedEngines: SettingSwitch;
-  private readonly hotStandby: SettingSwitch;
   private readonly favouritePath = new FavouritePathSetting();
+  private readonly hyperactive = new HyperactiveSetting();
   /** This browser's choice. */
   private previewChoice: PreviewMode;
   /** The admin allows thumbnails only, as the last snapshot said. */
@@ -256,20 +283,6 @@ export class SettingsDialog {
       attrs: { id: "thumbnails-only-tip", role: "tooltip", hidden: true },
     });
     this.renderPreviews();
-    this.sharedEngines = new SettingSwitch(
-      "shared-engines",
-      "One engine per path",
-      sharedEnginesHint(undefined),
-      async (on) => saveSetting("sharedEngines", on),
-      (on) => (on ? "Streams move to one engine per path" : "Streams move to engines of their own"),
-    );
-    this.hotStandby = new SettingSwitch(
-      "hot-standby",
-      "Hot standby on other paths",
-      hotStandbyHint(undefined, false),
-      async (on) => saveSetting("hotStandby", on),
-      (on) => (on ? "Streams start standbys on the other paths" : "Streams remove their standbys"),
-    );
     // Laid out like the switches below it: its label and hint on the left, its choices on the right.
     const previewText = h("div", { className: "setting-text" }, [
       h("span", { className: "row-title", text: "Tile previews", attrs: { id: "tile-previews-label" } }),
@@ -286,9 +299,8 @@ export class SettingsDialog {
     );
     shell.body.append(
       h("div", { className: "setting" }, [previewText, previewChoices]),
-      this.sharedEngines.element,
-      this.hotStandby.element,
       this.favouritePath.element,
+      this.hyperactive.element,
     );
   }
 
@@ -312,12 +324,8 @@ export class SettingsDialog {
       this.thumbnailsOnly = snapshot.tilePreviews.thumbnailsOnly;
       this.renderPreviews();
     }
-    this.sharedEngines.render(snapshot.sharedEngines.enabled, sharedEnginesHint(snapshot.sharedEngines));
-    this.hotStandby.render(
-      snapshot.hotStandby.enabled,
-      hotStandbyHint(snapshot.hotStandby, snapshot.sharedEngines.enabled),
-    );
     this.favouritePath.render(snapshot);
+    this.hyperactive.render(snapshot);
   }
 
   /** Presses what the tiles show, and greys out Live video while the admin allows thumbnails only. */

@@ -9,6 +9,7 @@ import {
   engineContainers,
   openApp,
   resetStack,
+  setMode,
   sharedEngineContainers,
   snapshot,
   stackEngines,
@@ -63,7 +64,7 @@ test.beforeAll(async ({ request }) => {
 });
 
 test.afterAll(async ({ request }) => {
-  await request.patch("/api/settings", { data: { sharedEngines: false, hotStandby: false } });
+  await request.patch("/api/settings", { data: { mode: "hyperactive" } });
   await request.delete(`/api/wireguard/${PROFILE}`);
 });
 
@@ -260,8 +261,7 @@ test("a controller restart doesn't interrupt a stream that has a hot standby, an
   request,
   baseURL,
 }) => {
-  const settings = await request.patch("/api/settings", { data: { hotStandby: true } });
-  expect(settings.ok(), await settings.text()).toBe(true);
+  // Hyperactive mode (resetStack): the stream gets a standby once there is another path.
   const profile = await request.post("/api/wireguard", {
     data: { name: PROFILE, config: await remoteWireguardProfile() },
   });
@@ -296,16 +296,14 @@ test("a controller restart doesn't interrupt a stream that has a hot standby, an
   expect(engines).not.toContain(standby);
 
   // The next case starts from one engine and one path.
-  const off = await request.patch("/api/settings", { data: { hotStandby: false } });
-  expect(off.ok(), await off.text()).toBe(true);
   const removed = await request.delete(`/api/wireguard/${PROFILE}`);
   expect(removed.ok(), await removed.text()).toBe(true);
   await expect.poll(() => engineContainers(run.ownId), { timeout: 60_000 }).toEqual([playsFrom]);
 });
 
 test("a controller restart doesn't interrupt a stream on a shared engine", async ({ request, baseURL }) => {
-  const settings = await request.patch("/api/settings", { data: { sharedEngines: true } });
-  expect(settings.ok(), await settings.text()).toBe(true);
+  // Normal mode: the streams nobody watches share their path's engine.
+  await setMode(request, "normal");
   const stream = await addStream(request, bc[1]!.infohash, "Restart shared");
   await waitForPlaying(request, stream.id);
   // Every stream moves to the path's shared engine.
