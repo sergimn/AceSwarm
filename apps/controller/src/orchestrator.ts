@@ -74,8 +74,8 @@ export interface OrchestratorDeps {
 }
 
 /**
- * How long a player's playlist request waits for the stream's last run to go (see `wakeForPlayer`):
- * within the 15 s the request then gets from the transcoder, and before a player gives up.
+ * How long a player's playlist request waits for the stream's last run to go (see `wakeForPlayer`),
+ * before it is passed on to the transcoder: short enough that a player still waits for its answer.
  */
 const TEARDOWN_WAIT_MS = 10_000;
 
@@ -97,6 +97,8 @@ export class Orchestrator {
   private readonly startedAt = new Map<string, number>();
   /** Set once every stored stream has a supervisor; until then the list of engine paths is incomplete. */
   private launched = false;
+  /** Set once `stop` began: a wake-up then starts no stream, as the process is going. */
+  private stopping = false;
   /** Changes to the settings, the network policy and the WireGuard profiles. */
   private readonly network: NetworkChanges;
   /**
@@ -183,11 +185,6 @@ export class Orchestrator {
     } catch (error) {
       this.logger.error({ err: error }, "could not save the mode; it is checked again in a moment");
     }
-    this.modeTimer = setInterval(() => {
-      void this.modes.check().catch((error: unknown) => {
-        this.logger.warn({ err: error }, "could not change the mode");
-      });
-    }, this.deps.modeCheckMs ?? 5000);
     await this.deps.wireguard.init();
     const policyError = await this.deps.policy.load();
     if (policyError !== null) {
@@ -226,6 +223,13 @@ export class Orchestrator {
       }
     }
     this.launched = true;
+    // Only now, so that AceSwarm doesn't fall asleep between choosing the engines to keep and
+    // launching the streams that keep them.
+    this.modeTimer = setInterval(() => {
+      void this.modes.check().catch((error: unknown) => {
+        this.logger.warn({ err: error }, "could not change the mode");
+      });
+    }, this.deps.modeCheckMs ?? 5000);
   }
 
   /**
@@ -235,6 +239,7 @@ export class Orchestrator {
    * that hasn't stopped after 10 seconds. What a teardown leaves, the next start removes.
    */
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.pathTimer !== undefined) {
       clearInterval(this.pathTimer);
     }
@@ -611,11 +616,11 @@ export class Orchestrator {
   }
 
   /**
-   * Starts supervising the stream, unless AceSwarm is asleep (then it starts once it wakes up) or a
-   * supervisor has it already.
+   * Starts supervising the stream, unless AceSwarm is asleep (then it starts once it wakes up), a
+   * supervisor has it already, or the controller is stopping.
    */
   private launch(stream: StreamConfig): void {
-    if (this.asleep || this.supervisors.has(stream.id)) {
+    if (this.asleep || this.supervisors.has(stream.id) || this.stopping) {
       return;
     }
     const supervisor = new StreamSupervisor(stream, {

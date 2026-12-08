@@ -55,6 +55,11 @@ class App {
   });
   /** Covers the whole window while AceSwarm is asleep. */
   private readonly asleep = new AsleepScreen(() => {
+    // In what is open under the screen, if anything is (a dialog, the player), else on the grid.
+    if (this.navigator.depth > 0) {
+      this.navigator.focusFirst();
+      return;
+    }
     (this.grid.firstTile() ?? element("[data-action=add]")).focus();
   });
   private readonly summary = element("#summary");

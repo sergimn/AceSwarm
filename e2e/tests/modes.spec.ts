@@ -429,6 +429,8 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   const watching = await watchStream(request, run.watched);
   try {
     await waitForPlaying(request, run.watched, 240_000);
+    // The other plays too, so that its run is quick to go when AceSwarm falls asleep again.
+    await waitForPlaying(request, run.bystander, 240_000);
   } finally {
     await watching.stop();
   }
@@ -438,15 +440,16 @@ test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes 
   // that asks for a stream's playlist wakes it up. It gets the playlist, with the waiting picture
   // until the stream plays.
   await expect.poll(() => modeNow(request), { timeout: 150_000, intervals: [1000] }).toBe("asleep");
+  expect(engineContainers(run.bystander)).toEqual([]);
   const playlist = await request.get(`/hls/${run.bystander}/external/index.m3u8`, {
     headers: { "user-agent": "VLC/3.0.20 LibVLC/3.0.20" },
   });
   expect(playlist.ok()).toBe(true);
   expect(await playlist.text()).toContain("#EXTM3U");
   expect(await modeNow(request)).toBe("normal");
-  // The player counts as a viewer of its stream (for 30 s after its last request), and the engines
-  // start again.
+  // The player counts as a viewer of its stream (for 30 s after its last request), which starts
+  // again in full: on an engine of its own, where it shared before.
   expect((await stream(request, run.bystander)).viewers).toBe(1);
   expect(modeChanges(await metrics(request), "asleep", "normal", "external-player")).toBe(1);
-  await expect.poll(() => stackEngines().length, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect.poll(() => engineContainers(run.bystander).length, { timeout: 60_000 }).toBeGreaterThan(0);
 });
