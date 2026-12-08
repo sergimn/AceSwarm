@@ -4,9 +4,18 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const SHIM = fileURLToPath(new URL("../../../engine/arm64-shim.py", import.meta.url));
+
+/**
+ * How long a test of this file may take. Each test starts python3 and waits for it (the first one
+ * also pays for loading it from a cold disk), and on a very slow CI runner (a unit test step that
+ * took 185 s instead of 16 s) the first one took more than the 5 seconds vitest gives a test, though
+ * the shim did nothing wrong.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
 
 /** Loads the shim as a module, runs the Python snippet in it, and returns the JSON the snippet prints. */
 function runShim(snippet: string): unknown {

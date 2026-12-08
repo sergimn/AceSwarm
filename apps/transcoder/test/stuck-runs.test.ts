@@ -2,11 +2,20 @@ import type { ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Generation } from "../src/generation.ts";
 import { MEMORY_SETTLES_MS, processMemory, StuckRuns, type MemoryReader, type Stuck } from "../src/stuck-runs.ts";
 
 const MB = 1024 * 1024;
+
+/**
+ * How long a test of this file may take. The tests make real files and change their times, up to
+ * about 370 file system calls in one, and on a very slow CI runner (a unit test step that took 185 s
+ * instead of 16 s) one of them took more than the 5 seconds vitest gives a test, though `StuckRuns`
+ * did nothing wrong. Six tests make 250 calls or more, so the limit is for the whole file.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
 
 /** A run of ffmpeg writing to `directory`, with a process of that pid; `original`: it also writes the broadcast's own video. */
 function run(directory: string, pid?: number, mode: "copy" | "transcode" = "copy", original = false): Generation {
