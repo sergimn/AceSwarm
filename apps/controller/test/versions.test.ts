@@ -1,6 +1,6 @@
 import type { ServiceVersion } from "@aceswarm/shared/api-types";
 import { HttpError } from "@aceswarm/shared/http";
-import { createLogger } from "@aceswarm/shared/logger";
+import { createLogger, type Logger } from "@aceswarm/shared/logger";
 import { Registry } from "@prometheus-io/client";
 import { describe, expect, it } from "vitest";
 import type { ContainerDetails, ContainerSummary } from "../src/docker.ts";
@@ -12,7 +12,34 @@ interface FakeEngine {
   env?: string[] | null;
 }
 
-function setUp(engines: FakeEngine[], answers: Record<string, string | Error>, registry?: Registry) {
+type Answer = string | Error | { version: string; commit: string };
+
+interface Line {
+  level: "info" | "warn";
+  fields: Record<string, unknown>;
+  msg: string;
+}
+
+/** A logger that keeps the lines at info and warn. */
+function recordingLogger(lines: Line[]): Logger {
+  const logger = {
+    child: () => logger,
+    debug: () => undefined,
+    info: (fields: Record<string, unknown>, msg: string) => {
+      lines.push({ level: "info", fields, msg });
+    },
+    warn: (fields: Record<string, unknown>, msg: string) => {
+      lines.push({ level: "warn", fields, msg });
+    },
+  };
+  return logger as unknown as Logger;
+}
+
+function setUp(
+  engines: FakeEngine[],
+  answers: Record<string, Answer>,
+  options: { registry?: Registry; logger?: Logger; own?: { version: string; commit: string } } = {},
+) {
   const inspected: string[] = [];
   const docker = {
     listContainers: (labels: Record<string, string>): Promise<ContainerSummary[]> => {
@@ -31,21 +58,26 @@ function setUp(engines: FakeEngine[], answers: Record<string, string | Error>, r
   };
   const fetchVersion = (url: string): Promise<ServiceVersion> => {
     const answer = answers[url] ?? new Error("no answer");
-    return answer instanceof Error
-      ? Promise.reject(answer)
-      : Promise.resolve({ service: url, version: answer, commit: "" });
+    if (answer instanceof Error) {
+      return Promise.reject(answer);
+    }
+    return Promise.resolve(
+      typeof answer === "string"
+        ? { service: url, version: answer, commit: "" }
+        : { service: url, version: answer.version, commit: answer.commit },
+    );
   };
   const check = new VersionCheck({
-    own: { version: "1.2.0", commit: "abc123" },
+    own: options.own ?? { version: "1.2.0", commit: "abc123" },
     services: [
       { service: "transcoder", url: "http://transcoder" },
       { service: "netgw", url: "http://netgw" },
     ],
     docker,
     stack: "aceswarm",
-    logger: createLogger("test", "silent"),
+    logger: options.logger ?? createLogger("test", "silent"),
     fetchVersion,
-    ...(registry !== undefined && { registry }),
+    ...(options.registry !== undefined && { registry: options.registry }),
   });
   return { check, inspected, engines, answers };
 }
@@ -57,52 +89,55 @@ describe("VersionCheck", () => {
       version: "1.2.0",
       commit: "abc123",
       services: [
-        { service: "controller", version: "1.2.0" },
-        { service: "transcoder", version: null },
-        { service: "netgw", version: null },
+        { service: "controller", version: "1.2.0", commit: "abc123" },
+        { service: "transcoder", version: null, commit: "" },
+        { service: "netgw", version: null, commit: "" },
       ],
       engines: [],
     });
   });
 
-  it("collects each service's version and the running engines by version", async () => {
+  it("collects each service's version and the running engines by version and commit", async () => {
     const { check } = setUp(
       [
-        { id: "a", env: ["PATH=/bin", "ACESWARM_VERSION=1.2.0"] },
-        { id: "b", env: ["ACESWARM_VERSION=1.1.0"] },
-        { id: "c", env: ["ACESWARM_VERSION=1.1.0"] },
+        { id: "a", env: ["PATH=/bin", "ACESWARM_VERSION=1.2.0", "ACESWARM_COMMIT=abc123"] },
+        { id: "b", env: ["ACESWARM_VERSION=1.1.0", "ACESWARM_COMMIT=def456"] },
+        { id: "c", env: ["ACESWARM_VERSION=1.1.0", "ACESWARM_COMMIT=def456"] },
         { id: "d", env: null },
         { id: "e", state: "exited", env: ["ACESWARM_VERSION=1.0.0"] },
       ],
-      { "http://transcoder": "1.2.0", "http://netgw": "1.1.0" },
+      { "http://transcoder": { version: "1.2.0", commit: "abc123" }, "http://netgw": "1.1.0" },
     );
     await check.check();
     expect(check.view().services).toEqual([
-      { service: "controller", version: "1.2.0" },
-      { service: "transcoder", version: "1.2.0" },
-      { service: "netgw", version: "1.1.0" },
+      { service: "controller", version: "1.2.0", commit: "abc123" },
+      { service: "transcoder", version: "1.2.0", commit: "abc123" },
+      { service: "netgw", version: "1.1.0", commit: "" },
     ]);
     expect(check.view().engines).toEqual([
-      { version: "1.1.0", count: 2 },
-      { version: "1.2.0", count: 1 },
-      { version: "unknown", count: 1 },
+      { version: "1.1.0", commit: "def456", count: 2 },
+      { version: "1.2.0", commit: "abc123", count: 1 },
+      { version: "unknown", commit: "", count: 1 },
     ]);
   });
 
-  it("exports the running engines by the version of their image", async () => {
+  it("exports the running engines by the version and commit of their image", async () => {
     const registry = new Registry();
     const { check } = setUp(
       [
-        { id: "a", env: ["ACESWARM_VERSION=1.2.0"] },
+        { id: "a", env: ["ACESWARM_VERSION=1.2.0", "ACESWARM_COMMIT=abc123"] },
         { id: "b", env: ["ACESWARM_VERSION=1.1.0"] },
         { id: "c", env: ["ACESWARM_VERSION=1.1.0"] },
       ],
       {},
-      registry,
+      { registry },
     );
     await check.check();
     const lines = (await registry.metrics()).split("\n").filter((line) => line.startsWith("aceswarm_engine_images{"));
-    expect(lines).toEqual(['aceswarm_engine_images{version="1.1.0"} 2', 'aceswarm_engine_images{version="1.2.0"} 1']);
+    expect(lines).toEqual([
+      'aceswarm_engine_images{version="1.1.0",commit=""} 2',
+      'aceswarm_engine_images{version="1.2.0",commit="abc123"} 1',
+    ]);
   });
 
   it("keeps a service's last answer while it doesn't answer, and says unknown for one without /version", async () => {
@@ -112,8 +147,8 @@ describe("VersionCheck", () => {
     answers["http://netgw"] = new HttpError("not found", "http://netgw/version", 404);
     await check.check();
     expect(check.view().services.slice(1)).toEqual([
-      { service: "transcoder", version: "1.2.0" },
-      { service: "netgw", version: "unknown" },
+      { service: "transcoder", version: "1.2.0", commit: "" },
+      { service: "netgw", version: "unknown", commit: "" },
     ]);
   });
 
@@ -125,6 +160,72 @@ describe("VersionCheck", () => {
     expect(inspected).toEqual(["a", "b"]);
     engines.shift();
     await check.check();
-    expect(check.view().engines).toEqual([{ version: "1.2.0", count: 1 }]);
+    expect(check.view().engines).toEqual([{ version: "1.2.0", commit: "", count: 1 }]);
+  });
+
+  it("starts no check while the last one still runs", async () => {
+    let listed = 0;
+    const { promise: gate, resolve: release } = Promise.withResolvers<undefined>();
+    const { check } = setUp([], {});
+    // A Docker API that answers only once the gate opens.
+    Object.assign(check, {
+      findEngines: async () => {
+        listed += 1;
+        await gate;
+      },
+    });
+    const first = check.check();
+    await check.check();
+    release(undefined);
+    await first;
+    await check.check();
+    expect(listed).toBe(2);
+  });
+
+  it("warns once when the services differ, and only logs the engines of another version as info", async () => {
+    const lines: Line[] = [];
+    const { check, answers, engines } = setUp(
+      [
+        { id: "a", env: ["ACESWARM_VERSION=1.1.0"] },
+        { id: "b", env: ["ACESWARM_VERSION=1.1.0"] },
+      ],
+      { "http://transcoder": "1.2.0", "http://netgw": "1.1.0" },
+      { logger: recordingLogger(lines) },
+    );
+    await check.check();
+    // One old engine goes: the same versions still differ, so nothing new is logged.
+    engines.shift();
+    await check.check();
+    expect(lines).toEqual([
+      expect.objectContaining({ level: "warn", fields: { version: "1.2.0", others: "netgw 1.1.0" } }),
+      expect.objectContaining({ level: "info", fields: { version: "1.2.0", others: "1.1.0" } }),
+    ]);
+    lines.length = 0;
+    answers["http://netgw"] = "1.2.0";
+    engines.shift();
+    await check.check();
+    expect(lines.map(({ level, msg }) => [level, msg])).toEqual([
+      ["info", "every service runs this version"],
+      ["info", "every engine runs this version"],
+    ]);
+  });
+
+  it("tells two builds of main apart by their commit", async () => {
+    const lines: Line[] = [];
+    const { check } = setUp(
+      [],
+      {
+        "http://transcoder": { version: "edge", commit: "0123456789" },
+        "http://netgw": { version: "edge", commit: "fedcba9876" },
+      },
+      { logger: recordingLogger(lines), own: { version: "edge", commit: "0123456789" } },
+    );
+    await check.check();
+    expect(lines).toEqual([
+      expect.objectContaining({
+        level: "warn",
+        fields: { version: "edge (0123456)", others: "netgw edge (fedcba9)" },
+      }),
+    ]);
   });
 });

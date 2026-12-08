@@ -7,6 +7,7 @@
     "./ace-id": "./src/ace-id.ts",
     "./ace-id-list": "./src/ace-id-list.ts",
     "./api-types": "./src/api-types.ts",
+    "./builds": "./src/builds.ts",
     "./env": "./src/env.ts",
     "./http": "./src/http.ts",
     "./iptv": "./src/iptv.ts",

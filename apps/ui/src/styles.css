@@ -232,7 +232,7 @@ a {
   margin: 0 0 4px;
 }
 
-/* The services run different versions (see versions.ts). */
+/* The services run different versions, or the page is from before an update (see versions.ts). */
 .version[data-mismatch="true"] {
   color: var(--amber);
 }
@@ -246,8 +246,14 @@ a {
   font-size: 0.85em;
 }
 
-.version-warning[hidden] {
-  display: none;
+/* Empty while there is nothing to warn about, but still in the page for screen readers. */
+.version-warning:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
 /* Grid and tiles ---------------------------------------------------------------------------- */

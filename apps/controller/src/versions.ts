@@ -1,7 +1,7 @@
 import type { ServiceVersion, VersionedService, VersionsView } from "@aceswarm/shared/api-types";
 import { HttpError, requestJson } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
-import type { BuildInfo } from "@aceswarm/shared/version";
+import { buildLabel, sameBuild, type BuildInfo } from "@aceswarm/shared/version";
 import { Gauge, type Registry } from "@prometheus-io/client";
 import type { DockerClient } from "./docker.ts";
 import { ROLE_LABEL, STACK_LABEL } from "./engines.ts";
@@ -34,10 +34,14 @@ export class VersionCheck {
   private readonly logger: Logger;
   private readonly fetchVersion: (url: string) => Promise<ServiceVersion>;
   /** Each service's last answer; a service that doesn't answer now keeps it (it may restart). */
-  private readonly services = new Map<VersionedService, string>();
-  /** The version of each running engine, by container id: an engine's image never changes. */
-  private engines = new Map<string, string>();
-  private lastReport = "";
+  private readonly services = new Map<VersionedService, BuildInfo>();
+  /** The build of each running engine, by container id: an engine's image never changes. */
+  private engines = new Map<string, BuildInfo>();
+  /** What the log last said about the services, and about the engines. */
+  private lastServices = "";
+  private lastEngines = "";
+  /** One check at a time: with a slow Docker API, an older check could finish last. */
+  private busy = false;
   private timer: NodeJS.Timeout | undefined;
 
   constructor(options: VersionCheckOptions) {
@@ -55,12 +59,12 @@ export class VersionCheck {
       help:
         "Running engines by the AceSwarm version of their image (unknown: an image from before versions); " +
         "an engine keeps its image until it is replaced",
-      labelNames: ["version"],
+      labelNames: ["version", "commit"],
       registers: [options.registry],
-      collect(this: Gauge<"version">) {
+      collect(this: Gauge<"version" | "commit">) {
         this.reset();
-        for (const { version, count } of view().engines) {
-          this.set({ version }, count);
+        for (const { version, commit, count } of view().engines) {
+          this.set({ version, commit }, count);
         }
       },
     });
@@ -78,44 +82,62 @@ export class VersionCheck {
     this.timer = undefined;
   }
 
-  /** Asks every part once. Never throws: a part that can't be asked keeps what it said last. */
+  /**
+   * Asks every part once, unless the last check still runs. Never throws: a part that can't be
+   * asked keeps what it said last.
+   */
   async check(): Promise<void> {
-    await Promise.all(this.options.services.map(async ({ service, url }) => this.askService(service, url)));
-    try {
-      await this.findEngines();
-    } catch (error) {
-      this.logger.debug({ err: error }, "could not list the engines' versions");
+    if (this.busy) {
+      return;
     }
-    this.report();
+    this.busy = true;
+    try {
+      await Promise.all(this.options.services.map(async ({ service, url }) => this.askService(service, url)));
+      try {
+        await this.findEngines();
+      } catch (error) {
+        this.logger.debug({ err: error }, "could not list the engines' versions");
+      }
+      this.report();
+    } finally {
+      this.busy = false;
+    }
   }
 
   view(): VersionsView {
     const { own } = this.options;
-    const counts = new Map<string, number>();
-    for (const version of this.engines.values()) {
-      counts.set(version, (counts.get(version) ?? 0) + 1);
+    const counts = new Map<string, VersionsView["engines"][number]>();
+    for (const { version, commit } of this.engines.values()) {
+      const key = `${version} ${commit}`;
+      const entry = counts.get(key) ?? { version, commit, count: 0 };
+      entry.count += 1;
+      counts.set(key, entry);
     }
     return {
       version: own.version,
       commit: own.commit,
       services: [
-        { service: "controller", version: own.version },
-        ...this.options.services.map(({ service }) => ({ service, version: this.services.get(service) ?? null })),
+        { service: "controller", version: own.version, commit: own.commit },
+        ...this.options.services.map(({ service }) => {
+          const build = this.services.get(service);
+          return { service, version: build?.version ?? null, commit: build?.commit ?? "" };
+        }),
       ],
-      engines: [...counts]
-        .map(([version, count]) => ({ version, count }))
-        .toSorted((a, b) => a.version.localeCompare(b.version)),
+      engines: counts
+        .values()
+        .toArray()
+        .toSorted((a, b) => a.version.localeCompare(b.version) || a.commit.localeCompare(b.commit)),
     };
   }
 
   private async askService(service: VersionedService, url: string): Promise<void> {
     try {
       const answer = await this.fetchVersion(url);
-      this.services.set(service, answer.version);
+      this.services.set(service, { version: answer.version, commit: answer.commit });
     } catch (error) {
       if (error instanceof HttpError && error.status === 404) {
         // A service from before versions has no /version.
-        this.services.set(service, "unknown");
+        this.services.set(service, { version: "unknown", commit: "" });
         return;
       }
       this.logger.debug({ err: error, service }, "could not ask a service for its version");
@@ -125,7 +147,7 @@ export class VersionCheck {
   private async findEngines(): Promise<void> {
     const { docker, stack } = this.options;
     const containers = await docker.listContainers({ [STACK_LABEL]: stack, [ROLE_LABEL]: "engine" });
-    const found = new Map<string, string>();
+    const found = new Map<string, BuildInfo>();
     for (const container of containers) {
       if (container.State !== "running") {
         continue;
@@ -137,34 +159,54 @@ export class VersionCheck {
       }
       const details = await docker.inspectContainer(container.Id);
       if (details !== undefined) {
-        found.set(container.Id, envValue(details.Config.Env ?? [], "ACESWARM_VERSION") ?? "unknown");
+        const env = details.Config.Env ?? [];
+        found.set(container.Id, {
+          version: envValue(env, "ACESWARM_VERSION") ?? "unknown",
+          commit: envValue(env, "ACESWARM_COMMIT") ?? "",
+        });
       }
     }
     this.engines = found;
   }
 
-  /** Logs when the parts that run another version than the controller change. */
+  /**
+   * Logs when the services that run another build than the controller change, as a warning: they
+   * are only known to work with parts of the same version. Engines of another build are expected
+   * for a while after an update, so they are logged when their builds change, and only as info.
+   */
   private report(): void {
+    const { own } = this.options;
     const view = this.view();
     const services = view.services
-      .filter((entry) => entry.version !== null && entry.version !== view.version)
-      .map((entry) => `${entry.service} ${entry.version ?? ""}`);
-    const engines = view.engines
-      .filter((entry) => entry.version !== view.version)
-      .map((entry) => `${String(entry.count)} engines ${entry.version}`);
-    const report = [...services, ...engines].join(", ");
-    if (report === this.lastReport) {
+      .filter((entry) => entry.version !== null && !sameBuild(own, { version: entry.version, commit: entry.commit }))
+      .map((entry) => `${entry.service} ${buildLabel({ version: entry.version ?? "", commit: entry.commit })}`)
+      .join(", ");
+    if (services !== this.lastServices) {
+      this.lastServices = services;
+      if (services === "") {
+        this.logger.info({ version: buildLabel(own) }, "every service runs this version");
+      } else {
+        this.logger.warn(
+          { version: buildLabel(own), others: services },
+          "services run another version: only parts of the same version are known to work together",
+        );
+      }
+    }
+    const engines = [
+      ...new Set(view.engines.filter((entry) => !sameBuild(own, entry)).map((entry) => buildLabel(entry))),
+    ].join(", ");
+    if (engines === this.lastEngines) {
       return;
     }
-    this.lastReport = report;
-    if (report === "") {
-      this.logger.info({ version: view.version }, "every part of AceSwarm runs this version");
-      return;
+    this.lastEngines = engines;
+    if (engines === "") {
+      this.logger.info({ version: buildLabel(own) }, "every engine runs this version");
+    } else {
+      this.logger.info(
+        { version: buildLabel(own), others: engines },
+        "engines of another version run: each moves to the current engine image when its stream restarts",
+      );
     }
-    this.logger.warn(
-      { version: view.version, others: report },
-      "parts of AceSwarm run another version: only parts of the same version are known to work together",
-    );
   }
 }
 

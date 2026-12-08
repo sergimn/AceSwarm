@@ -524,16 +524,19 @@ export type VersionedService = "controller" | "transcoder" | "netgw";
  * to work with parts of the same version.
  */
 export interface VersionsView {
-  /** The controller's version, which the page it serves has too. */
+  /** The controller's version. A page loaded from an older controller still runs its own. */
   version: string;
   /** The commit the controller was built from; empty when unknown. */
   commit: string;
-  /** Each service's version; null while it hasn't answered since the controller started. */
-  services: { service: VersionedService; version: string | null }[];
   /**
-   * The engines that run, by the version of their image: `unknown` for an image from before
-   * versions. An engine keeps its image until its stream restarts, so after an update some run the
-   * old version for a while.
+   * Each service's version and commit (empty when unknown): `unknown` for a service from before
+   * versions, null while it hasn't answered since the controller started.
    */
-  engines: { version: string; count: number }[];
+  services: { service: VersionedService; version: string | null; commit: string }[];
+  /**
+   * The engines that run, by the version and commit of their image: `unknown` for an image from
+   * before versions. An engine keeps its image until its stream restarts, so after an update some
+   * run the old version for a while.
+   */
+  engines: { version: string; commit: string; count: number }[];
 }

@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { ACTIVITY_MODES } from "@aceswarm/shared/api-types";
-import type { Logger } from "@aceswarm/shared/logger";
+import { createLogger, type Logger } from "@aceswarm/shared/logger";
+import { createService } from "@aceswarm/shared/service";
 import { Registry } from "@prometheus-io/client";
 import { expect, test } from "vitest";
 import { EngineRuns } from "../src/engine-runs.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
+import { VersionCheck } from "../src/versions.ts";
 
 interface Panel {
   id: number;
@@ -335,4 +337,22 @@ test("the overview counts the runs of engines that ended from the controller's h
   // By reason, per hour and over the range: count, average and median.
   expect(asked).toHaveLength(4);
   expect(asked.filter((query) => !/by \((?:kind, )?reason(?:, le)?\)/.test(query))).toEqual([]);
+});
+
+test("the overview's AceSwarm versions only asks for metrics every service and the version check export", async () => {
+  const service = createService({ name: "controller", logger: createLogger("test", "silent") });
+  new VersionCheck({
+    own: { version: "dev", commit: "" },
+    services: [],
+    docker: { listContainers: () => Promise.resolve([]), inspectContainer: () => Promise.resolve(undefined) },
+    stack: "aceswarm",
+    logger: createLogger("test", "silent"),
+    registry: service.registry,
+  });
+  const exported = new Set(service.registry.getMetricsAsArray().map(({ name }) => name));
+  const panel = dashboard("aceswarm.json").panels.find(({ title }) => title === "AceSwarm versions");
+  const asked = (panel?.targets ?? []).flatMap(({ expr }) => expr.match(/aceswarm_[a-z_]+/g) ?? []);
+  expect(new Set(asked)).toEqual(new Set(["aceswarm_build_info", "aceswarm_engine_images"]));
+  expect(asked.filter((metric) => !exported.has(metric))).toEqual([]);
+  await service.app.close();
 });

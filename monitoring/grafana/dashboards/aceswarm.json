@@ -3033,7 +3033,7 @@
     },
     {
       "type": "table",
-      "title": "Engine versions",
+      "title": "Acestream engine versions",
       "id": 79,
       "datasource": {
         "type": "prometheus",
@@ -3087,119 +3087,6 @@
       },
       "options": {
         "showHeader": true
-      }
-    },
-    {
-      "type": "table",
-      "title": "AceSwarm versions",
-      "id": 96,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engines line counts the running engines by the AceSwarm version of their image (aceswarm_engine_images): an engine keeps its image until it is replaced, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. A part from before versions has no line, or says unknown.",
-      "gridPos": {
-        "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 212
-      },
-      "targets": [
-        {
-          "expr": "sum by (service, version, commit) (aceswarm_build_info or label_replace(aceswarm_engine_images, \"service\", \"engines\", \"\", \"\"))",
-          "range": false,
-          "instant": true,
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          },
-          "format": "table"
-        }
-      ],
-      "transformations": [
-        {
-          "id": "organize",
-          "options": {
-            "excludeByName": {
-              "Time": true
-            },
-            "indexByName": {
-              "service": 0,
-              "version": 1,
-              "commit": 2,
-              "Value": 3
-            },
-            "renameByName": {
-              "service": "Part",
-              "version": "Version",
-              "commit": "Commit",
-              "Value": "How many"
-            }
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "decimals": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Part"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 110
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Version"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Commit"
-            },
-            "properties": [
-              {
-                "id": "mappings",
-                "value": [
-                  {
-                    "type": "regex",
-                    "options": {
-                      "pattern": "^([0-9a-f]{7})[0-9a-f]*$",
-                      "result": {
-                        "text": "$1"
-                      }
-                    }
-                  }
-                ]
-              }
-            ]
-          }
-        ]
-      },
-      "options": {
-        "showHeader": true,
-        "sortBy": [
-          {
-            "displayName": "Part",
-            "desc": false
-          }
-        ]
       }
     },
     {
@@ -3398,6 +3285,119 @@
           {
             "displayName": "When",
             "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "type": "table",
+      "title": "AceSwarm versions",
+      "id": 96,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engines lines count the running engines by the AceSwarm version and commit of their image (aceswarm_engine_images): an engine keeps its image until it is replaced, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. A part from before versions has no line, or says unknown.",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "sum by (service, version, commit) (aceswarm_build_info or label_replace(aceswarm_engine_images, \"service\", \"engines\", \"\", \"\"))",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "service": 0,
+              "version": 1,
+              "commit": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "service": "Part",
+              "version": "Version",
+              "commit": "Commit",
+              "Value": "How many"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Part"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Version"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Commit"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^([0-9a-f]{7})[0-9a-f]*$",
+                      "result": {
+                        "text": "$1"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Part",
+            "desc": false
           }
         ]
       }

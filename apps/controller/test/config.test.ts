@@ -246,4 +246,12 @@ describe("defaultEngineImage", () => {
     expect(defaultEngineImage("edge")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
     expect(defaultEngineImage("dev")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
   });
+
+  it("is the engine of the version the config's environment names, unless ENGINE_IMAGE is set", () => {
+    expect(loadConfig({ ACESWARM_VERSION: "1.2.0" }).ENGINE_IMAGE).toBe("ghcr.io/sergimn/aceswarm-engine:1.2.0");
+    expect(loadConfig({}).ENGINE_IMAGE).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
+    expect(loadConfig({ ACESWARM_VERSION: "1.2.0", ENGINE_IMAGE: "example/engine:1" }).ENGINE_IMAGE).toBe(
+      "example/engine:1",
+    );
+  });
 });

@@ -87,7 +87,11 @@ groups:
       - alert: AceSwarmVersionMismatch
         # Only the services: engines keep their image until they are replaced, so after an update some run the
         # old version for a while, which the page shows. The 10 minutes let an update replace every service.
-        expr: count(count by (version) (aceswarm_build_info)) > 1
+        # By commit too, which tells two builds of main apart (a release's services share one), and a service
+        # that answers scrapes without aceswarm_build_info is from before versions.
+        expr: >-
+          count(count by (version, commit) (aceswarm_build_info)) > 1
+          or count(up{job="aceswarm"} == 1) > count(aceswarm_build_info)
         for: 10m
         labels:
           severity: warning

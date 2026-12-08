@@ -6,7 +6,7 @@ import { z } from "zod";
  * The engine image of the controller's own version, which compose.yaml also names: a release's
  * engine, or main's newest (`edge`) for any other build.
  */
-export function defaultEngineImage(version = buildInfo().version): string {
+export function defaultEngineImage(version: string): string {
   const tag = isReleaseVersion(version) ? version : "edge";
   return `ghcr.io/sergimn/aceswarm-engine:${tag}`;
 }
@@ -83,7 +83,8 @@ const schema = z
     UI_DIR: z.string().default(new URL("../public", import.meta.url).pathname),
     DOCKER_HOST: dockerHost,
     STACK_NAME: stackName,
-    ENGINE_IMAGE: z.string().default(defaultEngineImage()),
+    // Unset, the engine of the controller's own version: see loadConfig.
+    ENGINE_IMAGE: z.string(),
     ENGINE_NETWORK: z.string().default("aceswarm_engines"),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),
@@ -267,7 +268,9 @@ function withAliases(env: Record<string, string | undefined>): Record<string, st
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  return parseEnv(schema, withAliases(env));
+  const set = withAliases(env);
+  set["ENGINE_IMAGE"] ??= defaultEngineImage(buildInfo(env).version);
+  return parseEnv(schema, set);
 }
 
 const cleanupSchema = z.object({ DOCKER_HOST: dockerHost, STACK_NAME: stackName });
