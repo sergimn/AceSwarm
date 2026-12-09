@@ -403,6 +403,13 @@ describe("the transcoder's playlists", () => {
   test("players outside the page go on through a wall clock that is set back", async () => {
     // The playlists for players outside the page keep time by a clock that never goes back.
     let steady = 1_000_000_000;
+    // The pipeline tells the segments of one of its looks by the wall clock's millisecond, and reads
+    // the steady clock once for them (see `PipelineManager.segmentsTo`). Both are the test's here,
+    // and move together as time does: a wall clock that ran by itself would sometimes give two
+    // looks the same millisecond (on a fast machine, or with the pipeline's own timer looking in
+    // between), and the second would get the reading of the first, seconds of the test's time ago.
+    const start = Date.now();
+    let clockSkew = 0;
     const own = createService({ name: "test", logger });
     const sources = fakeSources();
     const clocked = new PipelineManager(own, settings, logger, fakeFfmpeg, undefined, {
@@ -411,9 +418,11 @@ describe("the transcoder's playlists", () => {
     });
     const at = async (seconds: number): Promise<string[]> => {
       steady = 1_000_000_000 + seconds * 1000;
+      vi.setSystemTime(start + seconds * 1000 + clockSkew);
       return listed((await clocked.externalPlaylist("stream1")) ?? "");
     };
     try {
+      vi.useFakeTimers({ toFake: ["Date"] });
       await clocked.prepareSlate(fakeSlate);
       await clocked.start("stream1", "http://e1/play", false);
       sources.opened[0]?.layout(layoutOf(256));
@@ -425,12 +434,12 @@ describe("the transcoder's playlists", () => {
       await writeSegments(4);
       expect((await at(6.5)).slice(-2)).toEqual(["|", "../g1/full/seg_000003.ts"]);
       // The wall clock is set back an hour, and the stream goes on in its own time.
-      const wall = Date.now();
-      vi.spyOn(Date, "now").mockReturnValue(wall - 3_600_000);
+      clockSkew = -3_600_000;
+      vi.setSystemTime(start + 6500 + clockSkew);
       await writeSegments(5);
       expect((await at(8.5)).at(-1)).toBe("../g1/full/seg_000004.ts");
     } finally {
-      vi.restoreAllMocks();
+      vi.useRealTimers();
       await clocked.stopAll();
       await own.app.close();
     }
