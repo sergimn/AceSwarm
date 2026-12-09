@@ -101,6 +101,32 @@ describe("viewers", () => {
     tracker.report("cccccccc", "s1", "Chrome");
     expect(tracker.list().map(({ viewer }) => viewer)).toEqual(["aaaaaaaa", "cccccccc"]);
   });
+
+  test("says when someone last watched any stream: now while someone does, else when the last one left", () => {
+    const { tracker, clock } = viewers();
+    expect(tracker.lastWatched()).toBeUndefined();
+    tracker.report("aaaaaaaa", "s1", "Chrome");
+    tracker.report("bbbbbbbb", "s2", "Chrome");
+    clock.now += 10_000;
+    expect(tracker.lastWatched()).toBe(clock.now);
+    tracker.report("aaaaaaaa", null, "Chrome");
+    expect(tracker.lastWatched()).toBe(clock.now);
+    // The other goes quiet: it counts until its report is 150 s old, and left when it is forgotten.
+    clock.now += 140_000;
+    expect(tracker.lastWatched()).toBe(clock.now);
+    clock.now += 1000;
+    const forgotten = clock.now;
+    expect(tracker.lastWatched()).toBe(forgotten);
+    clock.now += 60_000;
+    expect(tracker.lastWatched()).toBe(forgotten);
+    // A stream that goes away takes its viewers with it.
+    tracker.report("cccccccc", "s3", "Chrome");
+    clock.now += 1000;
+    tracker.forgetStream("s3");
+    expect(tracker.lastWatched()).toBe(clock.now);
+    clock.now += 1000;
+    expect(tracker.lastWatched()).toBe(clock.now - 1000);
+  });
 });
 
 describe("players outside the page", () => {

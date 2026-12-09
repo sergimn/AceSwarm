@@ -635,7 +635,8 @@ a.button {
   bottom: calc(100% + 8px);
   left: auto;
   width: max-content;
-  max-width: min(20rem, calc(100vw - 3rem));
+  /* The window less the dialog's margin, border and padding on both sides. */
+  max-width: min(20rem, calc(100vw - 74px));
 }
 
 .segments.at-end {

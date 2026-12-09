@@ -1,0 +1,190 @@
+/* The screen that covers the whole window while Ace Swarm is asleep (see asleep-screen.ts). */
+/* Fixed to the edges, as a modal dialog is: the window as it is now, without a phone's toolbars or a scroll bar. */
+.asleep {
+  inset: 0;
+  width: auto;
+  max-width: none;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  overflow: auto;
+  padding: 0;
+  border: none;
+  background: radial-gradient(ellipse at 50% 30%, #18233a 0%, var(--bg) 70%);
+  color: var(--text);
+}
+
+.asleep::backdrop {
+  background: var(--bg);
+}
+
+.asleep[open] {
+  display: grid;
+  place-items: center;
+}
+
+.asleep-content {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+  max-width: 34rem;
+  padding: 24px;
+  text-align: center;
+}
+
+.asleep-content h1 {
+  margin: 0;
+  font-size: 1.6em;
+}
+
+.asleep-content p {
+  margin: 0;
+}
+
+.wake-button {
+  min-width: 10em;
+  margin-top: 6px;
+  font-size: 1.15em;
+}
+
+.asleep-problem {
+  color: var(--red);
+}
+
+.asleep-problem:empty {
+  display: none;
+}
+
+.asleep-art {
+  width: min(26rem, 80vw);
+  height: auto;
+  overflow: visible;
+}
+
+.asleep-art .star {
+  fill: #fff;
+  animation: twinkle 3.5s ease-in-out infinite;
+}
+
+.asleep-art .moon {
+  fill: #f2d98c;
+}
+
+.asleep-art .wood {
+  fill: #6b4a33;
+}
+
+.asleep-art .mattress {
+  fill: #e6edf3;
+}
+
+.asleep-art .pillow {
+  fill: #fff;
+}
+
+.asleep-art .face {
+  fill: #e8b98e;
+}
+
+.asleep-art .hair {
+  fill: #5a3d2b;
+}
+
+.asleep-art .eye {
+  fill: none;
+  stroke: #3a2a20;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.asleep-art .cap {
+  fill: var(--accent);
+}
+
+.asleep-art .bobble {
+  fill: #fff;
+}
+
+.asleep-art .blanket {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+  animation: breathe 4.5s ease-in-out infinite;
+}
+
+.asleep-art .cover {
+  fill: var(--purple);
+}
+
+.asleep-art .fold {
+  fill: none;
+  stroke: rgb(255 255 255 / 45%);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.asleep-art .z {
+  fill: var(--muted);
+  font-size: 18px;
+  font-weight: 700;
+  opacity: 0;
+  animation: drift 4.2s ease-out infinite;
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  50% {
+    transform: scaleY(1.07);
+  }
+}
+
+@keyframes drift {
+  0% {
+    transform: translate(0, 0) scale(0.6);
+    opacity: 0;
+  }
+
+  20% {
+    opacity: 0.9;
+  }
+
+  100% {
+    transform: translate(34px, -62px) scale(1.3);
+    opacity: 0;
+  }
+}
+
+@keyframes twinkle {
+  0%,
+  100% {
+    opacity: 0.9;
+  }
+
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* Still, for those who ask for less motion: the Zs stand above the pillow. */
+@media (prefers-reduced-motion: reduce) {
+  .asleep-art .star,
+  .asleep-art .blanket,
+  .asleep-art .z {
+    animation: none;
+  }
+
+  .asleep-art .z {
+    opacity: 0.8;
+  }
+
+  .asleep-art .z:nth-of-type(2) {
+    transform: translate(14px, -22px);
+  }
+
+  .asleep-art .z:nth-of-type(3) {
+    transform: translate(28px, -44px) scale(1.2);
+  }
+}

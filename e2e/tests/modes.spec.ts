@@ -10,10 +10,12 @@ import {
   setMode,
   sharedEngineContainers,
   snapshot,
+  stackEngines,
   stackUp,
   streamById,
   waitForPlaying,
   waitForSteadyPlaying,
+  watchStream,
 } from "./helpers.ts";
 import { broadcasts, setBroadcastBlocked, setDirectPathBlocked, type Broadcast } from "./mesh.ts";
 
@@ -22,8 +24,9 @@ import { broadcasts, setBroadcastBlocked, setDirectPathBlocked, type Broadcast }
  * failing stream leaves it alone, and a stream someone opens moves to an engine of its own, and
  * back a minute after they leave. Hyperactive mode, turned on in the Settings dialog, gives every
  * stream an engine of its own. ALLOW_HYPERACTIVE_MODE=false turns it off and keeps it off, and
- * HIPERACTIVE_TIMEOUT ends it by itself. The other stream keeps its picture throughout. See
- * e2e/README.md.
+ * HIPERACTIVE_TIMEOUT ends it by itself. The other stream keeps its picture throughout. Then
+ * NORMAL_TIMEOUT puts AceSwarm to sleep: every engine goes, the page shows the sleeping screen,
+ * and its Wake up button or a player outside the page wakes it up. See e2e/README.md.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -375,4 +378,79 @@ test("Hyperactive mode ends by itself after HIPERACTIVE_TIMEOUT, and the streams
   await expect
     .poll(() => [...engineContainers(run.watched), ...engineContainers(run.bystander)], { timeout: 120_000 })
     .toEqual([]);
+});
+
+/** The mode, as the snapshot says. */
+async function modeNow(request: APIRequestContext): Promise<ActivityMode> {
+  return (await snapshot(request)).mode.mode;
+}
+
+test("with NORMAL_TIMEOUT, AceSwarm falls asleep once nobody watches, and wakes up from the page or for a player outside it", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(600_000);
+  // Half a minute with nobody watching, counted from the controller's start, which comes after this.
+  const started = Date.now();
+  await stackUp({ NORMAL_TIMEOUT: "0.5" });
+  await controllerIsUp(request);
+  await expect.poll(() => modeNow(request), { timeout: 120_000, intervals: [1000] }).toBe("asleep");
+  expect(Date.now() - started).toBeGreaterThanOrEqual(29_000);
+  // Every engine goes, the shared one too, and the streams stay enabled, stopped.
+  await expect.poll(() => stackEngines(), { timeout: 120_000, intervals: [2000] }).toEqual([]);
+  for (const id of [run.watched, run.bystander]) {
+    expect(await stream(request, id)).toMatchObject({ enabled: true, state: "stopped", engine: null });
+  }
+  expect(modeChanges(await metrics(request), "normal", "asleep", "timeout")).toBe(1);
+
+  // The playlist of every stream for IPTV apps doesn't wake it up, and the API can't put it to sleep.
+  expect((await request.get("/iptv.m3u8")).ok()).toBe(true);
+  expect((await request.patch("/api/settings", { data: { mode: "asleep" } })).status()).toBe(400);
+  expect(await modeNow(request)).toBe("asleep");
+
+  // The page shows only the sleeping screen, with its one button, which has the focus.
+  await openApp(page);
+  const screen = page.getByRole("dialog", { name: "Ace Swarm is asleep" });
+  await expect(screen).toBeVisible();
+  await expect(screen).toContainText("may take 2–3 minutes to show images");
+  const wake = screen.getByRole("button", { name: "Wake up" });
+  await expect(wake).toBeFocused();
+  await expect(screen.getByRole("button")).toHaveCount(1);
+  // Back and the arrows don't take it away.
+  for (const key of ["Escape", "Backspace", "ArrowLeft", "ArrowDown"]) {
+    await page.keyboard.press(key);
+    await expect(screen).toBeVisible();
+    await expect(wake).toBeFocused();
+  }
+  // Someone watches as soon as it is awake, which keeps it so.
+  await page.keyboard.press("Enter");
+  await expect(screen).toBeHidden({ timeout: 15_000 });
+  expect(await modeNow(request)).toBe("normal");
+  const watching = await watchStream(request, run.watched);
+  try {
+    await waitForPlaying(request, run.watched, 240_000);
+    // The other plays too, so that its run is quick to go when AceSwarm falls asleep again, from
+    // the shared engine, as nobody watches it.
+    await waitForPlaying(request, run.bystander, 240_000);
+    expect((await stream(request, run.bystander)).engine?.shared).toBe(true);
+  } finally {
+    await watching.stop();
+  }
+  expect(modeChanges(await metrics(request), "asleep", "normal", "asked")).toBe(1);
+
+  // Nobody watches: half a minute after the viewer left it sleeps again, and a player outside the page
+  // that asks for a stream's playlist wakes it up. It gets the playlist, with the waiting picture
+  // until the stream plays.
+  await expect.poll(() => modeNow(request), { timeout: 150_000, intervals: [1000] }).toBe("asleep");
+  const playlist = await request.get(`/hls/${run.bystander}/external/index.m3u8`, {
+    headers: { "user-agent": "VLC/3.0.20 LibVLC/3.0.20" },
+  });
+  expect(playlist.ok()).toBe(true);
+  expect(await playlist.text()).toContain("#EXTM3U");
+  expect(await modeNow(request)).toBe("normal");
+  // The player counts as a viewer of its stream (for 30 s after its last request), which starts
+  // again in full: on an engine of its own, where it shared before.
+  expect((await stream(request, run.bystander)).viewers).toBe(1);
+  expect(modeChanges(await metrics(request), "asleep", "normal", "external-player")).toBe(1);
+  await expect.poll(() => engineContainers(run.bystander).length, { timeout: 60_000 }).toBeGreaterThan(0);
 });

@@ -273,11 +273,19 @@ export interface TilePreviewsView {
  *   path that pulls the broadcast too, ready to take over within seconds. It goes back to `normal`
  *   once nobody asked for it for a while (HIPERACTIVE_TIMEOUT).
  * - `normal`: a stream someone watches runs as in `hyperactive`; the streams nobody watches share
- *   one engine per network path and have no standby, which needs much less memory and download.
+ *   one engine per network path and have no standby, which needs much less memory and download. It
+ *   goes to `asleep` once nobody watched any stream for a while (NORMAL_TIMEOUT).
+ * - `asleep`: no engine runs, and no stream can be watched. Asking for `normal` wakes it up, and so
+ *   does a player outside the page that asks for a stream's playlist.
  */
-export type ActivityMode = "hyperactive" | "normal";
+export type ActivityMode = "hyperactive" | "normal" | "asleep";
 
-export const ACTIVITY_MODES: readonly ActivityMode[] = ["hyperactive", "normal"];
+export const ACTIVITY_MODES: readonly ActivityMode[] = ["hyperactive", "normal", "asleep"];
+
+/** The modes `PATCH /api/settings` can ask for: AceSwarm only falls asleep by itself. */
+export type RequestableMode = Exclude<ActivityMode, "asleep">;
+
+export const REQUESTABLE_MODES: readonly RequestableMode[] = ["hyperactive", "normal"];
 
 /** The mode AceSwarm is in (see `ActivityMode`), and whether the UI may ask for Hyperactive. */
 export interface ModeView {
@@ -298,6 +306,12 @@ export interface Settings {
    * null for none. See `FavouritePathView`.
    */
   favouritePath: string | null;
+}
+
+/** What `PATCH /api/settings` changes: `normal` or `hyperactive` also wake AceSwarm up. */
+export interface SettingsPatch {
+  mode?: RequestableMode;
+  favouritePath?: string | null;
 }
 
 /**

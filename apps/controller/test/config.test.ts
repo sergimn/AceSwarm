@@ -248,6 +248,23 @@ describe("Hyperactive mode", () => {
   });
 });
 
+describe("Asleep", () => {
+  it("comes after 20 minutes with nobody watching by default, also when compose.yaml passes it empty", () => {
+    expect(loadConfig({}).NORMAL_TIMEOUT).toBe(20);
+    expect(loadConfig({ NORMAL_TIMEOUT: "" }).NORMAL_TIMEOUT).toBe(20);
+    expect(loadConfig({ NORMAL_TIMEOUT: " " }).NORMAL_TIMEOUT).toBe(20);
+  });
+
+  it("takes minutes, fractions of one, and 0 for never", () => {
+    expect(loadConfig({ NORMAL_TIMEOUT: "45" }).NORMAL_TIMEOUT).toBe(45);
+    expect(loadConfig({ NORMAL_TIMEOUT: "0.5" }).NORMAL_TIMEOUT).toBe(0.5);
+    expect(loadConfig({ NORMAL_TIMEOUT: "0" }).NORMAL_TIMEOUT).toBe(0);
+    for (const value of ["-1", "twenty", "600000"]) {
+      expect(() => loadConfig({ NORMAL_TIMEOUT: value }), value).toThrow(/NORMAL_TIMEOUT/);
+    }
+  });
+});
+
 describe("defaultEngineImage", () => {
   it("names the engine of the controller's own release, or main's newest for any other build", () => {
     expect(defaultEngineImage("1.2.0")).toBe("ghcr.io/sergimn/aceswarm-engine:1.2.0");

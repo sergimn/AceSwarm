@@ -2,6 +2,7 @@ import "flag-icons/css/flag-icons.min.css";
 import "./styles.css";
 import type { Snapshot } from "@aceswarm/shared/api-types";
 import { AddStreamDialog } from "./add-stream-dialog.ts";
+import { AsleepScreen } from "./asleep-screen.ts";
 import { api, subscribeSnapshots, type ConnectionStatus } from "./api.ts";
 import { onTick, startClock } from "./clock.ts";
 import { errorMessage, placeToasts, setText, toast } from "./dom.ts";
@@ -53,6 +54,15 @@ class App {
     this.previewChoice = mode;
     savePreviewChoice(mode);
     this.showPreviews();
+  });
+  /** Covers the whole window while AceSwarm is asleep. */
+  private readonly asleep = new AsleepScreen(() => {
+    // In what is open under the screen, if anything is (a dialog, the player), else on the grid.
+    if (this.navigator.depth > 0) {
+      this.navigator.focusFirst();
+      return;
+    }
+    (this.grid.firstTile() ?? element("[data-action=add]")).focus();
   });
   private readonly summary = element("#summary");
   private readonly connection = element("#connection");
@@ -118,6 +128,7 @@ class App {
     this.streamList.update(snapshot);
     this.network.update(snapshot);
     this.settings.update(snapshot);
+    this.asleep.update(snapshot);
     this.summary.textContent = formatSummary(snapshot);
     this.empty.hidden = snapshot.streams.length > 0;
     this.showSetupProblem(snapshot.enginesNetwork);

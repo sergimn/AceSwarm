@@ -157,6 +157,7 @@ const orchestrator: Orchestrator = new Orchestrator({
   modes: {
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
     hyperactiveTimeoutMs: Math.round(config.HIPERACTIVE_TIMEOUT * 60_000),
+    normalTimeoutMs: Math.round(config.NORMAL_TIMEOUT * 60_000),
   },
   standby: {
     maxPaths: config.STANDBY_MAX_PATHS,
@@ -258,6 +259,7 @@ logger.info(
     mode: orchestrator.modes.mode,
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
     hyperactiveTimeoutMinutes: config.HIPERACTIVE_TIMEOUT,
+    normalTimeoutMinutes: config.NORMAL_TIMEOUT,
     // Where the engines started from now on keep their stream cache.
     engineCache: config.ENGINE_CACHE_DIR === "" ? "memory" : config.ENGINE_CACHE_DIR,
     version: buildInfo().version,

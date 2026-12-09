@@ -39,9 +39,9 @@ export interface StreamFailoverHost {
   settings: { handoverTimeoutMs: number; tickMs: number };
   now: () => number;
   sleep: (ms: number) => Promise<void>;
-  /** Hot standby is on. */
+  /** The stream may fail over to a standby: it runs in full (see `ActivityModes`). */
   enabled: () => boolean;
-  /** Engine sharing is on. */
+  /** The stream shares its path's engine (it doesn't run in full, see `ActivityModes`). */
   sharing: () => boolean;
   playing: () => PlayingStream;
   /** The stream waits for its broadcast, which sends nothing new (see `StreamSupervisor`). */

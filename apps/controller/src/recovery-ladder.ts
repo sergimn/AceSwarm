@@ -27,7 +27,7 @@ export interface RecoveryLadderHost {
   failover: StreamFailover;
   steps: RecoverySteps;
   sourceWait: SourceWait;
-  /** Engine sharing is on. */
+  /** The stream shares its path's engine (it doesn't run in full, see `ActivityModes`). */
   sharing: () => boolean;
   playing: () => PlayingStream;
   setState: (state: StreamState, message: string | null) => void;
@@ -244,7 +244,7 @@ export class RecoveryLadder {
 
   /**
    * Moves the stream from `engine` to another one on `target`: a new engine of its own, or the
-   * path's shared engine while sharing is on. With `handover`, the transcoder keeps the current
+   * path's shared engine while the stream shares. With `handover`, the transcoder keeps the current
    * picture until the new engine delivers video, and the move fails (leaving the stream where it
    * was) if it doesn't.
    */

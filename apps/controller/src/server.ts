@@ -5,10 +5,10 @@ import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import fastifyStatic from "@fastify/static";
 import { MAX_ACE_ID_LIST_LENGTH, parseAceIdList, parseOneAceId } from "@aceswarm/shared/ace-id-list";
 import {
-  ACTIVITY_MODES,
+  REQUESTABLE_MODES,
   type BulkAddResponse,
   type BulkAddResult,
-  type Settings,
+  type SettingsPatch,
   type VersionsView,
 } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
@@ -56,7 +56,8 @@ const networkSchema = z.object({ wireguardOnly: z.boolean() }).strict();
 
 const settingsSchema = z
   .object({
-    mode: z.enum(ACTIVITY_MODES).optional(),
+    // AceSwarm falls asleep by itself (NORMAL_TIMEOUT); "normal" wakes it up.
+    mode: z.enum(REQUESTABLE_MODES).optional(),
     favouritePath: z.string().min(1).max(64).nullable().optional(),
   })
   .strict();
@@ -241,9 +242,9 @@ export async function registerRoutes(
   app.patch("/api/settings", async (request, reply) => {
     const parsed = settingsSchema.safeParse(request.body);
     if (!parsed.success) {
-      return badRequest(reply, `expected { mode?, favouritePath? }, with mode one of ${ACTIVITY_MODES.join(", ")}`);
+      return badRequest(reply, `expected { mode?, favouritePath? }, with mode one of ${REQUESTABLE_MODES.join(", ")}`);
     }
-    const patch: Partial<Settings> = {};
+    const patch: SettingsPatch = {};
     if (parsed.data.mode !== undefined) {
       patch.mode = parsed.data.mode;
     }
@@ -264,6 +265,13 @@ export async function registerRoutes(
       }
       throw error;
     }
+  });
+
+  // The sleeping screen's Wake up: Normal if AceSwarm is asleep, and nothing otherwise, so that a
+  // page that still showed that screen never ends Hyperactive that someone turned on meanwhile.
+  app.post("/api/wake", async (_request, reply) => {
+    await orchestrator.wake();
+    return reply.code(204).send();
   });
 
   // Players report the stream they show full screen about once a minute, and `null` once they
@@ -366,6 +374,11 @@ export async function registerRoutes(
     // only an enabled one has those playlists. The address is read as the transcoder will read it,
     // so that it can't be written past this.
     const external = externalPlaylistStream(target.pathname);
+    if (external !== undefined && request.method === "GET") {
+      // Asleep, a player that asks for a stream's playlist wakes AceSwarm up, and gets the slate
+      // until the stream has video. One that only asks about it doesn't (HEAD), as it doesn't count.
+      await orchestrator.wakeForPlayer(external, request.ip, request.headers["user-agent"]);
+    }
     if (external !== undefined && !orchestrator.hasExternalPlaylist(external)) {
       return reply.code(404).send({ error: "no such stream" });
     }

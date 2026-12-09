@@ -211,12 +211,12 @@ export class StreamSupervisor {
   }
 
   /**
-   * The mode would have the stream share its path's engine, but its first start finds the engine of
-   * its own that it played from before the controller restarted (see `StreamEngines.ownEngineRuns`).
-   * A start on the shared engine would remove that engine and cut the picture, so it takes the
-   * engine and its playback over instead, and runs in full until its viewers, whom the restart
-   * forgot, had time to report again. If none did by then, it moves to the shared engine
-   * make-before-break, as any stream nobody watches does.
+   * The stream's first start finds the engine of its own that it played from before the controller
+   * restarted (see `StreamEngines.ownEngineRuns`). Where the mode would have it share its path's
+   * engine, a start there would remove that engine and cut the picture, so it takes the engine and
+   * its playback over instead. Whatever the mode, it then runs in full until its viewers, whom the
+   * restart forgot, had time to report again (Hyperactive's time may run out meanwhile). If none did
+   * by then, it moves to the shared engine make-before-break, as any stream nobody watches does.
    */
   private async keepsOwnEngine(): Promise<boolean> {
     if (!(await this.engines.ownEngineRuns())) {
@@ -358,7 +358,8 @@ export class StreamSupervisor {
         this.setState("stalled", this.paths.waitingMessage());
         return false;
       }
-      if (this.sharing && !(await this.keepsOwnEngine())) {
+      // The first start keeps the engine of its own it played from, whatever the mode says.
+      if (!(await this.keepsOwnEngine()) && this.sharing) {
         return await this.bootstrapShared();
       }
       this.setState(this.sourceWait.state("starting"), "starting engine");
@@ -371,6 +372,8 @@ export class StreamSupervisor {
       await this.startPlayback(this.engine);
       return true;
     } catch (error) {
+      // A stream that didn't start has no picture to keep: the mode decides its next try.
+      this.inFullUntil = 0;
       this.ladder.recovery = { failures: this.ladder.recovery.failures + 1, lastActionAt: this.now() };
       this.setState(this.sourceWait.state("error"), describeError(error));
       this.logger.warn({ err: error }, "could not start stream");

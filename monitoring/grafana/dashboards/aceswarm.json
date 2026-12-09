@@ -621,7 +621,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Which mode Ace Swarm was in (aceswarm_mode): Normal, where a stream someone watches has an engine of its own and hot standbys and the others share one engine per network path, or Hyperactive, where every stream has an engine of its own and hot standbys. No colour while the controller was down.",
+      "description": "Which mode Ace Swarm was in (aceswarm_mode): Normal, where a stream someone watches has an engine of its own and hot standbys and the others share one engine per network path, Hyperactive, where every stream has an engine of its own and hot standbys, or Asleep, where no engine runs because nobody watched a stream for NORMAL_TIMEOUT minutes. No colour while the controller was down.",
       "gridPos": {
         "h": 6,
         "w": 12,
@@ -630,7 +630,7 @@
       },
       "targets": [
         {
-          "expr": "max(1 * aceswarm_mode{mode=\"normal\"} or 2 * aceswarm_mode{mode=\"hyperactive\"})",
+          "expr": "max(1 * aceswarm_mode{mode=\"normal\"} or 2 * aceswarm_mode{mode=\"hyperactive\"} or 3 * aceswarm_mode{mode=\"asleep\"})",
           "range": true,
           "instant": false,
           "legendFormat": "Mode",
@@ -654,6 +654,10 @@
                 "2": {
                   "text": "Hyperactive",
                   "color": "orange"
+                },
+                "3": {
+                  "text": "Asleep",
+                  "color": "blue"
                 }
               }
             }
@@ -678,7 +682,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button in Settings does), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press) or not-allowed (it ended because ALLOW_HYPERACTIVE_MODE is false). Changes not made in the range are not listed.",
+      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button and the Wake up button do), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press, or Normal fell asleep after NORMAL_TIMEOUT minutes with nobody watching), not-allowed (Hyperactive ended because ALLOW_HYPERACTIVE_MODE is false) or external-player (a player outside the page asked for a stream while asleep). Changes not made in the range are not listed.",
       "gridPos": {
         "h": 6,
         "w": 12,
@@ -752,7 +756,7 @@
       },
       "targets": [
         {
-          "expr": "((aceswarm_stream_up * on (stream) (1 + 2 * (max by (stream) (aceswarm_stream_standby{state=\"hot\"}) or on (stream) 0 * aceswarm_stream_up)) + on (stream) 2 * aceswarm_stream_state{state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{enabled=\"false\"} == 1))) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
+          "expr": "((aceswarm_stream_up * on (stream) (1 + 2 * (max by (stream) (aceswarm_stream_standby{state=\"hot\"}) or on (stream) 0 * aceswarm_stream_up)) + on (stream) 2 * aceswarm_stream_state{state=\"stale-source\"}) or on (stream) max by (stream) (4 * (aceswarm_stream_info{enabled=\"false\"} == 1)) or on (stream) max by (stream) (5 * (aceswarm_stream_info{enabled=\"true\"} == 1) * on () group_left () (max(aceswarm_mode{mode=\"asleep\"}) == 1))) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"}",
           "range": true,
           "instant": false,
           "legendFormat": "{{name}}",
@@ -788,6 +792,10 @@
                 "4": {
                   "text": "Disabled",
                   "color": "#8f8f8f"
+                },
+                "5": {
+                  "text": "Asleep",
+                  "color": "#5a7bbf"
                 }
               }
             }
@@ -803,7 +811,7 @@
         "mergeValues": true,
         "rowHeight": 0.8
       },
-      "description": "High availability (blue): the stream plays (Live in the UI) and produces new video frames, and at least one hot standby on another path receives the live broadcast too, so a failover takes seconds. A standby is hot while it got data in the last 10 seconds and its live edge moves (aceswarm_stream_standby{state=\"hot\"}). Delivering (green): the stream plays and produces new video frames (aceswarm_stream_up), with no hot standby. Waiting for source (dark red): the stream is stale-source, because its source's live edge has not moved for STALE_SOURCE_SECONDS (60 by default) or the engine serves the stream that far behind its live edge. No old video is published, and the stream retries until the broadcast is back. Disabled (grey): the stream was turned off (aceswarm_stream_info{enabled=\"false\"}); it is no outage, and its time off does not count in Availability in range. Not delivering (red): every other state (starting, buffering, stalled, recovering, switching path or error). Only video from a source whose live edge moves counts, so a broadcast that stops shows as one outage: red, then dark red."
+      "description": "High availability (blue): the stream plays (Live in the UI) and produces new video frames, and at least one hot standby on another path receives the live broadcast too, so a failover takes seconds. A standby is hot while it got data in the last 10 seconds and its live edge moves (aceswarm_stream_standby{state=\"hot\"}). Delivering (green): the stream plays and produces new video frames (aceswarm_stream_up), with no hot standby. Waiting for source (dark red): the stream is stale-source, because its source's live edge has not moved for STALE_SOURCE_SECONDS (60 by default) or the engine serves the stream that far behind its live edge. No old video is published, and the stream retries until the broadcast is back. Disabled (grey): the stream was turned off (aceswarm_stream_info{enabled=\"false\"}); it is no outage, and its time off does not count in Availability in range. Asleep (grey blue): Ace Swarm was asleep, with no engine at all, because nobody watched for NORMAL_TIMEOUT (aceswarm_mode{mode=\"asleep\"}); it is no outage either, and does not count in Availability in range. Not delivering (red): every other state (starting, buffering, stalled, recovering, switching path or error). Only video from a source whose live edge moves counts, so a broadcast that stops shows as one outage: red, then dark red."
     },
     {
       "type": "bargauge",
@@ -813,7 +821,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The share of the time each stream was enabled that it delivered new frames (aceswarm_stream_up), over the dashboard's range. The time a stream was disabled does not count; a stream disabled for the whole range is not listed.",
+      "description": "The share of the time each stream was enabled that it delivered new frames (aceswarm_stream_up), over the dashboard's range. The time a stream was disabled, or Ace Swarm was asleep, does not count; a stream disabled for the whole range is not listed.",
       "gridPos": {
         "h": 8,
         "w": 12,

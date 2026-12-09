@@ -2877,6 +2877,38 @@ describe("sharing one engine per path", () => {
       expect(fake.instance.view()).toMatchObject({ state: "playing", engine: { name: engine.name, shared: false } });
     });
 
+    test("in Hyperactive too, it runs in full until its viewers had time to report again", async () => {
+      const pool = sharedEngines();
+      const sharing = { on: false };
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing, video: { on: true } });
+      await fake.instance.tick();
+      await fake.instance.tick();
+      // Hyperactive's time runs out right after the restart.
+      sharing.on = true;
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual([]);
+      fake.clock.now += IN_FULL_AFTER_RESTART_MS;
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual(["direct"]);
+    });
+
+    test("a takeover that fails leaves the next try to the mode", async () => {
+      const pool = sharedEngines();
+      const fake = supervisor([direct], {
+        ...restarted,
+        shared: pool.shared,
+        sharing: { on: true },
+        reviveFails: { on: true },
+      });
+      await fake.instance.tick();
+      expect(fake.instance.view().state).toBe("error");
+      expect(pool.acquired).toEqual([]);
+      fake.clock.now += settings.recoveryBaseDelayMs;
+      await fake.instance.tick();
+      expect(pool.acquired).toEqual(["direct"]);
+      expect(fake.creates()).toBe(0);
+    });
+
     test("starts on the shared engine when its own engine is gone", async () => {
       const pool = sharedEngines();
       const fake = supervisor([direct], {

@@ -33,11 +33,11 @@ export interface StreamEnginesDeps {
   transcoder: TranscoderClient;
   netgw: NetgwClient;
   metrics: ControllerMetrics;
-  /** The engines that streams on the same path share, used while sharing is on. */
+  /** The engines that streams on the same path share, used by a stream that shares. */
   shared?: SharedEngines | undefined;
   /**
    * Limits how many streams start an engine of their own at once (shared by every stream), to move
-   * off a path the policy turned off or off a shared engine once sharing is off.
+   * off a path the policy turned off or off a shared engine once the stream runs in full.
    */
   policyMoves?: MoveSlots | undefined;
   /**
@@ -54,7 +54,7 @@ export interface StreamEnginesDeps {
 
 /** How a stream moves between kinds of engine; see `moveToWanted`. */
 export interface WantedEngineMove {
-  /** Engine sharing is on. */
+  /** The stream shares its path's engine (it doesn't run in full, see `ActivityModes`). */
   sharing: boolean;
   /** Failed moves wait like recovery steps do. */
   policy: RecoveryPolicy;
@@ -168,7 +168,7 @@ export class StreamEngines {
 
   /**
    * Takes over the stream's own engine, or creates one, leaving `current` if it is a shared engine
-   * (sharing was turned off while the stream had no session). The engine taken over is `current`,
+   * (it came to run in full while it had no session). The engine taken over is `current`,
    * or else the one the stream store remembers (the one it played from before the controller
    * restarted), or else the newest; its other engines go, a spare included. `onAddress` gives the
    * starting engine its path; its other addresses' paths go.
@@ -224,8 +224,8 @@ export class StreamEngines {
 
   /**
    * The path's shared engine for a start attempt: `current` while it is still that, otherwise the
-   * path's engine now (letting go of `current`). Removes the stream's own engines, from before
-   * sharing was on.
+   * path's engine now (letting go of `current`). Removes the stream's own engines, from when it
+   * ran in full.
    */
   async startShared(path: string, current: EngineHandle | undefined): Promise<EngineHandle> {
     this.startTried = true;
@@ -283,7 +283,7 @@ export class StreamEngines {
 
   /**
    * The stream receives video from the engine. A spare goes, unless the stream still wants to move
-   * to an engine of its own: it plays from a shared engine while sharing is off.
+   * to an engine of its own: it plays from a shared engine while it runs in full.
    */
   async played(engine: EngineHandle, sharing: boolean): Promise<void> {
     this.playedOn = engine.containerId;
@@ -303,9 +303,9 @@ export class StreamEngines {
   }
 
   /**
-   * Moves the stream to the kind of engine the setting asks for, on its current path: to the
-   * path's shared engine once sharing is on (or once that engine was replaced), or to an engine of
-   * its own once sharing is off. Only a few streams start an engine of their own at once, and a
+   * Moves the stream to the kind of engine the mode gives it, on its current path: to the path's
+   * shared engine once it shares (or once that engine was replaced), or to an engine of its own once
+   * it runs in full. Only a few streams start an engine of their own at once, and a
    * failed move waits before the next try. Returns true when it tried.
    */
   async moveToWanted(engine: EngineHandle, wanted: WantedEngineMove): Promise<boolean> {

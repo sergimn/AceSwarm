@@ -53,6 +53,8 @@ export class Viewers {
   private readonly salt = randomBytes(16);
   /** When each stream last lost a viewer (see `watchedWithin`). */
   private readonly lastLeft = new Map<string, number>();
+  /** When any stream last lost a viewer (see `lastWatched`). */
+  private anyLeft: number | undefined;
 
   constructor(options: ViewersOptions) {
     this.pingMs = options.pingMs;
@@ -116,6 +118,14 @@ export class Viewers {
     return left !== undefined && this.now() - left < ms;
   }
 
+  /**
+   * When someone last watched any stream: now while someone does, otherwise when the last viewer
+   * left (undefined if nobody watched since the controller started).
+   */
+  lastWatched(): number | undefined {
+    return this.activeEntries().next().done === true ? this.anyLeft : this.now();
+  }
+
   /** Number of viewers watching the stream. */
   count(stream: string): number {
     let count = 0;
@@ -163,6 +173,7 @@ export class Viewers {
     const viewer = this.viewers.get(id);
     if (viewer !== undefined) {
       this.lastLeft.set(viewer.stream, this.now());
+      this.anyLeft = this.now();
     }
     const key = viewer?.key;
     this.viewers.delete(id);

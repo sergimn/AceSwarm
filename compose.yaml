@@ -87,6 +87,8 @@ services:
       # Empty when .env doesn't set it: the controller then takes HYPERACTIVE_TIMEOUT, or 10.
       HIPERACTIVE_TIMEOUT: ${HIPERACTIVE_TIMEOUT:-}
       HYPERACTIVE_TIMEOUT: ${HYPERACTIVE_TIMEOUT:-}
+      # Empty when .env doesn't set it: the controller then takes 20.
+      NORMAL_TIMEOUT: ${NORMAL_TIMEOUT:-}
       LOG_LEVEL: ${LOG_LEVEL:-info}
     labels:
       # While a controller with this label runs, the cleanup service leaves the engines alone.

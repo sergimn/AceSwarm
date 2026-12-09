@@ -317,8 +317,8 @@ export class SharedEngines {
   }
 
   /**
-   * Removes the paths' engines that no stream used for the idle timeout. While sharing is off no
-   * stream comes back to them, so they go once no stream uses them.
+   * Removes the paths' engines that no stream used for the idle timeout. Outside Normal mode
+   * (`sharing` false) no stream comes back to them, so they go once no stream uses them.
    */
   async sweepIdle(sharing: boolean): Promise<void> {
     const timeoutMs = sharing ? this.deps.settings.idleTimeoutMs : 0;
