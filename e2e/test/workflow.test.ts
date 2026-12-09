@@ -17,19 +17,29 @@ interface Runner {
   broadcasts: string[];
 }
 
-/** The entries of the stack job's matrix in e2e.yml, which are the only lines that start a list item with `runtime:`. */
+/** The lines of the stack job's matrix, which `include:` starts and a line indented less than its entries ends. */
+function matrixLines(): string[] {
+  const lines = WORKFLOW.split("\n");
+  const start = lines.findIndex((line) => /^ {8}include:$/.test(line));
+  expect(start, "the include list of the stack job's matrix").toBeGreaterThan(0);
+  const body = lines.slice(start + 1);
+  const end = body.findIndex((line) => /^ {0,9}\S/.test(line));
+  return body.slice(0, end === -1 ? undefined : end);
+}
+
+/** The entries of the stack job's matrix in e2e.yml, one per list item that starts with `runtime:`. */
 function runners(): Runner[] {
   const entries: Record<string, string>[] = [];
-  const lines = WORKFLOW.split("\n").map((text) => text.replace(/\s+#.*$/, ""));
-  for (const line of lines) {
-    const match = /^\s+(- )?(runtime|role|arch|part|label|broadcasts): "?([^"#]*)"?\s*$/.exec(line);
+  for (const line of matrixLines()) {
+    // `key: value` or `key: "value"`, with a comment after it or on a line of its own.
+    const match = /^\s+(- )?(\w+): ("[^"]*"|[^"#\s][^#]*?)\s*(?:#.*)?$/.exec(line);
     if (match === null) {
       continue;
     }
     if (match[1] !== undefined) {
       entries.push({});
     }
-    entries.at(-1)![match[2]!] = match[3]!;
+    entries.at(-1)![match[2]!] = match[3]!.replaceAll(/^"|"$/g, "");
   }
   return entries.map((entry) => ({
     runtime: entry["runtime"]!,
@@ -39,6 +49,11 @@ function runners(): Runner[] {
     label: entry["label"]!,
     broadcasts: entry["broadcasts"]!.split(","),
   }));
+}
+
+/** The steps of the workflow, each as its own text (the first line is the step's name). */
+function steps(): string[] {
+  return WORKFLOW.split(/^ {6}- name: /m).slice(1);
 }
 
 /** What `mesh.sh ip ROLE` prints. */
@@ -62,7 +77,8 @@ describe("the stack jobs of the E2E workflow", () => {
   const stacks = runners();
 
   it("have one job per half of the suite for each x86_64 runtime, and the arm64 job", () => {
-    expect(stacks.map(({ role }) => role)).toHaveLength(5);
+    // Two halves for each of the two runtimes, and the arm64 job.
+    expect(stacks).toHaveLength(2 * Object.keys(PARTS).length + 1);
     for (const runtime of ["docker", "podman"]) {
       const parts = stacks
         .filter((stack) => stack.runtime === runtime && stack.arch !== "arm64")
@@ -84,14 +100,31 @@ describe("the stack jobs of the E2E workflow", () => {
     );
     // The steps that name the stack runners to join, wait for or write a profile for: a list written
     // out by hand in one of them could leave a runner out.
-    const lists = WORKFLOW.split("\n").filter((line) =>
+    const lines = WORKFLOW.split("\n").filter((line) =>
       /mesh\.sh (join (wg|source) |wait-all )|vpn\.sh start /.test(line),
     );
-    expect(lists).toHaveLength(5);
-    for (const line of lists) {
+    // The WireGuard and broadcast jobs each join and wait for the stacks, and the first writes the profiles.
+    expect(lines).toHaveLength(5);
+    for (const line of lines) {
       expect(line, "a step that lists the stack runners").toMatch(/\$\{(stacks|clients)\[@\]/);
       expect(line).not.toMatch(/stack-(docker|podman|arm64)/);
     }
+    // They are optional peers there (a late stack must not fail the shared runners), and every step
+    // that uses the list reads it from STACK_ROLES first.
+    const joins = lines.filter((text) => text.includes("mesh.sh join"));
+    expect(joins).toHaveLength(2);
+    for (const line of joins) {
+      expect(line).toContain('"${stacks[@]/%/?}"');
+    }
+    const users = steps().filter((text) => text.includes("${stacks[@]"));
+    expect(users.length).toBeGreaterThanOrEqual(4);
+    for (const step of users) {
+      expect(step).toContain('read -ra stacks <<<"$STACK_ROLES"');
+    }
+    // One profile for each stack, written and then shared, each time for every client.
+    const profiles = steps().find((text) => text.includes("vpn.sh start"));
+    expect(profiles).toContain('clients=("${stacks[@]/#/client-}")');
+    expect(profiles).toContain('for client in "${clients[@]}"');
   });
 
   it("are named after their label, which mesh.sh has in its table", () => {
@@ -99,13 +132,11 @@ describe("the stack jobs of the E2E workflow", () => {
   });
 
   it("run their half of the suite in the step that runs the tests, and the arm64 job none of the halves", () => {
-    const step = /^ {6}- name: Run the tests\n((?: {8}.*\n|\n)+)/m.exec(WORKFLOW)?.[1];
+    const step = steps().find((text) => text.startsWith("Run the tests\n"));
     expect(step, "the step that runs the tests").toBeDefined();
     expect(step).toContain("E2E_PART: ${{ matrix.part }}");
     expect(step).toContain("if: matrix.arch != 'arm64'");
-    const arm64Steps = WORKFLOW.split(/^ {6}- name: /m).filter(
-      (text) => text.split("\n", 1)[0]?.includes("arm64") === true,
-    );
+    const arm64Steps = steps().filter((text) => text.split("\n", 1)[0]?.includes("arm64") === true);
     expect(arm64Steps).toHaveLength(2);
     for (const arm64Step of arm64Steps) {
       expect(arm64Step).not.toContain("E2E_PART");

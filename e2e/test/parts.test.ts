@@ -1,6 +1,6 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARM64_ONLY, PARTS, partFiles } from "../parts.ts";
 
 const SPECS = readdirSync(join(import.meta.dirname, "../tests"))
@@ -25,7 +25,9 @@ describe("the halves of the E2E suite", () => {
     for (const [part, files] of Object.entries(PARTS)) {
       expect(partFiles(part)).toEqual(files.map((file) => `**/${file}`));
     }
-    expect(() => partFiles("3")).toThrow(/E2E_PART=3 is not a half of the suite: use 1 or 2/);
+    expect(() => partFiles("none")).toThrow(
+      `E2E_PART=none is not a half of the suite: use ${Object.keys(PARTS).join(" or ")}`,
+    );
   });
 });
 
@@ -37,6 +39,10 @@ async function configFor(part: string | undefined): Promise<{ testMatch?: unknow
 }
 
 describe("Playwright's configuration", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it("runs the files of the half in E2E_PART", async () => {
     for (const part of Object.keys(PARTS)) {
       expect((await configFor(part)).testMatch).toEqual(partFiles(part));
@@ -49,6 +55,6 @@ describe("Playwright's configuration", () => {
   });
 
   it("refuses a half that doesn't exist, instead of running nothing", async () => {
-    await expect(configFor("3")).rejects.toThrow(/E2E_PART=3/);
+    await expect(configFor("none")).rejects.toThrow(/E2E_PART=none/);
   });
 });

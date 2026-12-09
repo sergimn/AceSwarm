@@ -30,8 +30,8 @@ export const PARTS: Record<string, readonly string[]> = {
 };
 
 /**
- * Specs that run on the arm64 runner only, whose own steps name them (the other runners skip them),
- * so they are in no half.
+ * Specs that run on the arm64 runner only, whose own steps name them, so they are in no half (a run
+ * without `E2E_PART` loads them on the other runners too, and they skip themselves).
  */
 export const ARM64_ONLY: readonly string[] = ["arm64-disk-cache.spec.ts"];
 
