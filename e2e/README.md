@@ -4,11 +4,11 @@ The end-to-end tests drive the real AceSwarm services (controller, transcoder, n
 
 | Runs in                    | Engines                                      | Machines                | When                                           |
 | -------------------------- | -------------------------------------------- | ----------------------- | ---------------------------------------------- |
-| Workflow "E2E" (`e2e.yml`) | real Acestream engines (`engine/Dockerfile`) | 5 GitHub-hosted runners | every PR and push to `main`, or "Run workflow" |
+| Workflow "E2E" (`e2e.yml`) | real Acestream engines (`engine/Dockerfile`) | 7 GitHub-hosted runners | every PR and push to `main`, or "Run workflow" |
 
 The runners use the `ubuntu-26.04` image, with its AppArmor profiles for `wg` and `pasta` (see [The Podman stack runner](#the-podman-stack-runner)), except the arm64 stack runner, which uses `ubuntu-24.04-arm`.
 
-- **Docker and rootless Podman.** Two stack runners run the whole suite side by side: `stack` on Docker and `stack-podman` on rootless Podman. A third, `stack-arm64`, runs on Docker on an arm64 runner with the arm64 engine, and only the hot standby cases tagged `@arm64` (`e2e/tests/standby.spec.ts`), and then the arm64 disk cache test (`e2e/tests/arm64-disk-cache.spec.ts`) and the engine log test (`e2e/tests/engine-logs.spec.ts`). They share the broadcast runner and the WireGuard server. See [The Podman stack runner](#the-podman-stack-runner).
+- **Docker and rootless Podman, in two halves each.** Two runtimes run the whole suite side by side: Docker (`stack-docker-1` and `stack-docker-2`) and rootless Podman (`stack-podman-1` and `stack-podman-2`). The suite is cut in two halves of about the same length (`e2e/parts.ts`, [Tests](#tests)), and each half runs on a runner of its own, so a run takes about half the time it took with one runner per runtime. A fifth stack runner, `stack-arm64`, runs on Docker on an arm64 runner with the arm64 engine, and only the hot standby cases tagged `@arm64` (`e2e/tests/standby.spec.ts`), and then the arm64 disk cache test (`e2e/tests/arm64-disk-cache.spec.ts`) and the engine log test (`e2e/tests/engine-logs.spec.ts`). They share the broadcast runner and the WireGuard server. See [The Podman stack runner](#the-podman-stack-runner).
 
 - **No single-machine run.** The broadcasts and the WireGuard server need their own hosts, joined to AceSwarm's by the mesh, so the suite runs on the CI runners only. To try a branch, push it and start the workflow with "Run workflow".
 - **It needs Acestream's lookup service.** Engines resolve both content IDs and infohashes through it, so an Acestream outage fails the whole run.
@@ -19,7 +19,7 @@ Each runner plays one part. They reach each other over a private WireGuard netwo
 
 ```mermaid
 flowchart TB
-  subgraph stack["runner: stack 192.0.2.3 (Docker), stack-podman 192.0.2.4 (rootless Podman), or stack-arm64 192.0.2.5 (arm64)"]
+  subgraph stack["runner: stack-docker-1 192.0.2.3 or stack-docker-2 192.0.2.6 (Docker), stack-podman-1 192.0.2.4 or stack-podman-2 192.0.2.7 (rootless Podman), or stack-arm64 192.0.2.5 (arm64)"]
     PW[Playwright] -- UI, REST --> C[controller]
     C --> T[transcoder]
     C -- paths --> G[netgw]
@@ -31,7 +31,7 @@ flowchart TB
     V["WireGuard server<br/>(e2e/wg-server) UDP 51820"]
   end
   subgraph source["runner: source 192.0.2.2"]
-    F["8 ffmpeg test patterns<br/>HTTP MPEG-TS :18001-18008"] --> S["8 Acestream broadcast sources<br/>(--stream-source) P2P :7764-7771"]
+    F["14 ffmpeg test patterns<br/>HTTP MPEG-TS :18001-18014"] --> S["14 Acestream broadcast sources<br/>(--stream-source) P2P :7764-7777"]
     S -- announce --> K["tracker :7700<br/>(e2e/tracker.ts)"]
   end
   G -- "direct path" --> FW
@@ -42,10 +42,10 @@ flowchart TB
   E -. announce .-> K
 ```
 
-- **The broadcasts are real.** Real Acestream engines broadcast eight test patterns, each with its own colours and tone: `bc1`-`bc3` for the Docker stack runner, `bc4`-`bc6` for the Podman one and `bc7`-`bc8` for the arm64 one (`E2E_BROADCASTS`). Players on a stack runner find a broadcast by its infohash or its content ID, through Acestream's own lookup service, which returns the transport file with our tracker in it.
-- **The VPN is real.** The WireGuard server writes one client profile per stack runner (`client-stack.conf`, `client-stack-podman.conf`, `client-stack-arm64.conf`), pointing at its mesh address, and the tests upload it through the UI like a user would. Two clients can't share one key.
+- **The broadcasts are real.** Real Acestream engines broadcast fourteen test patterns, each with its own colours and tone, three for each x86_64 stack runner and two for the arm64 one (`E2E_BROADCASTS`): `bc1`-`bc3` for `stack-docker-1`, `bc4`-`bc6` for `stack-podman-1`, `bc7`-`bc8` for `stack-arm64`, `bc9`-`bc11` for `stack-docker-2` and `bc12`-`bc14` for `stack-podman-2`. Players on a stack runner find a broadcast by its infohash or its content ID, through Acestream's own lookup service, which returns the transport file with our tracker in it.
+- **The VPN is real.** The WireGuard server writes one client profile per stack runner (`client-stack-docker-1.conf`, `client-stack-docker-2.conf`, `client-stack-podman-1.conf`, `client-stack-podman-2.conf` and `client-stack-arm64.conf`), pointing at its mesh address, and the tests upload it through the UI like a user would. Two clients can't share one key.
 - **Failures are made at the stack runner's firewall.** The tests add `DROP` rules to its `DOCKER-USER` chain (on Podman: the `FORWARD` chain of Podman's network namespace), which only sees traffic forwarded for containers. The tests' own requests to the other runners keep working, and so do the other stack runners.
-- **The tracker tells the paths apart.** An engine's announces come from its stack runner's address (`192.0.2.3`, `192.0.2.4` or `192.0.2.5`) on the direct path and from `192.0.2.1` (the WireGuard server's runner, after NAT) on the VPN path. `GET /stats` on the tracker lists them. All stack runners' VPN traffic leaves from `192.0.2.1`, which is why each one plays its own broadcasts.
+- **The tracker tells the paths apart.** An engine's announces come from its stack runner's address (`192.0.2.3` to `192.0.2.7`) on the direct path and from `192.0.2.1` (the WireGuard server's runner, after NAT) on the VPN path. `GET /stats` on the tracker lists them. All stack runners' VPN traffic leaves from `192.0.2.1`, which is why each one plays its own broadcasts, also the two halves of one runtime: with a broadcast in common, one runner's announce from `192.0.2.1` would pass for the other's, and their engines would find each other in the swarm.
 - **Fixed countries.** `GEOIP_STATIC` places the broadcast runner in Spain (`ES`) and the WireGuard runner in Sweden (`SE`).
 
 | Address                          | Port              | What                                       |
@@ -53,9 +53,9 @@ flowchart TB
 | every runner                     | UDP 51000         | mesh WireGuard (`wg-mesh`)                 |
 | every runner                     | TCP 18999         | files shared on the mesh (`mesh.sh share`) |
 | `192.0.2.1`                      | UDP 51820         | WireGuard server under test                |
-| `192.0.2.2`                      | TCP+UDP 7764-7771 | broadcast sources (P2P)                    |
+| `192.0.2.2`                      | TCP+UDP 7764-7777 | broadcast sources (P2P)                    |
 | `192.0.2.2`                      | TCP 7700          | tracker (`/announce`, `/stats`, `/inputs`) |
-| `127.0.0.1` on the source runner | TCP 18001-18008   | ffmpeg's HTTP MPEG-TS inputs               |
+| `127.0.0.1` on the source runner | TCP 18001-18014   | ffmpeg's HTTP MPEG-TS inputs               |
 | `127.0.0.1` on a stack runner    | TCP 18080         | AceSwarm UI and API                        |
 
 ### Real failures instead of mocks
@@ -129,7 +129,7 @@ The runners can't ping the internet either: Azure drops ICMP to and from outside
 
 ## Workflow
 
-The jobs start together and have no `needs`, so they run side by side. Once the mesh is up, the WireGuard server and the broadcasts start in parallel on their own runners while the stack runners build the images. The diagram shows one stack job; `stack-podman` (the same job in a matrix) does the same with its own profile, broadcasts and `done`.
+The jobs start together and have no `needs`, so they run side by side. Once the mesh is up, the WireGuard server and the broadcasts start in parallel on their own runners while the stack runners build the images. The diagram shows one stack job; the other four (the same job in a matrix) do the same with their own profile, broadcasts, half of the suite and `done`.
 
 ```mermaid
 flowchart TB
@@ -141,9 +141,9 @@ flowchart TB
     direction TB
     b1[mesh.sh prepare source] --> b2[upload artifact] --> b3[mesh.sh join] --> b4["broadcast.sh start + wait<br/>share broadcasts.json"] --> b5["wait for 'done'<br/>from all stacks"] --> b6[logs]
   end
-  subgraph stackjob["job: stack"]
+  subgraph stackjob["job: a stack runner"]
     direction TB
-    c1[mesh.sh prepare stack] --> c2[upload artifact] --> c3[mesh.sh join] --> c4["npm ci, Playwright,<br/>stack.sh build + up"] --> c5["wait for client-ROLE.conf<br/>and broadcasts.json"] --> c6["npm run e2e"] --> c7["share 'done', wait until<br/>both runners fetched it"] --> c8["logs, artifacts on failure,<br/>stack.sh down + leftovers"]
+    c1[mesh.sh prepare ROLE] --> c2[upload artifact] --> c3[mesh.sh join] --> c4["npm ci, Playwright,<br/>stack.sh build + up"] --> c5["wait for client-ROLE.conf<br/>and broadcasts.json"] --> c6["npm run e2e<br/>(its half)"] --> c7["share 'done', wait until<br/>both runners fetched it"] --> c8["logs, artifacts on failure,<br/>stack.sh down + leftovers"]
   end
   a4 -. "client-ROLE.conf over the mesh" .-> c5
   b4 -. "broadcasts.json over the mesh" .-> c5
@@ -152,8 +152,8 @@ flowchart TB
 
 - **Sharing files.** Each runner serves `$RUNNER_TEMP/mesh/share` on its mesh address, port 18999. `mesh.sh share` publishes a file, and `mesh.sh wait-file` polls a peer for one.
 - **Finishing.** Each stack job shares `done` even when it fails. The WireGuard and broadcast jobs wait for it from every stack runner that joined (`mesh.sh wait-all`), so one stack finishing early never takes the VPN or the broadcasts away from the others. A stack job keeps serving `done` until both have fetched it (`mesh.sh wait-fetched`, at most two minutes), because its file server stops with the job. It only waits for the runners that answered during its `mesh.sh join`, and doesn't share `done` at all in a cancelled run, since the other jobs are being cancelled too. A stack job that hits its own time limit counts as cancelled as well, so then the WireGuard and broadcast jobs wait about five minutes for it to stop answering, and fail. If a stack runner disappears (cancelled or crashed), they stop waiting for it after it hasn't answered pings for about five minutes.
-- **A stack runner that is late or never shows up** holds nobody up: the WireGuard and broadcast jobs join the stacks as optional peers (`stack?` in `mesh.sh join`) and add each one as soon as its artifact appears, while the other stack's handshakes already get answers. A stack that hasn't appeared after ten minutes, or whose job ended without publishing its address and without cancelling the run (a crashed runner or a fork pull request), is left out, and until then the shared runners don't start their servers, so its absence delays the other stack by up to ten minutes but doesn't fail it. This is for a runner that is late or never starts: one that starts and fails before it joins cancels the whole run (below).
-- **Time limits.** Every setup and test step has a limit of a few times its usual length, so a step that hangs fails within minutes instead of at the job's limit (75 minutes for a stack job, 85 for the two that serve them, which wait for all three stacks, for up to 4900 seconds in `mesh.sh`). The tests take 36 to 50 minutes on the x86_64 runners (about 40 minutes in the middle); in CI Playwright stops them at 60 minutes (`globalTimeout`), before the step's 65-minute limit, so the report still gets uploaded. The arm64 leg's hot standby cases, about five minutes, get 15 from Playwright (`--global-timeout`) within their step's 18. Playwright's stop for the x86_64 tests sits about 10 minutes above the longest run so far, so one slower run is not cut off. When the longest run reaches about 50 minutes, split the suite over another runner instead of raising the limits again. A longer limit only delays the stop of a run that is stuck. A split costs one more runner, with its own broadcasts and one more NAT that may fail to hole punch, but it keeps every run short.
+- **A stack runner that is late or never shows up** holds nobody up: the WireGuard and broadcast jobs join the stacks as optional peers (`ROLE?` in `mesh.sh join`, for every role in `STACK_ROLES` of the workflow) and add each one as soon as its artifact appears, while the other stacks' handshakes already get answers. A stack that hasn't appeared after ten minutes, or whose job ended without publishing its address and without cancelling the run (a crashed runner or a fork pull request), is left out, and until then the shared runners don't start their servers, so its absence delays the other stacks by up to ten minutes but doesn't fail them. A run has seven jobs, which GitHub starts as runners are free, so with other workflow runs going at the same time a stack job can start late; one that starts more than ten minutes after the others is left out in the same way. This is for a runner that is late or never starts: one that starts and fails before it joins cancels the whole run (below).
+- **Time limits.** Every setup and test step has a limit of a few times its usual length, so a step that hangs fails within minutes instead of at the job's limit (75 minutes for a stack job, 85 for the two that serve them, which wait for all five stacks, for up to 4900 seconds in `mesh.sh`). Each x86_64 stack runner runs half of the suite (`e2e/parts.ts`), which takes about 25 minutes; in CI Playwright stops it at 60 minutes (`globalTimeout`), before the step's 65-minute limit, so the report still gets uploaded. The arm64 leg's hot standby cases, about five minutes, get 15 from Playwright (`--global-timeout`) within their step's 18. Before the split, the whole suite ran on one runner per runtime and took 44 to 50 minutes (46 on Docker and 50 on Podman in PR #146), with Playwright's stop only about 10 minutes above it. The same rule holds for each half: when the longest half reaches about 50 minutes, split the suite over another runner instead of raising the limits again. A longer limit only delays the stop of a run that is stuck. Before that, keep the halves level: when one runs more than about 5 minutes longer than the other, move a spec file over (the minutes in `e2e/parts.ts` are what it was last balanced on). Another split costs two more runners (one for Docker and one for Podman), each with its own broadcasts and one more NAT that may fail to hole punch, but it keeps every run short.
 - **Slow setup.** `mesh.sh prepare` usually takes 10-15 s, but apt once hung for a whole one-hour job while installing wireguard-tools. Installing now gets three tries of at most a minute each (`MESH_TRIES`, `MESH_APT_SECONDS`), and STUN gets three tries of at most 20 s.
 - **A runner that fails early.** While `mesh.sh join` waits for a peer's artifact, it also checks every 15 s or so whether that peer's job has ended. If it has, a required peer fails the join at once and an optional one is left out, instead of waiting out ten minutes for a runner that will never publish its address. Usually the failed runner has already cancelled the run by then; this covers the cases where it didn't, such as a crashed runner or a pull request from a fork, whose token can't cancel runs. A stack job whose join failed only waits for the runners it reached before then to fetch its `done`.
 - **A new artifact can take a few seconds to become downloadable.** GitHub lists an artifact slightly before `gh run download` can fetch it. Two runs failed `mesh.sh join` that way, once with "no artifact matches any of the names or patterns provided" and once with "error downloading mesh-N-wg: HTTP 404", although the peer was healthy and had just uploaded it. Now a download that fails is tried again every 3 s for up to a minute (`MESH_DOWNLOAD_SECONDS`), and each failed try is logged. An optional peer needs nothing extra: `mesh.sh join` already checks its artifact again every few seconds.
@@ -185,13 +185,20 @@ The engine only reads HTTP sources (`--source -` for stdin isn't supported). ffm
 
 ## Tests
 
-The specs share one stack, so they run one after the other, in file order. Each starts from an empty stack (`resetStack`: no streams, no WireGuard profile, WireGuard only off, no favourite path and Hyperactive mode, so each stream has one engine: with the direct path alone, there is nowhere for a standby). `compose.e2e.yaml` sets `HIPERACTIVE_TIMEOUT` to 0, so Hyperactive mode stays on until a spec turns it off, and `NORMAL_TIMEOUT` to 0, so AceSwarm never falls asleep while a spec waits in Normal mode; the specs that want Normal mode set it through the API, since the UI only turns Hyperactive mode on. It returns only once the controller has removed every engine: on Docker, removing a container deletes its network interface on the host, and the browser aborts the requests in flight when that happens (`net::ERR_NETWORK_CHANGED`). `disk-cache.spec.ts` changes a setting of the stack: it runs `e2e/stack.sh up` with `ENGINE_CACHE_DIR` set, which recreates only the controller, and again without it before it ends. `arm64-disk-cache.spec.ts` does the same, `engine-logs.spec.ts` with `ENGINE_LOG_LEVEL=info`, and `modes.spec.ts` with `ALLOW_HYPERACTIVE_MODE=false` (and `VIEWER_PING_SECONDS=10`), then `HIPERACTIVE_TIMEOUT=0.5`, then `NORMAL_TIMEOUT=0.5`. On the arm64 leg the hot standby cases run before `arm64-disk-cache.spec.ts` and `engine-logs.spec.ts`, in a step of their own.
+The specs share one stack, so they run one after the other, in file order. The x86_64 suite is cut in two halves of whole spec files (`e2e/parts.ts`, about 24 minutes each), and a stack runner runs the half in its `E2E_PART` (1 or 2), so Docker and Podman each run every spec, on two runners. Without `E2E_PART`, every spec runs. A spec that is in no half, or in two, fails a unit test (`e2e/test/parts.test.ts`), and so does a workflow in which a runtime misses a half. Each spec starts from an empty stack (`resetStack`: no streams, no WireGuard profile, WireGuard only off, no favourite path and Hyperactive mode, so each stream has one engine: with the direct path alone, there is nowhere for a standby). `compose.e2e.yaml` sets `HIPERACTIVE_TIMEOUT` to 0, so Hyperactive mode stays on until a spec turns it off, and `NORMAL_TIMEOUT` to 0, so AceSwarm never falls asleep while a spec waits in Normal mode; the specs that want Normal mode set it through the API, since the UI only turns Hyperactive mode on. It returns only once the controller has removed every engine: on Docker, removing a container deletes its network interface on the host, and the browser aborts the requests in flight when that happens (`net::ERR_NETWORK_CHANGED`). `disk-cache.spec.ts` changes a setting of the stack: it runs `e2e/stack.sh up` with `ENGINE_CACHE_DIR` set, which recreates only the controller, and again without it before it ends. `arm64-disk-cache.spec.ts` does the same, `engine-logs.spec.ts` with `ENGINE_LOG_LEVEL=info`, and `modes.spec.ts` with `ALLOW_HYPERACTIVE_MODE=false` (and `VIEWER_PING_SECONDS=10`), then `HIPERACTIVE_TIMEOUT=0.5`, then `NORMAL_TIMEOUT=0.5`. On the arm64 leg the hot standby cases run before `arm64-disk-cache.spec.ts` and `engine-logs.spec.ts`, in a step of their own.
 
 A page load that comes a second or two after a container started, restarted or was removed can be cut by the same event: Chromium fails the requests that are still waiting for a connection, and a stylesheet that was lost is not asked for again, so the page runs with no styles. The specs open the page with `openApp` (`helpers.ts`), never `page.goto("/")`. It loads the page again, up to 3 tries in all, when a request of it failed with that error or a stylesheet has no rules. It says so with an annotation "page loaded again" in the spec's report and a line "the page was loaded again: …" in the log, with what was lost and, for a stylesheet, what was seen of it. A stylesheet that is missing for good fails every try, so the spec fails with "the page did not load whole in 3 tries".
 
 ```mermaid
 flowchart LR
-  CR[controller-restart] --> DC[disk-cache] --> EL[engine-logs] --> I[isolation] --> L[layout] --> M[modes] --> N[navigation] --> PS[path-start] --> P[paths] --> R[recovery] --> SB[standby] --> S[streams] --> W[wireguard-only]
+  subgraph part1["half 1: stack-docker-1 and stack-podman-1"]
+    direction LR
+    I[isolation] --> L[layout] --> M[modes] --> PS[path-start] --> R[recovery]
+  end
+  subgraph part2["half 2: stack-docker-2 and stack-podman-2"]
+    direction LR
+    CR[controller-restart] --> DC[disk-cache] --> EL[engine-logs] --> N[navigation] --> P[paths] --> SB[standby] --> S[streams] --> W[wireguard-only]
+  end
 ```
 
 | Spec                         | Engines | Checks                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
@@ -517,7 +524,7 @@ sequenceDiagram
 ## Debugging a failed run
 
 - **Each job's last step prints its logs:** the mesh (`wg show`), the WireGuard server, or the broadcasts (tracker, ffmpeg and engine logs).
-- **Each stack job also uploads** `e2e-results-<role>-<attempt>` (`stack`, `stack-podman` or `stack-arm64`) on failure: the Playwright report, traces, videos and `e2e-stack.log` (every service and engine). When the arm64 leg's hot standby step failed, what it left is in `playwright-report-standby/`, `test-results-standby/` and `e2e-stack-standby.log`: the tests of the step after it write over the usual ones and start the controller again.
+- **Each stack job also uploads** `e2e-results-<role>-<attempt>` (`stack-docker-1`, `stack-docker-2`, `stack-podman-1`, `stack-podman-2` or `stack-arm64`) on failure: the Playwright report, traces, videos and `e2e-stack.log` (every service and engine). When the arm64 leg's hot standby step failed, what it left is in `playwright-report-standby/`, `test-results-standby/` and `e2e-stack-standby.log`: the tests of the step after it write over the usual ones and start the controller again.
 - **"STUN servers saw different public addresses" in `mesh.sh prepare`** means that runner's NAT picks a port per destination, so it can't hole punch, and the run was cancelled. Recent runs often get at least one such runner. The **E2E retry** workflow re-runs the run by itself, up to 50 attempts (see "Workflow" above). GitHub allows 50 re-runs of a run, so after that one re-run by hand is left; a new commit starts a new run.
 - **"downloading the … runner's artifact failed (try …)" in `mesh.sh join`** is the retry for the race described under "Workflow" above ("A new artifact can take a few seconds to become downloadable"): the join goes on once the artifact can be downloaded. If it ends with "could not download the … runner's artifact", the artifact stayed undownloadable for a minute: read the peer job's `upload-artifact` step and the error that `gh` printed on the line before.
 - **"no connectivity to …" in `mesh.sh join`** means hole punching failed although STUN looked fine. Check that both STUN servers answered (two entries in `mappings` in each runner's "public UDP address" line): with one answer the check can't see a mismatch.
@@ -526,23 +533,24 @@ sequenceDiagram
 
 ## Files
 
-| File                                     | Role                                                                 |
-| ---------------------------------------- | -------------------------------------------------------------------- |
-| `.github/workflows/e2e.yml`              | the jobs                                                             |
-| `.github/workflows/e2e-retry.yml`        | re-runs a run that stopped at a runner's NAT                         |
-| `e2e/mesh.sh`                            | STUN, artifacts, the WireGuard mesh, file sharing                    |
-| `e2e/stun.ts`                            | minimal STUN client with keepalive                                   |
-| `e2e/vpn.sh`, `e2e/wg-server/`           | the WireGuard server under test                                      |
-| `e2e/broadcast.sh`                       | ffmpeg, the broadcast sources and the tracker                        |
-| `e2e/tracker.ts`                         | minimal BitTorrent HTTP tracker with `/stats` and the input controls |
-| `e2e/stack.sh`, `e2e/compose.e2e.yaml`   | AceSwarm with real engines                                           |
-| `e2e/podman.sh`                          | rootless Podman on the `stack-podman` runner                         |
-| `e2e/playwright.config.ts`, `e2e/tests/` | the specs, their helpers (`helpers.ts`) and mesh helpers (`mesh.ts`) |
-| `e2e/test/`                              | unit tests for the STUN client and the tracker (run by `npm test`)   |
+| File                                     | Role                                                                                                   |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `.github/workflows/e2e.yml`              | the jobs                                                                                               |
+| `.github/workflows/e2e-retry.yml`        | re-runs a run that stopped at a runner's NAT                                                           |
+| `e2e/mesh.sh`                            | STUN, artifacts, the WireGuard mesh, file sharing                                                      |
+| `e2e/stun.ts`                            | minimal STUN client with keepalive                                                                     |
+| `e2e/vpn.sh`, `e2e/wg-server/`           | the WireGuard server under test                                                                        |
+| `e2e/broadcast.sh`                       | ffmpeg, the broadcast sources and the tracker                                                          |
+| `e2e/tracker.ts`                         | minimal BitTorrent HTTP tracker with `/stats` and the input controls                                   |
+| `e2e/stack.sh`, `e2e/compose.e2e.yaml`   | AceSwarm with real engines                                                                             |
+| `e2e/podman.sh`                          | rootless Podman on the `stack-podman-1` and `stack-podman-2` runners                                   |
+| `e2e/playwright.config.ts`, `e2e/tests/` | the specs, their helpers (`helpers.ts`) and mesh helpers (`mesh.ts`)                                   |
+| `e2e/parts.ts`                           | which spec files each half of the suite runs                                                           |
+| `e2e/test/`                              | unit tests for the STUN client, the tracker, the halves and the workflow's runners (run by `npm test`) |
 
 ## The Podman stack runner
 
-The `stack-podman` runner (`ubuntu-26.04`) runs AceSwarm like a host that starts it with `docker compose up` on rootless Podman. `e2e/podman.sh setup` installs `podman`, `podman-docker` and `docker-compose-v2` from the distribution, so `docker` runs Podman and `docker compose` runs `podman compose` with Docker Compose as its provider. It starts a systemd user instance (linger) for Podman's cgroups, healthchecks and API socket, and sets `DOCKER_SOCKET` to that socket and `ACESWARM_ENGINES_INTERNAL=true`, as `.env.example` describes for Podman.
+The `stack-podman-1` and `stack-podman-2` runners (`ubuntu-26.04`) run AceSwarm like a host that starts it with `docker compose up` on rootless Podman. `e2e/podman.sh setup` installs `podman`, `podman-docker` and `docker-compose-v2` from the distribution, so `docker` runs Podman and `docker compose` runs `podman compose` with Docker Compose as its provider. It starts a systemd user instance (linger) for Podman's cgroups, healthchecks and API socket, and sets `DOCKER_SOCKET` to that socket and `ACESWARM_ENGINES_INTERNAL=true`, as `.env.example` describes for Podman.
 
 - **Faults go into Podman's network namespace.** Rootless containers reach the outside through rootless Podman's own network namespace, not the host's forwarding path, so the host's `DOCKER-USER` chain never sees their traffic. With `E2E_RUNTIME=podman`, the specs add their `DROP` rules to that namespace's `FORWARD` chain instead (`e2e/podman.sh iptables`), which also sees container traffic only.
 - **AppArmor on Ubuntu 26.04.** Its AppArmor ships a profile for `/usr/bin/wg` that only lets `wg` read `/etc/wireguard`. That is why the mesh keeps its private key there. The gateway image installs `wg` as `/usr/local/sbin/wg` for the same reason: rootless containers have no AppArmor profile of their own, so the host's profile would apply to the container's `/usr/bin/wg` (see the netgw stage in `Dockerfile`).

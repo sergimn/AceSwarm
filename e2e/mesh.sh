@@ -26,9 +26,10 @@
 #   mesh.sh wait-fetched NAME ROLE...
 #                                  waits (up to 2 minutes) until each ROLE that joined fetched NAME
 #
-# Roles: wg (WireGuard server), source (Acestream broadcast), stack and stack-podman (AceSwarm and
-# the tests, on Docker and on rootless Podman) and stack-arm64 (the same on Docker on an arm64 runner).
-# The stacks share the other two.
+# Roles: wg (WireGuard server), source (Acestream broadcast), stack-docker-1 and stack-docker-2 (AceSwarm
+# and the tests, each running one half of the suite on Docker), stack-podman-1 and stack-podman-2 (the same
+# on rootless Podman) and stack-arm64 (the same on Docker on an arm64 runner). The stacks share the
+# other two.
 # Needs sudo, wireguard-tools, jq, node (for stun.ts) and gh with GH_TOKEN (actions: read).
 set -euo pipefail
 
@@ -53,8 +54,10 @@ job_name() {
   case "$1" in
     wg) echo "WireGuard server" ;;
     source) echo "Dummy Acestream broadcast" ;;
-    stack) echo "AceSwarm with real engines" ;;
-    stack-podman) echo "AceSwarm with real engines (Podman)" ;;
+    stack-docker-1) echo "AceSwarm with real engines (Docker, part 1)" ;;
+    stack-docker-2) echo "AceSwarm with real engines (Docker, part 2)" ;;
+    stack-podman-1) echo "AceSwarm with real engines (Podman, part 1)" ;;
+    stack-podman-2) echo "AceSwarm with real engines (Podman, part 2)" ;;
     stack-arm64) echo "AceSwarm with real engines (arm64)" ;;
     *)
       log "unknown role $1"
@@ -69,9 +72,11 @@ mesh_ip() {
   case "$1" in
     wg) echo 192.0.2.1 ;;
     source) echo 192.0.2.2 ;;
-    stack) echo 192.0.2.3 ;;
-    stack-podman) echo 192.0.2.4 ;;
+    stack-docker-1) echo 192.0.2.3 ;;
+    stack-podman-1) echo 192.0.2.4 ;;
     stack-arm64) echo 192.0.2.5 ;;
+    stack-docker-2) echo 192.0.2.6 ;;
+    stack-podman-2) echo 192.0.2.7 ;;
     *)
       log "unknown role $1"
       exit 2

@@ -1,18 +1,23 @@
-# End-to-end tests across five GitHub-hosted runners, with real Acestream engines (no mocks):
+# End-to-end tests across seven GitHub-hosted runners, with real Acestream engines (no mocks):
 #
-#   wg            a throwaway WireGuard server; generates one client profile per stack runner
-#   source        eight dummy live broadcasts from real Acestream engines, plus the tracker players
-#                 use: bc1-bc3 for one stack runner, bc4-bc6 for the other, bc7-bc8 for the arm64 one
-#   stack         AceSwarm on Docker with real engines, and the Playwright tests
-#   stack-podman  the same on rootless Podman, set up like a host that runs `docker compose up` on
-#                 Podman (e2e/podman.sh)
-#   stack-arm64   the same on Docker on an arm64 runner, with the arm64 engine (the Raspberry Pi's),
-#                 running only the hot standby cases tagged @arm64 (e2e/tests/standby.spec.ts), the
-#                 arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts) and the engine log test
-#                 (e2e/tests/engine-logs.spec.ts)
+#   wg              a throwaway WireGuard server; generates one client profile per stack runner
+#   source          fourteen dummy live broadcasts from real Acestream engines, plus the tracker players
+#                   use: three for each x86_64 stack runner (bc1-bc3 for stack-docker-1, bc4-bc6 for
+#                   stack-podman-1, bc9-bc11 for stack-docker-2, bc12-bc14 for stack-podman-2) and
+#                   bc7-bc8 for the arm64 one
+#   stack-docker-1  AceSwarm on Docker with real engines, and half of the Playwright tests
+#   stack-docker-2  the same, with the other half
+#   stack-podman-1  the same as stack-docker-1 on rootless Podman, set up like a host that runs
+#                   `docker compose up` on Podman (e2e/podman.sh)
+#   stack-podman-2  the same as stack-docker-2 on rootless Podman
+#   stack-arm64     the same on Docker on an arm64 runner, with the arm64 engine (the Raspberry Pi's),
+#                   running only the hot standby cases tagged @arm64 (e2e/tests/standby.spec.ts), the
+#                   arm64 disk cache test (e2e/tests/arm64-disk-cache.spec.ts) and the engine log test
+#                   (e2e/tests/engine-logs.spec.ts)
 #
-# All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter to the mesh and the
-# Podman leg (see "The Podman stack runner" in e2e/README.md).
+# The x86_64 suite is cut in two halves of about 25 minutes (e2e/parts.ts), so each runtime runs the whole
+# suite on two runners. All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter
+# to the mesh and the Podman legs (see "The Podman stack runner" in e2e/README.md).
 #
 # The runners can't accept connections from the internet, so they first join a WireGuard mesh by
 # hole punching, using STUN and this run's artifacts to find each other (e2e/mesh.sh). The
@@ -41,6 +46,9 @@ concurrency:
 env:
   # Per attempt, so a re-run never picks up the addresses of runners that are gone.
   MESH_ARTIFACT_PREFIX: mesh-${{ github.run_attempt }}-
+  # The roles of the stack job's matrix, which wg and source serve (e2e/test/workflow.test.ts checks
+  # that they match).
+  STACK_ROLES: stack-docker-1 stack-docker-2 stack-podman-1 stack-podman-2 stack-arm64
 
 jobs:
   wg:
@@ -76,11 +84,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Join the mesh
-        # A stack runner that is late or never starts must not take the other one's VPN down with
+        # A stack runner that is late or never starts must not take the others' VPN down with
         # it. One that fails before joining cancels the run from its own job.
         # Usually seconds; up to 10 minutes per peer for a runner that starts late.
         timeout-minutes: 20
-        run: e2e/mesh.sh join wg source "stack?" "stack-podman?" "stack-arm64?"
+        run: |
+          read -ra stacks <<<"$STACK_ROLES"
+          # Each stack runner is an optional peer: "ROLE?".
+          e2e/mesh.sh join wg source "${stacks[@]/%/?}"
         env:
           # Only this step reads the other runners' artifacts.
           GH_TOKEN: ${{ github.token }}
@@ -96,13 +107,18 @@ jobs:
       - name: Start the WireGuard server
         timeout-minutes: 10
         run: |
+          read -ra stacks <<<"$STACK_ROLES"
+          # One profile per stack runner: client-ROLE.
+          clients=("${stacks[@]/#/client-}")
           e2e/vpn.sh build
-          e2e/vpn.sh start "$(e2e/mesh.sh ip wg)" client-stack client-stack-podman client-stack-arm64
-          for client in client-stack client-stack-podman client-stack-arm64; do
+          e2e/vpn.sh start "$(e2e/mesh.sh ip wg)" "${clients[@]}"
+          for client in "${clients[@]}"; do
             e2e/mesh.sh share "$(e2e/vpn.sh profile "$client")"
           done
       - name: Serve until the tests are done
-        run: e2e/mesh.sh wait-all "done" stack stack-podman stack-arm64
+        run: |
+          read -ra stacks <<<"$STACK_ROLES"
+          e2e/mesh.sh wait-all "done" "${stacks[@]}"
       - name: Logs
         if: always()
         timeout-minutes: 5
@@ -145,7 +161,10 @@ jobs:
       - name: Join the mesh
         # Usually seconds; up to 10 minutes per peer for a runner that starts late.
         timeout-minutes: 20
-        run: e2e/mesh.sh join source wg "stack?" "stack-podman?" "stack-arm64?"
+        run: |
+          read -ra stacks <<<"$STACK_ROLES"
+          # Each stack runner is an optional peer: "ROLE?".
+          e2e/mesh.sh join source wg "${stacks[@]/%/?}"
         env:
           # Only this step reads the other runners' artifacts.
           GH_TOKEN: ${{ github.token }}
@@ -161,11 +180,13 @@ jobs:
       - name: Start the broadcasts
         timeout-minutes: 10
         run: |
-          e2e/broadcast.sh start "$(e2e/mesh.sh ip source)" 8
+          e2e/broadcast.sh start "$(e2e/mesh.sh ip source)" 14
           e2e/broadcast.sh wait > "$RUNNER_TEMP/broadcasts.json"
           e2e/mesh.sh share "$RUNNER_TEMP/broadcasts.json"
       - name: Serve until the tests are done
-        run: e2e/mesh.sh wait-all "done" stack stack-podman stack-arm64
+        run: |
+          read -ra stacks <<<"$STACK_ROLES"
+          e2e/mesh.sh wait-all "done" "${stacks[@]}"
       - name: Logs
         if: always()
         timeout-minutes: 5
@@ -189,19 +210,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The x86_64 runners run half of the suite each (part: e2e/parts.ts), so every runtime runs
+          # all of it on two runners. Each has broadcasts of its own.
           - runtime: docker
-            role: stack
+            role: stack-docker-1
             arch: amd64
-            label: ""
+            part: "1"
+            label: " (Docker, part 1)"
             os: ubuntu-26.04
             broadcasts: bc1,bc2,bc3
+          - runtime: docker
+            role: stack-docker-2
+            arch: amd64
+            part: "2"
+            label: " (Docker, part 2)"
+            os: ubuntu-26.04
+            broadcasts: bc9,bc10,bc11
           # Rootless Podman 5 from the distribution, as on a current Ubuntu host.
           - runtime: podman
-            role: stack-podman
+            role: stack-podman-1
             arch: amd64
-            label: " (Podman)"
+            part: "1"
+            label: " (Podman, part 1)"
             os: ubuntu-26.04
             broadcasts: bc4,bc5,bc6
+          - runtime: podman
+            role: stack-podman-2
+            arch: amd64
+            part: "2"
+            label: " (Podman, part 2)"
+            os: ubuntu-26.04
+            broadcasts: bc12,bc13,bc14
           # The Raspberry Pi's engine: the arm64 Android build, on an arm64 runner. Its job runs only the
           # hot standby cases tagged @arm64, which tell what a move to a standby costs with the arm64
           # engine, the arm64 disk cache test, which checks that it keeps its stream cache on disk, and
@@ -280,11 +319,14 @@ jobs:
           e2e/mesh.sh wait-file source broadcasts.json
           e2e/stack.sh check
       - name: Run the tests
-        # 36 to 43 minutes on an x86_64 runner. Playwright stops at 60 minutes (globalTimeout) and
-        # still writes its report, before this limit.
+        # This runner's half of the suite (e2e/parts.ts): about 25 minutes on an x86_64 runner.
+        # Playwright stops at 60 minutes (globalTimeout) and still writes its report, before this
+        # limit.
         if: matrix.arch != 'arm64'
         timeout-minutes: 65
         run: npm run e2e
+        env:
+          E2E_PART: ${{ matrix.part }}
       - name: Run the hot standby tests of the arm64 engine
         # The cases of e2e/tests/standby.spec.ts tagged @arm64: a stream with a hot standby fails over
         # and moves to it, and the job's log says what each change of reader cost and what the arm64

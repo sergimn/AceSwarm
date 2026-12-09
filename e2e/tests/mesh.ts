@@ -23,8 +23,11 @@ async function fetchText(url: string): Promise<string> {
   return await response.text();
 }
 
-/** This runner's mesh role: `stack`, `stack-podman` on the rootless Podman runner, or `stack-arm64` on the arm64 runner. */
-const ROLE = process.env["MESH_ROLE"] ?? "stack";
+/**
+ * This runner's mesh role (e2e/mesh.sh): `stack-docker-1` or `stack-docker-2` on Docker,
+ * `stack-podman-1` or `stack-podman-2` on rootless Podman, or `stack-arm64` on the arm64 runner.
+ */
+const ROLE = process.env["MESH_ROLE"] ?? "stack-docker-1";
 
 /** The client profile the WireGuard server on the other runner generated for this runner. */
 export async function remoteWireguardProfile(): Promise<string> {
