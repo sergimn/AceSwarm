@@ -19,6 +19,7 @@ import { effectivePreviewMode, loadPreviewChoice, savePreviewChoice } from "./pr
 import { PreviewManager } from "./previews.ts";
 import { SettingsDialog } from "./settings-dialog.ts";
 import { setupProblemTitle } from "./setup-problem.ts";
+import { VersionNotice } from "./versions.ts";
 import { WatchReporter } from "./watch.ts";
 
 const MAX_PREVIEWS = 12;
@@ -185,6 +186,7 @@ class App {
 trackInputMode(".tile");
 const app = new App();
 app.connect();
+new VersionNotice(element("#version"), element("#version-warning")).start();
 try {
   app.render(await api.snapshot());
 } catch (error) {

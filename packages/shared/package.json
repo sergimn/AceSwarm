@@ -7,6 +7,7 @@
     "./ace-id": "./src/ace-id.ts",
     "./ace-id-list": "./src/ace-id-list.ts",
     "./api-types": "./src/api-types.ts",
+    "./builds": "./src/builds.ts",
     "./env": "./src/env.ts",
     "./http": "./src/http.ts",
     "./iptv": "./src/iptv.ts",
@@ -15,6 +16,7 @@
     "./network-policy": "./src/network-policy.ts",
     "./network-policy-file": "./src/network-policy-file.ts",
     "./service": "./src/service.ts",
+    "./version": "./src/version.ts",
     "./wireguard": "./src/wireguard.ts"
   },
   "dependencies": {

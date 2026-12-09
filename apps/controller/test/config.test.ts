@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { ENGINE_MEMORY_OVERHEAD_MB, loadConfig, maxEngineMemoryCacheMb, minEngineMemoryMb } from "../src/config.ts";
+import {
+  defaultEngineImage,
+  ENGINE_MEMORY_OVERHEAD_MB,
+  loadConfig,
+  maxEngineMemoryCacheMb,
+  minEngineMemoryMb,
+} from "../src/config.ts";
 import { engineEnvironment, engineMounts } from "../src/engines.ts";
 
 /** The cache settings of an engine that keeps its cache in memory. */
@@ -256,5 +262,22 @@ describe("Asleep", () => {
     for (const value of ["-1", "twenty", "600000"]) {
       expect(() => loadConfig({ NORMAL_TIMEOUT: value }), value).toThrow(/NORMAL_TIMEOUT/);
     }
+  });
+});
+
+describe("defaultEngineImage", () => {
+  it("names the engine of the controller's own release, or main's newest for any other build", () => {
+    expect(defaultEngineImage("1.2.0")).toBe("ghcr.io/sergimn/aceswarm-engine:1.2.0");
+    expect(defaultEngineImage("1.3.0-rc.1")).toBe("ghcr.io/sergimn/aceswarm-engine:1.3.0-rc.1");
+    expect(defaultEngineImage("edge")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
+    expect(defaultEngineImage("dev")).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
+  });
+
+  it("is the engine of the version the config's environment names, unless ENGINE_IMAGE is set", () => {
+    expect(loadConfig({ ACESWARM_VERSION: "1.2.0" }).ENGINE_IMAGE).toBe("ghcr.io/sergimn/aceswarm-engine:1.2.0");
+    expect(loadConfig({}).ENGINE_IMAGE).toBe("ghcr.io/sergimn/aceswarm-engine:edge");
+    expect(loadConfig({ ACESWARM_VERSION: "1.2.0", ENGINE_IMAGE: "example/engine:1" }).ENGINE_IMAGE).toBe(
+      "example/engine:1",
+    );
   });
 });

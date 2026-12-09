@@ -1,6 +1,16 @@
 import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
+import { buildInfo, isReleaseVersion } from "@aceswarm/shared/version";
 import { z } from "zod";
 import { parseInternal } from "./engines-network.ts";
+
+/**
+ * The engine image of the controller's own version, which compose.yaml also names: a release's
+ * engine, or main's newest (`edge`) for any other build.
+ */
+export function defaultEngineImage(version: string): string {
+  const tag = isReleaseVersion(version) ? version : "edge";
+  return `ghcr.io/sergimn/aceswarm-engine:${tag}`;
+}
 
 /**
  * What an engine uses besides its memory cache, as the dashboards count it: 146 to 162 MB in
@@ -74,7 +84,8 @@ const schema = z
     UI_DIR: z.string().default(new URL("../public", import.meta.url).pathname),
     DOCKER_HOST: dockerHost,
     STACK_NAME: stackName,
-    ENGINE_IMAGE: z.string().default("ghcr.io/sergimn/aceswarm-engine:latest"),
+    // Unset, the engine of the controller's own version: see loadConfig.
+    ENGINE_IMAGE: z.string(),
     ENGINE_NETWORK: z.string().default("aceswarm_engines"),
     /**
      * The engines network is internal (ACESWARM_ENGINES_INTERNAL, which compose.yaml also gives the
@@ -268,7 +279,9 @@ function withAliases(env: Record<string, string | undefined>): Record<string, st
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  return parseEnv(schema, withAliases(env));
+  const set = withAliases(env);
+  set["ENGINE_IMAGE"] ??= defaultEngineImage(buildInfo(env).version);
+  return parseEnv(schema, set);
 }
 
 const cleanupSchema = z.object({ DOCKER_HOST: dockerHost, STACK_NAME: stackName });

@@ -7,14 +7,14 @@ description: How to start, restart, rebuild or update the AceSwarm stack, and ch
 
 Run from the repository's root. `.env` sets `COMPOSE_PROFILES`, so plain commands include the monitoring services. Never print `.env`: it can hold secrets.
 
-| Task                                                                    | Command                                                                                     |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Start, or apply a changed `.env` or `compose.yaml`                      | `docker compose up -d`                                                                      |
-| Start again after `docker compose stop`                                 | `docker compose start`                                                                      |
-| Rebuild the images from this checkout, then apply                       | `docker compose --profile build build && docker compose up -d`                              |
-| Update to a release (read its notes first, on the Releases page)        | `git fetch --tags && git checkout vX.Y.Z`, then the row below                               |
-| Pull this checkout's images again (`ACESWARM_VERSION=edge` moves)       | `docker compose pull && docker compose --profile build pull engine && docker compose up -d` |
-| Restart one service (engines keep playing through a controller restart) | `docker compose restart controller`                                                         |
+| Task                                                                                                                              | Command                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Start, or apply a changed `.env` or `compose.yaml`                                                                                | `docker compose up -d`                                                                      |
+| Start again after `docker compose stop`                                                                                           | `docker compose start`                                                                      |
+| Rebuild the images from this checkout, then apply                                                                                 | `docker compose --profile build build && docker compose up -d`                              |
+| Update to a release (read its notes first, on the Releases page)                                                                  | `git fetch --tags && git checkout vX.Y.Z`, then the row below                               |
+| Pull this checkout's images again (`ACESWARM_VERSION=edge` moves; on `main` before the first release, only with `edge`, or build) | `docker compose pull && docker compose --profile build pull engine && docker compose up -d` |
+| Restart one service (engines keep playing through a controller restart)                                                           | `docker compose restart controller`                                                         |
 
 Check it:
 

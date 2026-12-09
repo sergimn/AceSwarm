@@ -9,6 +9,7 @@ import {
   type BulkAddResponse,
   type BulkAddResult,
   type SettingsPatch,
+  type VersionsView,
 } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import { IPTV_PLAYLIST_FILE, IPTV_PLAYLIST_PATH } from "@aceswarm/shared/iptv";
@@ -85,6 +86,8 @@ export interface ServerOptions {
    * their segments back as soon as a restarted controller listens.
    */
   ready?: Promise<void>;
+  /** The version of every part of AceSwarm (see `VersionCheck`). */
+  versions?: () => VersionsView;
 }
 
 /** Registers the REST API, the live event stream, the HLS proxy, the playlist for IPTV apps and the static UI. */
@@ -104,6 +107,10 @@ export async function registerRoutes(
   }
 
   app.get("/api/snapshot", () => orchestrator.snapshot());
+  const versions = options.versions;
+  if (versions !== undefined) {
+    app.get("/api/versions", () => versions());
+  }
   app.get("/api/streams", () => orchestrator.snapshot().streams);
 
   app.post("/api/streams", async (request, reply) => {

@@ -228,6 +228,34 @@ a {
   font-size: 0.8em;
 }
 
+.version {
+  margin: 0 0 4px;
+}
+
+/* The services run different versions, or the page is from before an update (see versions.ts). */
+.version[data-mismatch="true"] {
+  color: var(--amber);
+}
+
+.version-warning {
+  align-self: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--amber);
+  font-size: 0.85em;
+}
+
+/* Empty while there is nothing to warn about, but still in the page for screen readers. */
+.version-warning:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
 /* Grid and tiles ---------------------------------------------------------------------------- */
 
 .grid {
