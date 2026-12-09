@@ -9,8 +9,9 @@
  * the cases of a file depend on each other (most run in serial mode).
  *
  * The minutes are the sum of Playwright's per-test times of a Podman run (PR #146, run
- * 48167139920); the halves are close to equal. When a half grows by 5 minutes or more over the
- * other, move a spec over. e2e/test/parts.test.ts fails when a spec file is in no half, or in two.
+ * 48167139920); the halves are close to equal, and took 23 to 25 minutes in the first run of the
+ * split (PR #149). When a half grows by 5 minutes or more over the other, move a spec over.
+ * e2e/test/parts.test.ts fails when a spec file is in no half, or in two.
  */
 export const PARTS: Record<string, readonly string[]> = {
   // 23.6 minutes.
