@@ -110,7 +110,7 @@ sequenceDiagram
   and
     C->>S: Binding request from UDP 51000
     S-->>C: your public address is ip:port
-    C->>GH: upload mesh-N-stack
+    C->>GH: upload mesh-N-stack-docker-1
   end
   Note over A,C: STUN keeps refreshing the mapping every 10 s until WireGuard takes the port over
   A->>GH: poll the run's artifacts, download the other two
@@ -172,7 +172,7 @@ flowchart LR
   ACE & CID -- "broadcasts.json on the mesh" --> TESTS[stack runner]
 ```
 
-`e2e/broadcast.sh start HOST 6` runs the parts, and `broadcast.sh wait` prints `broadcasts.json`: a name, a title, an infohash and a content ID per broadcast. The engine's cache file is named after the infohash, and `acestreamengine --get-file-info-with-id` prints the content ID of a transport file. A fresh engine resolves either one through Acestream's lookup service.
+`e2e/broadcast.sh start HOST 14` runs the parts, and `broadcast.sh wait` prints `broadcasts.json`: a name, a title, an infohash and a content ID per broadcast. The engine's cache file is named after the infohash, and `acestreamengine --get-file-info-with-id` prints the content ID of a transport file. A fresh engine resolves either one through Acestream's lookup service.
 
 Two quirks of the 3.2.11 Linux engine shape it:
 

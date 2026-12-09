@@ -349,7 +349,7 @@ jobs:
       - name: Run the arm64 tests
         # The first goals of this leg: the arm64 engine keeps its stream cache on disk, which
         # e2e/tests/arm64-disk-cache.spec.ts checks, and its log lines say their level
-        # (e2e/tests/engine-logs.spec.ts). The other stack jobs run the whole suite instead.
+        # (e2e/tests/engine-logs.spec.ts). The other stack jobs run a half of the suite each instead.
         # Also when the hot standby tests failed, which these tests don't depend on, but not when
         # a step before them did.
         if: ${{ !cancelled() && matrix.arch == 'arm64' && steps.standby.outcome != 'skipped' }}
