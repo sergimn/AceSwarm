@@ -1,7 +1,9 @@
 import { fastify, LogController, type FastifyBaseLogger, type FastifyInstance } from "fastify";
-import { collectDefaultMetrics, Registry } from "@prometheus-io/client";
+import { collectDefaultMetrics, Gauge, Registry } from "@prometheus-io/client";
+import type { ServiceVersion } from "./api-types.ts";
 import { inSubnet } from "./ipv4.ts";
 import type { Logger } from "./logger.ts";
+import { buildInfo, type BuildInfo } from "./version.ts";
 
 export interface ServiceOptions {
   name: string;
@@ -15,6 +17,8 @@ export interface ServiceOptions {
    * to move it off its VPN).
    */
   blockedClients?: readonly string[];
+  /** The version the service runs; its image's by default. */
+  build?: BuildInfo;
 }
 
 export interface Service {
@@ -24,12 +28,20 @@ export interface Service {
 
 /**
  * Builds a Fastify instance with the endpoints every service exposes: `/healthz` for Docker
- * health checks and `/metrics` for Alloy to scrape.
+ * health checks, `/metrics` for Prometheus to scrape and `/version` for the controller to compare
+ * with its own.
  */
 export function createService(options: ServiceOptions): Service {
   const registry = new Registry();
   registry.setDefaultLabels({ service: options.name });
   collectDefaultMetrics({ register: registry });
+  const build = options.build ?? buildInfo();
+  new Gauge({
+    name: "aceswarm_build_info",
+    help: "1 for the version of AceSwarm the service runs, and the commit it was built from",
+    labelNames: ["version", "commit"],
+    registers: [registry],
+  }).set({ version: build.version, commit: build.commit }, 1);
 
   const loggerInstance: FastifyBaseLogger = options.logger;
   const app = fastify({
@@ -51,6 +63,8 @@ export function createService(options: ServiceOptions): Service {
     const problem = options.health?.();
     return problem === undefined ? { status: "ok" } : reply.code(503).send({ status: "unhealthy", problem });
   });
+
+  app.get("/version", (): ServiceVersion => ({ service: options.name, ...build }));
 
   app.get("/metrics", async (_request, reply) => {
     const body = await registry.metrics();

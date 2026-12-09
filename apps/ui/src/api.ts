@@ -4,6 +4,7 @@ import type {
   Settings,
   Snapshot,
   StreamView,
+  VersionsView,
   WireguardProfileView,
 } from "@aceswarm/shared/api-types";
 
@@ -49,6 +50,7 @@ async function json(method: string, path: string, body?: unknown): Promise<unkno
 
 export const api = {
   snapshot: async (): Promise<Snapshot> => (await json("GET", "/api/snapshot")) as Snapshot,
+  versions: async (): Promise<VersionsView> => (await json("GET", "/api/versions")) as VersionsView,
   addStream: async (aceId: string, name: string): Promise<StreamView> =>
     (await json("POST", "/api/streams", name.length > 0 ? { aceId, name } : { aceId })) as StreamView,
   /** Adds a pasted list, one stream per line; `enabled` says whether the new streams start right away. */

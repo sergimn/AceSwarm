@@ -3033,7 +3033,7 @@
     },
     {
       "type": "table",
-      "title": "Engine versions",
+      "title": "Acestream engine versions",
       "id": 79,
       "datasource": {
         "type": "prometheus",
@@ -3177,7 +3177,7 @@
       },
       "description": "Every time an engine was removed, restarted or exited in the dashboard's range, newest first: the engines of the streams picked above, and with All also the shared engines and the canary engines. An engine's name has its stream's id, or its path for a shared engine or a canary engine; the Ace Swarm streams dashboard has this table for each stream by name. From the controller's log, so it needs the logs data source. What: Removed, Restarted in its container by the controller, or Exited: the engine's process ended, and the container runtime starts it again. Why: moved (the stream plays from another engine now), move-failed (the new engine of a move that failed, at once or after it was kept to try again), standby-removed (a hot standby that failed or is no longer needed), sharing (the stream plays from its path's shared engine now), stopped (the stream was stopped, disabled or deleted), leftover (an engine nothing used, such as one an earlier run of the controller left behind), restart (a recovery step, a restart by hand, or a standby that brought no data), oom-killed (it exceeded its memory limit, ENGINE_MEMORY_MB) and exited (it ended by itself, or was stopped or restarted from outside). A shared engine goes for other reasons: replaced (a new engine took its place), idle (no stream used it any more) and unresponsive (it stopped answering), and a canary engine once it checked its path (checked). More: what the controller adds to the reason. Was: what the engine was for when it went (playing, standby, kept, starting, shared, canary or other), on the network path in Path; both are empty for an engine that went within seconds of its start. Ran for: from the engine's start, or its last restart, until then.",
       "gridPos": {
-        "h": 8,
+        "h": 16,
         "w": 12,
         "x": 12,
         "y": 204
@@ -3368,6 +3368,119 @@
       }
     },
     {
+      "type": "table",
+      "title": "AceSwarm versions",
+      "id": 97,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engine image line is the image new engines start from (ENGINE_IMAGE, aceswarm_engine_image_info). The engines lines count the running engines by the version and commit of their image (aceswarm_engine_images): an engine keeps its image until the controller replaces it with a new engine, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. unknown: an image that doesn't say its version (one of your own, or from before versions); a service from before versions has no line.",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 212
+      },
+      "targets": [
+        {
+          "expr": "sum by (service, version, commit) (aceswarm_build_info or label_replace(aceswarm_engine_image_info, \"service\", \"engine image\", \"\", \"\") or label_replace(aceswarm_engine_images, \"service\", \"engines\", \"\", \"\"))",
+          "range": false,
+          "instant": true,
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "service": 0,
+              "version": 1,
+              "commit": 2,
+              "Value": 3
+            },
+            "renameByName": {
+              "service": "Part",
+              "version": "Version",
+              "commit": "Commit",
+              "Value": "How many"
+            }
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Part"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 110
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Version"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 90
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Commit"
+            },
+            "properties": [
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "regex",
+                    "options": {
+                      "pattern": "^([0-9a-f]{7})[0-9a-f]*$",
+                      "result": {
+                        "text": "$1"
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Part",
+            "desc": false
+          }
+        ]
+      }
+    },
+    {
       "type": "row",
       "title": "Network paths",
       "id": 17,
@@ -3376,7 +3489,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 212
+        "y": 220
       },
       "panels": []
     },
@@ -3393,7 +3506,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 213
+        "y": 221
       },
       "targets": [
         {
@@ -3457,7 +3570,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 219
+        "y": 227
       },
       "targets": [
         {
@@ -3516,7 +3629,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 225
+        "y": 233
       },
       "targets": [
         {
@@ -3551,7 +3664,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 225
+        "y": 233
       },
       "targets": [
         {
@@ -3586,7 +3699,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 225
+        "y": 233
       },
       "targets": [
         {
@@ -3623,7 +3736,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 233
+        "y": 241
       },
       "targets": [
         {
@@ -3664,7 +3777,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 233
+        "y": 241
       },
       "targets": [
         {
@@ -3704,7 +3817,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 233
+        "y": 241
       },
       "targets": [
         {
@@ -3775,7 +3888,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 241
+        "y": 249
       },
       "panels": []
     },
@@ -3792,7 +3905,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 242
+        "y": 250
       },
       "targets": [
         {
@@ -3869,7 +3982,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 242
+        "y": 250
       },
       "interval": "1m",
       "targets": [
@@ -3921,7 +4034,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 242
+        "y": 250
       },
       "interval": "1m",
       "targets": [
@@ -3973,7 +4086,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 242
+        "y": 250
       },
       "targets": [
         {
@@ -4050,7 +4163,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 250
+        "y": 258
       },
       "targets": [
         {
@@ -4138,7 +4251,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 258
+        "y": 266
       },
       "panels": []
     },
@@ -4155,7 +4268,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -4209,7 +4322,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -4271,7 +4384,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 259
+        "y": 267
       },
       "targets": [
         {
@@ -4328,7 +4441,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 267
+        "y": 275
       },
       "targets": [
         {
@@ -4369,7 +4482,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 275
+        "y": 283
       },
       "panels": []
     },
@@ -4386,7 +4499,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 276
+        "y": 284
       },
       "targets": [
         {
@@ -4450,7 +4563,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 282
+        "y": 290
       },
       "targets": [
         {
@@ -4555,7 +4668,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 282
+        "y": 290
       },
       "targets": [
         {
@@ -4620,7 +4733,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 282
+        "y": 290
       },
       "targets": [
         {
@@ -4677,7 +4790,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 290
+        "y": 298
       },
       "targets": [
         {
@@ -4725,7 +4838,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 290
+        "y": 298
       },
       "targets": [
         {
@@ -4765,7 +4878,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 290
+        "y": 298
       },
       "targets": [
         {
@@ -4830,7 +4943,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 298
+        "y": 306
       },
       "panels": []
     },
@@ -4846,7 +4959,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 299
+        "y": 307
       },
       "targets": [
         {
@@ -4882,7 +4995,7 @@
         "h": 8,
         "w": 9,
         "x": 0,
-        "y": 309
+        "y": 317
       },
       "targets": [
         {
@@ -5027,7 +5140,7 @@
         "h": 8,
         "w": 9,
         "x": 9,
-        "y": 309
+        "y": 317
       },
       "targets": [
         {
@@ -5170,7 +5283,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 309
+        "y": 317
       },
       "targets": [
         {
@@ -5265,7 +5378,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 317
+        "y": 325
       },
       "targets": [
         {
@@ -5300,7 +5413,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 327
+        "y": 335
       },
       "targets": [
         {

@@ -96,3 +96,20 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.instance }} is not answering metrics scrapes"
+      - alert: AceSwarmVersionMismatch
+        # The services and the engine image new engines start from (one of the admin's own, which doesn't say its
+        # version, is left out). Not the engines: they keep their image until they are replaced, so after an update
+        # some run the old version for a while, which the page shows. The 10 minutes let an update replace every
+        # service. By commit too, which tells two builds of main apart (every image of a release is built from its
+        # tag's commit). A service that answers scrapes without aceswarm_build_info is from before versions.
+        expr: >-
+          count(count by (version, commit) (aceswarm_build_info or aceswarm_engine_image_info{version!="unknown"})) > 1
+          or count(up{job="aceswarm"} == 1) > count(aceswarm_build_info)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: >-
+            The controller, transcoder, network gateway and engine image don't all run the same version of
+            AceSwarm, and only parts of one version are known to work together; the AceSwarm versions panel shows
+            which runs what: update them all to one version (and check ENGINE_IMAGE in .env)

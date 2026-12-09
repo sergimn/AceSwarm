@@ -34,6 +34,8 @@ Ace Swarm collects your Acestream streams in one place. You watch them in a brow
 
 You need Docker with the Compose plugin, or Podman 5 with Docker Compose (see [Podman](#podman)).
 
+Until the first release, and to run `main`, which is ahead of the releases: leave out the `git checkout` line below and stay on `main`. Then either build the images with `docker compose --profile build build` in place of the two `pull` commands, or set `ACESWARM_VERSION=edge` in `.env`, and the two `pull` commands take the newest build of `main`.
+
 ```sh
 git clone https://github.com/sergimn/AceSwarm.git
 cd AceSwarm
@@ -46,9 +48,7 @@ docker compose up -d
 
 Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the engine 10–30 seconds to find peers.
 
-Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`.
-
-Until the first release, and to run `main`, which is ahead of the releases: stay on `main`, and build the images from it with `docker compose --profile build build` in place of the two `pull` commands. Or set `ACESWARM_VERSION=edge` in `.env`, and the two `pull` commands take the newest build of `main`. The second pulls the engine, which the controller only pulls by itself when it has no image of that name: a locally built engine would stay otherwise.
+Every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of a release's tag runs that release's images. The parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version, so leave `ACESWARM_VERSION` unset in `.env`. The second `pull` command pulls the engine, which the controller only pulls by itself when it has no image of that name: a locally built engine would stay otherwise.
 
 ### Updating
 
@@ -60,7 +60,7 @@ docker compose --profile build pull engine
 docker compose up -d
 ```
 
-Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. A `.env` made before releases existed sets `ACESWARM_VERSION=latest` and `ENGINE_IMAGE=...:latest`: remove those lines (and `ACESWARM_IMAGE_PREFIX`), or the checkout's version doesn't apply. Streams keep playing through the update: an engine that was running goes on with its image until its stream restarts, and the next engine has the new one. When engines of the old release must not run on, the notes say so, and to run `docker compose down` first. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
+Read the release's notes on the Releases page first: they say what changed, and what to do when a setting changed. A `.env` made before releases existed sets `ACESWARM_VERSION=latest` and `ENGINE_IMAGE=...:latest`: remove those lines (and `ACESWARM_IMAGE_PREFIX`), or the checkout's version doesn't apply. Streams keep playing through the update: an engine that was running goes on with its image until the controller replaces it with a new engine, and the next engine has the new one. The bottom of the page shows the version it runs, and the top warns when its parts run different versions, as after an update of only some of them. When engines of the old release must not run on, the notes say so, and to run `docker compose down` first. Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](RELEASING.md) says how releases are made.
 
 Ace Swarm has no login. Keep port 8080 on your local network and don't expose it to the internet.
 

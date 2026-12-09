@@ -14,12 +14,29 @@ import { parseArgs } from "node:util";
 import { compareVersions, isPrerelease, parseTag, type Version } from "../../../scripts/release/semver.ts";
 import { areas, kind, parseSubject, settingsFiles, stripTrailers, type MergedPr } from "./pr-areas.ts";
 
-const { values } = parseArgs({
-  options: {
-    since: { type: "string" },
-    until: { type: "string", default: "origin/main" },
-  },
-});
+const USAGE = "Usage: node .claude/skills/release/gather-prs.ts [--since <tag>] [--until <ref>]\n";
+
+function options(): { since?: string; until: string; help: boolean } {
+  try {
+    const { values } = parseArgs({
+      options: {
+        since: { type: "string" },
+        until: { type: "string", default: "origin/main" },
+        help: { type: "boolean", short: "h", default: false },
+      },
+    });
+    return values;
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n${USAGE}`);
+    process.exit(2);
+  }
+}
+
+const values = options();
+if (values.help) {
+  process.stdout.write(USAGE);
+  process.exit(0);
+}
 const until = values.until;
 // Piped into `head`, the output may stop being read before it ends.
 process.stdout.on("error", (error: NodeJS.ErrnoException) => {
@@ -28,7 +45,16 @@ process.stdout.on("error", (error: NodeJS.ErrnoException) => {
   }
   process.exit(0);
 });
-const git = (...args: string[]): string => execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20 });
+function git(...args: string[]): string {
+  try {
+    return execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (error) {
+    // A ref that doesn't exist, such as a mistyped --since: git's own message says which.
+    const stderr = (error as { stderr?: string }).stderr ?? "";
+    process.stderr.write(`git ${args.join(" ")} failed: ${stderr.trim() || (error as Error).message}\n`);
+    process.exit(2);
+  }
+}
 
 if (git("rev-parse", "--is-shallow-repository").trim() === "true") {
   process.stderr.write("This clone is shallow: run `git fetch --unshallow --tags origin` first.\n");

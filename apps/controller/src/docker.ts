@@ -28,6 +28,14 @@ export interface ContainerSummary {
   Names: string[];
   State: string;
   Labels: Record<string, string>;
+  /** The id of the image the container was created from (`sha256:...`). */
+  ImageID?: string;
+}
+
+/** Subset of `GET /images/{name}/json`. */
+export interface ImageDetails {
+  Id: string;
+  Config?: { Env?: string[] | null } | null;
 }
 
 /** Subset of `GET /containers/{id}/json`. */
@@ -158,6 +166,16 @@ export class DockerClient {
 
   async removeContainer(id: string): Promise<void> {
     await this.drain(this.call("DELETE", `/containers/${encodeURIComponent(id)}?force=1&v=1`, undefined, [204, 404]));
+  }
+
+  /** An image's id and environment; undefined when there is no image of that name. */
+  async inspectImage(reference: string): Promise<ImageDetails | undefined> {
+    const response = await this.call("GET", `/images/${encodeURIComponent(reference)}/json`, undefined, [200, 404]);
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    return (await response.json()) as ImageDetails;
   }
 
   async imageExists(reference: string): Promise<boolean> {

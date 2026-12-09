@@ -68,3 +68,17 @@ it("exits once, right after a shutdown that finishes", async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(exits).toEqual([0]);
 });
+
+it("says which version it runs, at /version and in its metrics", async () => {
+  const service = createService({
+    name: "transcoder",
+    logger: createLogger("test", "silent"),
+    build: { version: "1.2.0", commit: "abc123" },
+  });
+
+  const answer = await service.app.inject({ method: "GET", url: "/version" });
+  expect(answer.json()).toEqual({ service: "transcoder", version: "1.2.0", commit: "abc123" });
+  const metrics = await service.app.inject({ method: "GET", url: "/metrics" });
+  expect(metrics.body).toContain('aceswarm_build_info{version="1.2.0",commit="abc123",service="transcoder"} 1');
+  await service.app.close();
+});
