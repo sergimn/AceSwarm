@@ -325,7 +325,9 @@ test("in Normal, a stream nobody watches plays from its path's shared engine, an
 
 test("asleep, no engine runs: the streams stop, and start again once a player outside the page wakes it up", async () => {
   const { start, events, removalReasons, removedEngines } = await harness();
-  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: 300 };
+  // Normal waits as long as a test may take for someone to watch a stream, until the one who does
+  // leaves: a runner that is slow to add the streams must not find AceSwarm asleep before then.
+  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: SLOW_RUNNER_MS };
   const { orchestrator } = await start({ mode: "normal", modes, modeCheckMs: 20, pathPollMs: 20 });
   const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
   const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
@@ -342,6 +344,8 @@ test("asleep, no engine runs: the streams stop, and start again once a player ou
   };
   await plays(one.id, false);
   await plays(two.id, true);
+  // Now it falls asleep soon after they leave.
+  modes.normalTimeoutMs = 300;
   orchestrator.reportViewer("aaaaaaaa", null, "Chrome");
   await vi.waitFor(
     () => {
@@ -392,59 +396,69 @@ test("asleep, no engine runs: the streams stop, and start again once a player ou
   expect(events.indexOf(`create engine ${one.id}`)).toBeLessThan(events.indexOf(`start pipeline ${one.id}`));
 });
 
-test("a player that asks while the stream's last run is still going away waits for it, for a while", async () => {
+/**
+ * AceSwarm that fell asleep while its one stream played, with stopping the stream's pipeline held up
+ * until `release` is resolved (a stop behind a step in progress takes a while): the stream's last
+ * run is still going away. `externalTimeoutMs` is how long a player outside the page counts as a
+ * viewer after it asked, and `teardownWaitMs` how long a request for its playlist waits for the run.
+ */
+async function asleepBehindATeardown(options: { externalTimeoutMs: number; teardownWaitMs: number }) {
   const { start, events, holds } = await harness();
   const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: 300 };
-  // A player outside the page counts for 100 ms after it asked, here.
-  const viewers = new Viewers({ pingMs: 60_000, externalTimeoutMs: 100 });
+  const viewers = new Viewers({ pingMs: 60_000, externalTimeoutMs: options.externalTimeoutMs });
   const { orchestrator } = await start({
     mode: "hyperactive",
     modes,
     viewers,
     modeCheckMs: 20,
     pathPollMs: 20,
-    teardownWaitMs: 1000,
+    teardownWaitMs: options.teardownWaitMs,
   });
   const { id } = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  const playing = async () => {
-    await vi.waitFor(
-      () => {
-        expect(orchestrator.getStream(id)?.state).toBe("playing");
-      },
-      { timeout: 10_000, interval: 20 },
-    );
-  };
-  const fallsAsleep = async (stops: number) => {
-    await vi.waitFor(
-      () => {
-        expect(orchestrator.snapshot().mode.mode).toBe("asleep");
-        expect(events.filter((event) => event === `stop pipeline ${id}`)).toHaveLength(stops);
-      },
-      { timeout: 10_000, interval: 20 },
-    );
-  };
-  await playing();
-  // It falls asleep, and stopping its pipeline takes a while.
-  const slow = Promise.withResolvers<undefined>();
-  holds.teardown = slow.promise;
+  await eventually(() => {
+    expect(orchestrator.getStream(id)?.state).toBe("playing");
+  });
+  const release = Promise.withResolvers<undefined>();
+  holds.teardown = release.promise;
   await orchestrator.updateSettings({ mode: "normal" });
-  await fallsAsleep(1);
+  await eventually(() => {
+    expect(orchestrator.snapshot().mode.mode).toBe("asleep");
+    expect(events.filter((event) => event === `stop pipeline ${id}`)).toHaveLength(1);
+  });
   expect(orchestrator.hasExternalPlaylist(id)).toBe(false);
+  return { orchestrator, id, release };
+}
+
+test("a player that asks while the stream's last run is still going away waits for it", async () => {
+  // The player counts for as long as the test may take: it is the stream's viewer until the stream
+  // plays, as Normal (300 ms idle here) would send AceSwarm back to sleep on a runner that is slow to
+  // start it. The wait for the run is long too, as the release must be what ends it, not the time.
+  const { orchestrator, id, release } = await asleepBehindATeardown({
+    externalTimeoutMs: SLOW_RUNNER_MS,
+    teardownWaitMs: SLOW_RUNNER_MS / 2,
+  });
   let answered = false;
   const asked = orchestrator.wakeForPlayer(id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20").then(() => {
     answered = true;
   });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(orchestrator.snapshot().mode.mode).toBe("normal");
+  // AceSwarm wakes up at once, as the player counts, but the request stays unanswered while the
+  // stream's last run is going away.
+  await eventually(() => {
+    expect(orchestrator.snapshot().mode.mode).toBe("normal");
+  });
   expect(answered).toBe(false);
-  slow.resolve(undefined);
+  expect(orchestrator.hasExternalPlaylist(id)).toBe(false);
+  release.resolve(undefined);
   await asked;
   expect(orchestrator.hasExternalPlaylist(id)).toBe(true);
-  await playing();
+  await eventually(() => {
+    expect(orchestrator.getStream(id)?.state).toBe("playing");
+  });
+});
 
-  // When that takes longer than the wait, the request goes on after it, without a playlist yet.
-  holds.teardown = new Promise(() => undefined);
-  await fallsAsleep(2);
+test("a request that waits in vain for the stream's last run to go away goes on without a playlist", async () => {
+  const { orchestrator, id } = await asleepBehindATeardown({ externalTimeoutMs: SLOW_RUNNER_MS, teardownWaitMs: 1000 });
+  // The run never goes away: the request goes on once its wait is over, without a playlist yet.
   const before = Date.now();
   await orchestrator.wakeForPlayer(id, "192.0.2.7", "VLC/3.0.20 LibVLC/3.0.20");
   expect(Date.now() - before).toBeGreaterThanOrEqual(900);
