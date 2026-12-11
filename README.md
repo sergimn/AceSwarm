@@ -7,9 +7,7 @@
 
 Ace Swarm collects your Acestream streams in one place. You watch them in a browser that works with a TV remote. It keeps them playing and shows how healthy each one is.
 
-![The Ace Swarm page: a grid of twelve streams with their pictures. Eleven are live, one waits for its source, and the selected one shows its freshness, peers, countries, download speed and standby.](docs/images/screenshot.webp)
-
-_The channels in the picture are made up._
+![The Ace Swarm page: a grid of twelve streams. Eleven are live, one waits for its source, and the selected one shows its freshness, peers, countries, download speed and standby.](docs/images/screenshot.webp)
 
 - **A grid of live previews.** Select a tile to watch the stream full screen. Point at a tile with the mouse, or move to it with the remote, to see:
   - how fresh the picture is ("Now" while new frames arrive),

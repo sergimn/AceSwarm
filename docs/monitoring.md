@@ -1,6 +1,6 @@
 # Monitoring
 
-Monitoring is optional. Each service runs while its profile is in `COMPOSE_PROFILES` in `.env`, which has all three by default: see [Configuration](configuration.md).
+Monitoring is optional. Each service runs while its profile is in `COMPOSE_PROFILES` in `.env`, which `.env.example` sets to all three: see [Configuration](configuration.md).
 
 | Profile   | Service                                     | Port |
 | --------- | ------------------------------------------- | ---- |
