@@ -738,7 +738,7 @@ test("shutting down waits a moment for a teardown in progress, not for ever", as
 });
 
 test("a player outside the page counts as a viewer of a stream in the list, and goes with the stream", async () => {
-  const { start } = await harness();
+  const { start, holds, events } = await harness();
   const { orchestrator } = await start();
   const added = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
   // The address it asks at, which the page hands out.
@@ -756,7 +756,12 @@ test("a player outside the page counts as a viewer of a stream in the list, and 
   expect(orchestrator.getStream(added.id)?.viewers).toBe(1);
   expect(orchestrator.snapshot().streams.map(({ viewers }) => viewers)).toEqual([1]);
 
-  // A stream that is disabled has no viewers from that moment: its players lost their playlist.
+  // A stream that is disabled has no viewers from that moment: its players lost their playlist. Its
+  // run is torn down in the background, and the transcoder is held up stopping the pipeline, as it
+  // is behind a step in progress: whether that run is still going when the stream is enabled again
+  // must not depend on how quickly the test gets there.
+  const teardown = Promise.withResolvers<undefined>();
+  holds.teardown = teardown.promise;
   await orchestrator.updateStream(added.id, { enabled: false });
   expect(orchestrator.hasExternalPlaylist(added.id)).toBe(false);
   expect(orchestrator.viewers()).toEqual([]);
@@ -767,7 +772,12 @@ test("a player outside the page counts as a viewer of a stream in the list, and 
   // Enabled again at once, it has no playlist while its earlier run is torn down: the transcoder
   // still has that run's, which goes with its pipeline.
   await orchestrator.updateStream(added.id, { enabled: true });
+  await eventually(() => {
+    expect(events).toContain(`stop pipeline ${added.id}`);
+  });
   expect(orchestrator.hasExternalPlaylist(added.id)).toBe(false);
+  // Once that run is gone, the stream has its playlist.
+  teardown.resolve(undefined);
   await eventually(() => {
     expect(orchestrator.hasExternalPlaylist(added.id)).toBe(true);
   });
