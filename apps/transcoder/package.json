@@ -2,6 +2,7 @@
   "name": "@aceswarm/transcoder",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Runs ffmpeg per stream: browser-friendly full-quality HLS, low-res previews and thumbnails",
   "type": "module",
   "scripts": {
