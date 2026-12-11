@@ -2,6 +2,7 @@
   "name": "@aceswarm/netgw",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Network gateway: WireGuard tunnels, per-engine policy routing, path probes and peer tracking",
   "type": "module",
   "scripts": {

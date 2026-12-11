@@ -52,7 +52,8 @@ RUN --mount=type=cache,target=/root/.npm --mount=type=secret,id=build_ca,require
 FROM ${NODE_IMAGE} AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
-COPY package.json ./
+# The license travels with every copy of the program that is passed on.
+COPY LICENSE package.json ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/shared/src packages/shared/src
 

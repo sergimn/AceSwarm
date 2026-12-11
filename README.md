@@ -3,6 +3,7 @@
 [![E2E](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/sergimn/AceSwarm/actions/workflows/e2e.yml?query=branch%3Amain)
 [![Renovate enabled](https://img.shields.io/badge/renovate-enabled-brightgreen?logo=renovate)](https://github.com/sergimn/AceSwarm/pulls?q=is%3Apr+author%3Aapp%2Frenovate)
 [![Commit activity](https://img.shields.io/github/commit-activity/m/sergimn/AceSwarm)](https://github.com/sergimn/AceSwarm/graphs/commit-activity)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
 Ace Swarm collects your Acestream streams in one place. You watch them in a browser that works with a TV remote. It keeps them playing and shows how healthy each one is.
 
@@ -348,3 +349,7 @@ pipx install pre-commit && pre-commit install
 
 - Peer locations use the free [DB-IP](https://db-ip.com) IP to Country Lite database ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 - The engine images build on [martinbjeldbak/acestream-http-proxy](https://github.com/martinbjeldbak/acestream-http-proxy) (x86_64) and [jopsis/acestream](https://hub.docker.com/r/jopsis/acestream) (arm64).
+
+## License
+
+Ace Swarm is free software, released under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You can use, study, change and share it. If you run a changed version for other people over a network, the license asks you to offer them the source code of that version (section 13).
