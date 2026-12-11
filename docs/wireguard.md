@@ -6,7 +6,7 @@ Open **Network** and upload a WireGuard `.conf` file, or paste its contents.
 - Only the interface and peer keys are used. Hooks such as `PostUp` are rejected, because they would run commands.
 - Profiles are stored in a volume that only Ace Swarm can read.
 
-The gateway pings through every path and scores it. With `sticky-best`, a stream stays on its path until recovery needs to move it. It then moves to the best path, starting a new engine before stopping the old one so the picture isn't interrupted.
+The gateway pings through every path and scores it. With `PATH_STRATEGY=sticky-best`, the default, a stream stays on its path until recovery needs to move it. It then moves to the best path, starting a new engine before stopping the old one so the picture isn't interrupted.
 
 The gateway fails closed: an engine without an assigned path can't reach the internet at all, so a stream on a VPN never leaks out the direct connection. Engines also can't reach the host, its published ports, the LAN or a VPN's private addresses, so keep `ENGINE_DNS` on public resolvers: with a LAN resolver or a VPN's private one, engines can't resolve anything and no stream starts.
 

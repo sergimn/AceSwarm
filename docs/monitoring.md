@@ -1,5 +1,7 @@
 # Monitoring
 
+Monitoring is optional. Each service runs while its profile is in `COMPOSE_PROFILES` in `.env`, which has all three by default: see [Configuration](configuration.md).
+
 | Profile   | Service                                     | Port |
 | --------- | ------------------------------------------- | ---- |
 | `metrics` | Prometheus, with recording rules and alerts | 9090 |
