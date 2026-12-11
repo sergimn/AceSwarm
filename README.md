@@ -36,7 +36,7 @@ _The channels in the picture are made up._
 
 ## Quick start
 
-You need Docker with the Compose plugin, or Podman 5 with Docker Compose (see [Podman](docs/configuration.md#podman)).
+You need Docker with the Compose plugin, or Podman 5 with Docker Compose (see [Podman](docs/configuration.md#podman)). On a Raspberry Pi 5, read [Raspberry Pi 5](docs/configuration.md#raspberry-pi-5) first: its engine needs a kernel with 4 KB memory pages.
 
 Until the first release, and to run `main`, which is ahead of the releases: leave out the `git checkout` line below and stay on `main`. Then either build the images with `docker compose --profile build build` in place of the two `pull` commands, or set `ACESWARM_VERSION=edge` in `.env`, and the two `pull` commands take the newest build of `main`.
 

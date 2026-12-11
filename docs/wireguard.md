@@ -1,5 +1,7 @@
 # WireGuard
 
+A WireGuard profile gives the streams another network path next to the direct connection: a stream can move to it when its own path struggles, and each stream can use a different path.
+
 Open **Network** and upload a WireGuard `.conf` file, or paste its contents.
 
 - The gateway brings the tunnel up itself.
