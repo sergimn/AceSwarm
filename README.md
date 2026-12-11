@@ -9,10 +9,7 @@ Ace Swarm collects your Acestream streams in one place. You watch them in a brow
 
 ![The Ace Swarm page: a grid of twelve streams. Eleven are live, one waits for its source, and the selected one shows its freshness, peers, countries, download speed and standby.](docs/images/screenshot.webp)
 
-- **A grid of live previews.** Select a tile to watch the stream full screen. Point at a tile with the mouse, or move to it with the remote, to see:
-  - how fresh the picture is ("Now" while new frames arrive),
-  - how many peers are actually sending data (and how many the engine says are connected),
-  - where the peers sending data are from, as flags.
+- **A grid of live previews.** Select a tile to watch the stream full screen. Point at a tile with the mouse, or move to it with the remote, to see how fresh its picture is, how many peers send it data and where they are from.
 - **Names come by themselves.** A stream you add without a name takes its broadcast's own title as soon as it plays.
 - **Open in an external player.** One button in the full screen player hands the stream to VLC or another player on the same device, with every audio track of the broadcast, and with its original video where the player can play it. See [External players](docs/external-players.md).
 - **One playlist for IPTV apps.** **IPTV**, above **Settings**, gives out a playlist of every enabled stream for an IPTV app such as TiviMate or Kodi. An app that has its address follows the streams as you add and remove them. See [IPTV apps](docs/external-players.md#iptv-apps).
