@@ -3,6 +3,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ARM64_ONLY, PARTS, partFiles } from "../parts.ts";
 
+/**
+ * How long a test of this file may take. The first test that loads Playwright's configuration
+ * also loads `@playwright/test` itself, which takes about 0.25 s on an idle machine but 11.6 s on a
+ * CI runner that ran slowly, more than the 5 seconds vitest gives a test, though nothing under
+ * test was wrong. The other tests only read lists and take a few ms.
+ */
+const SLOW_RUNNER_MS = 20_000;
+vi.setConfig({ testTimeout: SLOW_RUNNER_MS });
+
 const SPECS = readdirSync(join(import.meta.dirname, "../tests"))
   .filter((file) => file.endsWith(".spec.ts"))
   .toSorted((a, b) => a.localeCompare(b, "en"));
