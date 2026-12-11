@@ -352,4 +352,4 @@ pipx install pre-commit && pre-commit install
 
 ## License
 
-Ace Swarm is free software, released under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You can use, study, change and share it. If you run a changed version for other people over a network, the license asks you to offer them the source of your changes (section 13).
+Ace Swarm is free software, released under the [GNU Affero General Public License, version 3](LICENSE) (`AGPL-3.0-only`). You can use, study, change and share it. If you run a changed version for other people over a network, the license asks you to offer them the source code of that version (section 13).
