@@ -41,7 +41,7 @@ One or two sentences on what this release brings.
 
 ### New
 
-- What users can do now that they couldn't, by the name the UI, README or `.env.example` gives it.
+- What users can do now that they couldn't, by the name the UI, the README, `docs/` or `.env.example` gives it.
 
 ### Changed
 
@@ -56,7 +56,7 @@ One or two sentences on what this release brings.
 - **One point per feature or fix.** Several pull requests that built one feature make one point. A fix for something added since the last release is not a fix: fold it into that feature's point.
 - **Check the settings.** For every pull request flagged with `.env.example` or `compose.yaml`, read that part of its diff. A renamed or removed setting, or a changed default, goes under "Before you update".
 - **Check the engine.** Engines that run go on with the old image through an update, next to the new controller. When a pull request in the "Engine image" area changed what the controller expects of an engine (its variables, entrypoint or API use), say under "Before you update" to run `docker compose down` before `docker compose up -d`.
-- **Check against the code as it is now.** A later pull request may have changed or undone an earlier one: describe the end result, and confirm it in the README or the code.
+- **Check against the code as it is now.** A later pull request may have changed or undone an earlier one: describe the end result, and confirm it in the README, `docs/` or the code.
 - **Dependency updates users notice** (Node.js, ffmpeg, the Acestream engine, a new major of Grafana or Prometheus) go under "Changed", with what they change. Leave the rest out.
 - **A point may end with its pull requests** (`(#123, #130)`) for readers who want the details. Leave empty headings out.
 - **Check the version against the notes.** Anything under "Before you update" needs a new major version (a new minor one before 1.0.0), a new feature a new minor one, and fixes alone a patch. Tell the owner when the version they picked doesn't fit.
