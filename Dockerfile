@@ -4,7 +4,7 @@
 # The engine image is engine/Dockerfile. Dependencies and the UI build run on the build machine's
 # platform, so a multi-arch build only emulates the small `apk add` of the network gateway.
 
-ARG NODE_IMAGE=docker.io/library/node:26.13.0-alpine3.23@sha256:e6c03d42b46af3b1e98207e59f06a43cfe5efd3ec4b4d3d9802bddf04f833374
+ARG NODE_IMAGE=docker.io/library/node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f
 
 FROM docker.io/mwader/static-ffmpeg:9.0.2@sha256:7d9bdaaf887f7e6ce6151f67325c344074b5ff1fb75316011c3376503e449a7b AS ffmpeg
 
