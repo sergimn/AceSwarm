@@ -27,6 +27,8 @@ FROM engine-${TARGETARCH}
 USER 0:0
 COPY --from=busybox /bin/busybox /usr/local/lib/aceswarm/busybox
 COPY --chmod=0755 engine/entrypoint.sh /usr/local/lib/aceswarm/entrypoint.sh
+# The license of AceSwarm's own scripts in this image, which travels with every copy of it.
+COPY --chmod=0644 LICENSE /usr/local/lib/aceswarm/LICENSE
 # Adds each line's level to the engine's log; the start scripts put its folder on PYTHONPATH. The
 # mode also goes to the folder this creates, which needs its execute bit, and Podman's builder takes
 # only numeric modes, so the file is 0755 too.
