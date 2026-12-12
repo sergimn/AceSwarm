@@ -197,24 +197,43 @@ async function addWatched(
   return { stream: (await streamById(request, id!))!, watcher };
 }
 
-/** Stops watching a stream, and waits until it plays from its path's shared engine again, without standbys. */
+/** Where a stream plays from and which standbys it has, in words. */
+function whereIs(view: StreamView | undefined): string {
+  const standbyList = (view?.standbys ?? []).map(({ path, state }) => `${path} ${state}`);
+  const withStandbys = standbyList.length === 0 ? "no standbys" : `standbys: ${standbyList.join(", ")}`;
+  return `${view?.path ?? "no path"} on ${view?.engine?.name ?? "no engine"}; ${withStandbys}`;
+}
+
+/**
+ * Stops watching a stream, and waits until it plays from its path's shared engine again, without
+ * standbys. Returns what the stream showed meanwhile, each time its path, engine or standbys
+ * changed, so that a check after it can say where the stream went.
+ */
 async function stopWatching(
   request: APIRequestContext,
   id: string,
   watcher: { stop: () => Promise<void> },
-): Promise<void> {
+): Promise<string[]> {
   run.watchers.splice(run.watchers.indexOf(watcher), 1);
   await watcher.stop();
+  const began = Date.now();
+  const shown: string[] = [];
   // A minute after its last viewer left, it moves to the shared engine, and its standbys go.
   await expect
     .poll(
       async () => {
         const view = await streamById(request, id);
+        const seen = whereIs(view);
+        const seconds = Math.round((Date.now() - began) / 1000);
+        if (shown.at(-1)?.endsWith(seen) !== true) {
+          shown.push(`${String(seconds)}s ${seen}`);
+        }
         return `shared=${String(view?.engine?.shared)}; ${String(view?.standbys.length)} standbys`;
       },
       { timeout: 240_000, intervals: [2000] },
     )
     .toBe("shared=true; 0 standbys");
+  return shown;
 }
 
 /**
@@ -355,6 +374,12 @@ test("a new stream cannot load its content on the direct path while its lookup i
   expect(await directOpens(request, "load-failed", "stream"), timeline(shown)).toBe(loadFailures);
   // Its own engine on the direct path is its standby there now, with the session it still opens.
   expect((await standbys(request, stream.id)).map((standby) => standby.split(" ", 1)[0])).toContain("direct");
+  // No favourite path until the stream shares an engine, so that it stays on the VPN meanwhile. It
+  // has a kept file, so its standby on the direct path can get data with the lookup blocked, and a
+  // stream moves to the standby on its favourite path once that has had data for 20 s, also while
+  // nobody watches it and it is about to share. When that came before the minute after its last
+  // viewer left was over, the stream ended on the direct path (seen in CI), and this test failed.
+  await patchSettings(request, { favouritePath: null });
 
   // That session fails as the start would have: the engine could not load the content there. It
   // never had the content there: the tracker is in the transport file, so an engine that had it
@@ -375,8 +400,13 @@ test("a new stream cannot load its content on the direct path while its lookup i
 
   // The tests that follow run without standbys: nobody watches it any more, so it moves to the
   // VPN's shared engine. The other stream, which nobody watched, never had any.
-  await stopWatching(request, stream.id, watcher);
-  expect((await streamById(request, stream.id))?.path).toBe(VPN_PATH);
+  const moved = await stopWatching(request, stream.id, watcher);
+  expect((await streamById(request, stream.id))?.path, `what it showed until it shared:\n${moved.join("\n")}`).toBe(
+    VPN_PATH,
+  );
+  // Nobody watches it and it has no standbys now, so it stays where it is: the later tests start
+  // from the favourite path they had before.
+  await patchSettings(request, { favouritePath: "direct" });
   expect(await standbys(request, run.playingId)).toEqual([]);
   await expect
     .poll(async () => (await lastAnnounce(added.infohash, MESH.wg)) > announced.wg, { timeout: 60_000 })

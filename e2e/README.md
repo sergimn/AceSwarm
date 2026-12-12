@@ -354,9 +354,10 @@ sequenceDiagram
   AS--xL: the engine's lookup gets no answer
   AS->>WG: its standby on the VPN starts at once, where the lookup works, and delivers first
   T->>AS: stream 2 plays on the VPN from that standby, without a failed start or a recovery
+  T->>AS: no favourite path until stream 2 shares: its standby on the direct path may get data from the kept file, and the stream would move there
   AS->>AS: its engine on the direct path, now its standby there: "failed to load content" after 90 s (45 s per kind of id)
   T->>AS: that failure counted on the direct path, which is suspect, the VPN ok; stream 2 never announced from the direct path
-  T->>AS: stop watching stream 2: a minute later it moves to the VPN's shared engine, its standbys go
+  T->>AS: stop watching stream 2: a minute later it moves to the VPN's shared engine, its standbys go; Direct is the favourite path again
   T->>AS: stream 1 still plays on the direct path, no recovery, the path up
   T->>AS: stream 1's engine says it is not connected to the Internet, stream 2's on the VPN says it is
   AS->>AS: 15 s later, a canary engine on the direct path opens a session of stream 2's content
