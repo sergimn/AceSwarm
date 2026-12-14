@@ -12,7 +12,7 @@
     "@aceswarm/shared": "0.1.0",
     "@prometheus-io/client": "0.16.1",
     "fastify": "5.12.8",
-    "maxmind": "5.0.8",
+    "maxmind": "5.1.0",
     "zod": "4.6.7"
   }
 }
