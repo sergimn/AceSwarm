@@ -1,5 +1,4 @@
 import { execFileSync, type ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { closeSync, constants, openSync, rmSync, writeSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +8,7 @@ import { setImmediate as nextTurn, setTimeout as sleep } from "node:timers/promi
 import { createLogger, type Logger } from "@aceswarm/shared/logger";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Pipeline, type PipelineSettings } from "../src/pipeline.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, layoutOf, type FakeSource } from "./fake-source.ts";
 
 const HEVC = 0x24;
@@ -47,7 +47,7 @@ const playlistOf = (count: number): string =>
   ].join("\n");
 
 function quietProcess(): FakeChild {
-  const child = new EventEmitter() as FakeChild;
+  const child: FakeChild = Object.assign(fakeChildProcess(), { signalledWhileReading: false });
   const stdin = new PassThrough();
   Object.assign(child, {
     stdin,
@@ -56,7 +56,6 @@ function quietProcess(): FakeChild {
     exitCode: null,
     signalCode: null,
     killed: false,
-    signalledWhileReading: false,
     kill: () => {
       // Once is enough: a later signal after its input ended does not take the first one back.
       Object.assign(child, {
