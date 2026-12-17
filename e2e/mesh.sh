@@ -184,9 +184,16 @@ prepare() {
     >"$MESH_DIR/publish/$role.json"
 }
 
-has_artifact() {
+# Prints the names of the artifacts that this run has so far, one per line, or nothing if the API
+# doesn't answer. Each call is one of the 1000 requests an hour that all the jobs of the repository
+# share, and the runners ask every few seconds, so ask once for all the peers, not once for each.
+artifact_names() {
   gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
-    --jq '.artifacts[].name' 2>/dev/null | grep -x "${MESH_ARTIFACT_PREFIX}$1" >/dev/null
+    --jq '.artifacts[].name' 2>/dev/null || true
+}
+
+has_artifact() {
+  artifact_names | grep -x "${MESH_ARTIFACT_PREFIX}$1" >/dev/null
 }
 
 # Prints the status of a peer's job in this run attempt (queued, in_progress, completed...), or
@@ -272,11 +279,13 @@ await_peer() {
   echo "$peer" >>"$MESH_DIR/joined"
 }
 
-# Adds each optional peer whose artifact exists now and prints the ones still missing.
+# Adds each optional peer whose artifact exists now and prints the ones still missing. The artifacts
+# are listed once for all of them: the WireGuard and broadcast runners wait for five stacks.
 add_ready() {
-  local peer
+  local peer names
+  names="$(artifact_names)"
   for peer in "$@"; do
-    if has_artifact "$peer" && download_peer "$peer"; then
+    if grep -qx "${MESH_ARTIFACT_PREFIX}$peer" <<<"$names" && download_peer "$peer"; then
       add_peer "$peer"
       echo "+$peer"
     else

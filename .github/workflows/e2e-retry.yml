@@ -3,6 +3,10 @@
 # that step and cancels the run, and which runners get such a NAT is a matter of luck, so the run
 # starts again here until every runner gets through. Nothing else is re-run: a run whose build or
 # tests failed stays as it is.
+#
+# What the jobs do is in e2e-retry-job.yml. They wait when GitHub's API rate limit is used up (all
+# E2E jobs share the workflow token's 1000 requests an hour, and this is the only moment that a run
+# is looked at), and they wait for the limit to reset, which can take up to an hour.
 name: E2E retry
 
 on:
@@ -14,48 +18,29 @@ permissions: {}
 
 jobs:
   retry:
-    name: Re-run E2E after a failed NAT step
+    name: Re-run
     if: github.event.workflow_run.conclusion != 'success'
-    # The job only calls GitHub's API, and it should start as soon as a runner can be had.
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
     permissions:
       # To read the run's jobs and to re-run it.
       actions: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      RUN_ID: ${{ github.event.workflow_run.id }}
-      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
-      BRANCH: ${{ github.event.workflow_run.head_branch }}
-      # The name of the step in e2e.yml.
-      STEP: Find this runner's public UDP address
-      # Attempts per run, the first one included. A new commit starts a new run, which counts from
-      # one again. It can't go higher: GitHub allows 50 re-runs of a run, by people and by this
-      # workflow together, and this leaves the last one to a person.
-      MAX_ATTEMPTS: 50
-    steps:
-      - name: Re-run all jobs if a runner failed at its NAT
-        shell: bash
-        run: |
-          jobs="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")"
-          failed="$(jq -r --arg step "$STEP" '[.jobs[] | select(any(.steps[]?;
-            .name == $step and .conclusion == "failure")) | .name] | join(", ")' <<<"$jobs")"
-          if [[ -z "$failed" ]]; then
-            echo "::notice::Attempt $ATTEMPT of run $RUN_ID did not fail at \"$STEP\": not re-running it."
-            exit 0
-          fi
-          # Re-running a run that a newer one for its branch has replaced would cancel the newer one.
-          # A run of any event counts: a push and a manual run on a branch share a concurrency group.
-          newest="$(gh run list --workflow e2e.yml --branch "$BRANCH" --limit 1 --json databaseId \
-            --jq '.[0].databaseId')"
-          if [[ "$newest" != "$RUN_ID" ]]; then
-            echo "::notice::Run $newest has replaced run $RUN_ID: not re-running it."
-            exit 0
-          fi
-          if ((ATTEMPT >= MAX_ATTEMPTS)); then
-            echo "::warning::Attempt $ATTEMPT of run $RUN_ID failed at \"$STEP\": giving up at $MAX_ATTEMPTS attempts."
-            exit 0
-          fi
-          echo "::notice::\"$STEP\" failed in: $failed. Starting attempt $((ATTEMPT + 1)) of $MAX_ATTEMPTS."
-          gh run rerun "$RUN_ID"
+    uses: ./.github/workflows/e2e-retry-job.yml
+    with:
+      # The job only calls GitHub's API, and it should start as soon as a runner can be had. The
+      # runner stops a job at 15 minutes, so it can wait for a rate limit that resets within 10.
+      runner: ubuntu-slim
+      wait-seconds: 600
+      timeout-minutes: 14
+  retry-patient:
+    name: Re-run after a long wait
+    # Only when the first one found the rate limit used up for longer than it could wait.
+    needs: retry
+    if: needs.retry.outputs.rate-limited == 'true'
+    permissions:
+      actions: write
+    uses: ./.github/workflows/e2e-retry-job.yml
+    with:
+      # The rate limit resets within an hour, and this runner has no limit of 15 minutes.
+      runner: ubuntu-26.04
+      wait-seconds: 3900
+      timeout-minutes: 70
+      last-resort: true
