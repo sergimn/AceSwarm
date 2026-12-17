@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,6 +8,7 @@ import { createService } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PipelineSettings } from "../src/pipeline.ts";
 import { PipelineManager } from "../src/server.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, type FakeSource } from "./fake-source.ts";
 import { pcrPacket, tsPackets, VIDEO_PID } from "./ts-fixtures.ts";
 
@@ -47,7 +47,7 @@ function fakeEngines(): { aborted: () => boolean[]; feed: (connection: number, d
 
 /** An ffmpeg process that never delivers anything. */
 function silentProcess(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   Object.assign(child, {
     stdout: new PassThrough(),
     stderr: new PassThrough(),

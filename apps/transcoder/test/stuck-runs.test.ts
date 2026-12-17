@@ -1,10 +1,10 @@
-import type { ChildProcess } from "node:child_process";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Generation } from "../src/generation.ts";
 import { MEMORY_SETTLES_MS, processMemory, StuckRuns, type MemoryReader, type Stuck } from "../src/stuck-runs.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 
 const MB = 1024 * 1024;
 
@@ -29,7 +29,7 @@ function run(directory: string, pid?: number, mode: "copy" | "transcode" = "copy
     startedAt: 0,
     inputTimeoutSeconds: 60,
   });
-  generation.process = pid === undefined ? undefined : ({ pid } as ChildProcess);
+  generation.process = pid === undefined ? undefined : Object.assign(fakeChildProcess(), { pid });
   generation.state = "running";
   return generation;
 }

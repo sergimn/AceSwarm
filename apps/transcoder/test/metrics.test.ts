@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,13 +9,14 @@ import { createService, type Service } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PipelineSettings } from "../src/pipeline.ts";
 import { PipelineManager } from "../src/server.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, layoutOf, type FakeSource } from "./fake-source.ts";
 
 const logger = createLogger("test", "silent");
 
 /** An ffmpeg process that runs until the test ends it. */
 function fakeFfmpeg(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   Object.assign(child, {
     stdout: new PassThrough(),
     stderr: new PassThrough(),

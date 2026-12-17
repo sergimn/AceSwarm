@@ -9,6 +9,7 @@ import {
   DEFAULT_DECODE_CHECK_SETTINGS,
   type DecodeCheckSettings,
 } from "../src/decode-check.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 
 interface FakeFfmpeg {
   child: ChildProcess;
@@ -23,7 +24,7 @@ interface FakeFfmpeg {
 function fakeSpawner() {
   const runs: FakeFfmpeg[] = [];
   const spawner = (_command: string, args: string[]): ChildProcess => {
-    const child = new EventEmitter() as ChildProcess;
+    const child = fakeChildProcess();
     const stdin = new PassThrough();
     const stdout = new PassThrough();
     let received = 0;
