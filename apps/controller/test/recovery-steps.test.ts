@@ -40,7 +40,7 @@ function steps() {
         await Promise.resolve();
       }),
     /** A step that fails, leaving the stream playing from `to` (where it was, by default). */
-    fails: async (step: RecoveryStep, to?: PlayedFrom, handsOverTo?: EngineSession) =>
+    fails: async (step: RecoveryStep, { to, handsOverTo }: { to?: PlayedFrom; handsOverTo?: EngineSession } = {}) =>
       expect(
         recoverySteps.take(step, async () => {
           if (handsOverTo !== undefined) {
@@ -115,7 +115,7 @@ test("a failed failover of a stream that then plays on by itself recovered nothi
 
 test("a step that fails after it stopped the stream's session keeps the credit: the next start finishes it", async () => {
   const fake = steps();
-  await fake.fails("restart-engine", reading(undefined));
+  await fake.fails("restart-engine", { to: reading(undefined) });
   fake.steps.played();
   expect(await fake.succeeded()).toEqual({ "restart-engine": 1 });
 });
@@ -125,7 +125,7 @@ test("a step that opened a session its transcoder couldn't read changed nothing"
   const old = fake.stream.playing;
   // The transcoder could not start: it still reads the session the step stopped, while its last
   // video lasts.
-  await fake.fails("restart-engine", { session: session("unread"), pipeline: old.pipeline });
+  await fake.fails("restart-engine", { to: { session: session("unread"), pipeline: old.pipeline } });
   fake.steps.played();
   expect(await fake.succeeded()).toEqual({});
 });
@@ -134,7 +134,7 @@ test("a move that fails after the stream moved counts as the move it was", async
   const fake = steps();
   await fake.works("restart-pipeline");
   // Removing the engine it left failed, say: the stream plays from the new engine's session.
-  await fake.fails("switch-path", reading(session("moved")));
+  await fake.fails("switch-path", { to: reading(session("moved")) });
   fake.steps.played();
   expect(await fake.succeeded()).toEqual({ "switch-path": 1 });
 });
@@ -143,7 +143,7 @@ test("video that arrives late from a failed move's engine gives the credit to th
   const fake = steps();
   const kept = session("kept");
   await fake.works("restart-engine");
-  await fake.fails("switch-path", undefined, kept);
+  await fake.fails("switch-path", { handsOverTo: kept });
   fake.arrives(kept);
   fake.steps.played();
   expect(await fake.succeeded()).toEqual({ "switch-path": 1 });
@@ -152,7 +152,7 @@ test("video that arrives late from a failed move's engine gives the credit to th
 test("late video goes to the step whose move it was, not to the step that failed last", async () => {
   const fake = steps();
   const standby = session("standby");
-  await fake.fails("failover", undefined, standby);
+  await fake.fails("failover", { handsOverTo: standby });
   // The next step fails before it hands anything over (no engine could be created, say).
   await fake.fails("switch-path");
   fake.arrives(standby);
@@ -175,7 +175,7 @@ test("a policy move to a session a failed step had handed over to gives that ste
   const fake = steps();
   const kept = session("kept");
   await fake.works("restart-engine");
-  await fake.fails("switch-path", undefined, kept);
+  await fake.fails("switch-path", { handsOverTo: kept });
   // WireGuard only is turned on: the move off the direct path tries the engine the path switch kept.
   fake.steps.handingOver(kept);
   fake.arrives(kept);
@@ -188,7 +188,7 @@ test("once the stream plays, late video from a move that gave up counts nothing 
   const standby = session("standby");
   await fake.works("restart-engine");
   // The failover gives up after 30 s, while the transcoder waits for the standby a while longer.
-  await fake.fails("failover", undefined, standby);
+  await fake.fails("failover", { handsOverTo: standby });
   fake.steps.played();
   fake.arrives(standby);
   fake.steps.played();
@@ -198,7 +198,7 @@ test("once the stream plays, late video from a move that gave up counts nothing 
 test("a failover that gave up and then played on by itself counts nothing when its video arrives later", async () => {
   const fake = steps();
   const standby = session("standby");
-  await fake.fails("failover", undefined, standby);
+  await fake.fails("failover", { handsOverTo: standby });
   fake.steps.played();
   fake.arrives(standby);
   fake.steps.played();

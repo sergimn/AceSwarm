@@ -46,11 +46,7 @@ function queries(file: string): string[] {
 
 function controllerMetrics(): Set<string> {
   const registry = new Registry();
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [], paths: [] }),
-    () => [],
-  );
+  new ControllerMetrics(registry, () => ({ streams: [], paths: [] }), { engineMemory: () => [] });
   return new Set(registry.getMetricsAsArray().map(({ name }) => name));
 }
 

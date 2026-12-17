@@ -26,6 +26,8 @@ import { setCountries, setFrameAge, setKeptAt, setLiveEdgeGauges, setSessionGaug
 
 /** More sources for the gauges, read at scrape time. */
 export interface MetricSources extends Omit<EngineSources, "engineDiskCache"> {
+  /** The engines running now, with their memory; none without it. */
+  engineMemory?: () => EngineMemory[];
   viewers?: () => ViewerView[];
   /** The network paths with whether sessions start on each (see `Orchestrator.pathViews`); none without it. */
   paths?: () => PathView[];
@@ -156,13 +158,9 @@ export class ControllerMetrics {
   /** What the engines said of their cache, which the engine gauges show for those with it on disk. */
   readonly engineDiskCaches = new EngineDiskCaches();
 
-  constructor(
-    registry: Registry,
-    snapshot: () => { streams: StreamView[] },
-    engineMemory: () => EngineMemory[] = () => [],
-    sources: MetricSources = {},
-  ) {
+  constructor(registry: Registry, snapshot: () => { streams: StreamView[] }, sources: MetricSources = {}) {
     const registers = [registry];
+    const engineMemory = sources.engineMemory ?? ((): EngineMemory[] => []);
     this.recoveries = new Counter({
       name: "aceswarm_stream_recoveries_total",
       help: "Recovery steps taken per stream, whether or not they brought video back",

@@ -65,7 +65,7 @@ describe("the transcoder's metrics", () => {
     // No source is read: nothing comes of one, as with an engine still looking for peers, until a test says so.
     const sources = fakeSources();
     opened = sources.opened;
-    manager = new PipelineManager(service, settings, logger, spawner, undefined, { openSource: sources.open });
+    manager = new PipelineManager(service, settings, logger, { spawner, openSource: sources.open });
   });
 
   afterEach(async () => {

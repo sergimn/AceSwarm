@@ -12,7 +12,7 @@ import { DEFAULT_LIVE_EDGE_SETTINGS, watchLiveEdge, type WatchLiveEdge } from ".
 import { Pipeline, VARIANTS, type PipelineSettings, type Spawner, type Variant } from "./pipeline.ts";
 import type { OpenSource } from "./source-reader.ts";
 import { LAYOUT_CHANGE_KINDS } from "./ts-tables.ts";
-import { StandbyReaders, type StandbyReaderSettings } from "./standby-readers.ts";
+import { DEFAULT_STANDBY_READER_SETTINGS, StandbyReaders, type StandbyReaderSettings } from "./standby-readers.ts";
 import { StandbyTakeovers } from "./standby-takeover.ts";
 import { createDecodeChecker, DEFAULT_DECODE_CHECK_SETTINGS, type DecodeChecker } from "./decode-check.ts";
 import { ExternalPlaylist, steadyNow, type Slate } from "./external-playlist.ts";
@@ -60,6 +60,16 @@ interface Externals {
  */
 const UNASKED_EXTERNAL_MS = 60_000;
 
+/** What `PipelineManager` takes besides its settings: how it runs ffmpeg and reads its sources, which tests replace. */
+export interface PipelineManagerOptions {
+  spawner?: Spawner;
+  standbySettings?: StandbyReaderSettings;
+  watchLiveEdge?: WatchLiveEdge;
+  decoder?: DecodeChecker;
+  openSource?: OpenSource;
+  clock?: () => number;
+}
+
 /**
  * Owns every pipeline and exposes them over HTTP, together with the HLS output. It also reads the
  * stream's standby sessions on other paths (see `StandbyReaders`), so they stay hot.
@@ -84,7 +94,7 @@ export class PipelineManager {
   private readonly settings: PipelineSettings;
   private readonly logger: Logger;
   private readonly spawner: Spawner | undefined;
-  private readonly standbySettings: StandbyReaderSettings | undefined;
+  private readonly standbySettings: StandbyReaderSettings;
   private readonly watchLiveEdge: WatchLiveEdge;
   private readonly openSource: OpenSource | undefined;
   /** The clock of the playlists for players outside the page (see `steadyNow`). */
@@ -99,25 +109,13 @@ export class PipelineManager {
   readonly layoutGaps: Histogram<"stream">;
   readonly slates: Counter<"stream">;
 
-  constructor(
-    service: Service,
-    settings: PipelineSettings,
-    logger: Logger,
-    spawner?: Spawner,
-    standbySettings?: StandbyReaderSettings,
-    options: {
-      watchLiveEdge?: WatchLiveEdge;
-      decoder?: DecodeChecker;
-      openSource?: OpenSource;
-      clock?: () => number;
-    } = {},
-  ) {
+  constructor(service: Service, settings: PipelineSettings, logger: Logger, options: PipelineManagerOptions = {}) {
     this.settings = settings;
     this.clock = options.clock ?? steadyNow;
     this.logger = logger;
     this.takeovers = new StandbyTakeovers(logger, [service.registry]);
-    this.spawner = spawner;
-    this.standbySettings = standbySettings;
+    this.spawner = options.spawner;
+    this.standbySettings = options.standbySettings ?? DEFAULT_STANDBY_READER_SETTINGS;
     this.watchLiveEdge = options.watchLiveEdge ?? watchLiveEdge;
     this.openSource = options.openSource;
     this.decoder =
@@ -378,14 +376,12 @@ export class PipelineManager {
       if (wanted.length === 0) {
         return [];
       }
-      readers = new StandbyReaders(
-        this.logger.child({ stream: id }),
-        this.standbySettings,
+      readers = new StandbyReaders(this.logger.child({ stream: id }), this.standbySettings, {
         fetch,
-        Date.now,
-        { watch: this.watchLiveEdge, liveEdge: this.settings.liveEdge },
-        this.decoder,
-      );
+        now: Date.now,
+        liveEdge: { watch: this.watchLiveEdge, liveEdge: this.settings.liveEdge },
+        decoder: this.decoder,
+      });
       this.standbys.set(id, readers);
       // A stream can start from a standby, before it has a pipeline: that takeover counts from zero too.
       this.takeovers.track(id);
