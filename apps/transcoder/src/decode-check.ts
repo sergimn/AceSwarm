@@ -128,10 +128,7 @@ interface Waiting {
  * failover, without a reader of its own on the engine's session (not every session takes more
  * than one): the standby's reader feeds the check the data it reads anyway.
  */
-export function createDecodeChecker(
-  settings: DecodeCheckSettings = DEFAULT_DECODE_CHECK_SETTINGS,
-  options: DecodeCheckerOptions = {},
-): DecodeChecker {
+export function createDecodeChecker(settings: DecodeCheckSettings, options: DecodeCheckerOptions = {}): DecodeChecker {
   const { spawner = defaultSpawner, now = Date.now } = options;
   let running = 0;
   let order = 0;

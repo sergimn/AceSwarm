@@ -225,17 +225,13 @@ export class DockerClient {
     try {
       response = await fetch(url, init);
     } catch (error) {
-      throw new HttpError(`docker ${method} ${path} failed: ${describeError(error)}`, url, undefined, {
-        cause: error,
-      });
+      throw new HttpError(`docker ${method} ${path} failed: ${describeError(error)}`, url, { cause: error });
     }
     if (!expected.includes(response.status)) {
       const text = await response.text();
-      throw new HttpError(
-        `docker ${method} ${path} returned ${String(response.status)}: ${text.slice(0, 300)}`,
-        url,
-        response.status,
-      );
+      throw new HttpError(`docker ${method} ${path} returned ${String(response.status)}: ${text.slice(0, 300)}`, url, {
+        status: response.status,
+      });
     }
     return response;
   }

@@ -232,7 +232,7 @@ describe("readSource", () => {
   it("asks again while the engine answers with a text instead of video, without ending", async () => {
     const engine = fakeEngine();
     engine.answers.push(notReady(), notReady());
-    const { sink, ends, feed } = open({ retryMs: 10 }, engine);
+    const { sink, ends, feed } = open({ retryMs: 10, engine });
     await feed(tablePackets(H264), tsPackets(4, 256));
     expect(engine.requests).toHaveLength(3);
     expect(ends).toEqual([]);
@@ -246,7 +246,7 @@ describe("readSource", () => {
     const refusals: SourceRefusal[] = [];
     const onStart = (start: SourceStart): void => void starts.push(start);
     const onRefused = (how: SourceRefusal): void => void refusals.push(how);
-    const { clock, feed } = open({ retryMs: 10, onStart, onRefused }, engine);
+    const { clock, feed } = open({ retryMs: 10, onStart, onRefused, engine });
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -317,7 +317,7 @@ describe("readSource", () => {
 
     // An answer the HTTP client rejects, as engines gave a reader they turned away: the request fails.
     const notHttp = (): Promise<Response> => Promise.reject(new TypeError("fetch failed"));
-    const failed = open({ onStart, onRefused }, { ...fakeEngine(), fetch: notHttp });
+    const failed = open({ onStart, onRefused, engine: { ...fakeEngine(), fetch: notHttp } });
     await vi.waitFor(() => {
       expect(failed.ends).toEqual([{ reason: "fetch failed" }]);
     });
@@ -326,7 +326,7 @@ describe("readSource", () => {
     // An error in place of the stream.
     const engine = fakeEngine();
     engine.answers.push(new Response("gone", { status: 404 }));
-    const refused = open({ onStart, onRefused }, engine);
+    const refused = open({ onStart, onRefused, engine });
     await vi.waitFor(() => {
       expect(refused.ends).toHaveLength(1);
     });
@@ -384,7 +384,7 @@ describe("readSource", () => {
   it("tells of an engine that answers with an error", async () => {
     const engine = fakeEngine();
     engine.answers.push(new Response("no", { status: 500 }));
-    const { ends } = open({}, engine);
+    const { ends } = open({ engine });
     await vi.waitFor(() => {
       expect(ends).toEqual([{ reason: "the engine answered 500" }]);
     });
@@ -460,7 +460,7 @@ describe("readSource", () => {
   it("asks an engine that is not ready no more once it was stopped", async () => {
     const engine = fakeEngine();
     engine.answers.push(notReady(), notReady(), notReady(), notReady());
-    const { ends, reader } = open({ retryMs: 40 }, engine);
+    const { ends, reader } = open({ retryMs: 40, engine });
     await vi.waitFor(
       () => {
         expect(engine.requests.length).toBeGreaterThan(0);

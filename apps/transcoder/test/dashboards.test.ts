@@ -45,9 +45,7 @@ async function transcoderMetrics(): Promise<Set<string>> {
     inputTimeoutSeconds: 60,
   };
   const settings = { hlsDir: tmpdir(), ffmpegPath: "ffmpeg", handoverTimeoutMs: 120_000, plan };
-  const manager = new PipelineManager(service, settings, logger, undefined, undefined, {
-    openSource: fakeSources().open,
-  });
+  const manager = new PipelineManager(service, settings, logger, { openSource: fakeSources().open });
   await manager.stopAll();
   const names = new Set<string>();
   for (const { name, type } of service.registry.getMetricsAsArray() as unknown as { name: string; type: string }[]) {

@@ -60,6 +60,8 @@ const engine: EngineHandle = {
 
 /** What a test can change in the fakes of `harness`. */
 interface HarnessOptions {
+  /** Whether the transcoder's pipelines have video from the moment they start (they do by default). */
+  video?: boolean;
   /** The gateway's paths (the direct path alone by default). */
   paths?: PathStatus[];
   /** Each engine gets an address of its own, by its generation (they all share one by default). */
@@ -74,7 +76,8 @@ interface HarnessOptions {
  * they start (or never, without `video`). `start()` gives a new one, as a controller restart does.
  * `syncs` has every list of engine paths sent to the gateway.
  */
-async function harness(video = true, options: HarnessOptions = {}) {
+async function harness(options: HarnessOptions = {}) {
+  const { video = true } = options;
   // Every store write flushes its file to the disk, which takes as long as the disk does: seconds
   // on a slow one, and these tests make a dozen writes and wait for them. They don't test the flush
   // (json-file.test.ts does), so it is skipped here.
@@ -560,7 +563,7 @@ test("a disabled stream says when it last had video, is on no path and can't be 
 });
 
 test("a stream that never had video has no last frame time, also once it is disabled", async () => {
-  const { start, pipelines } = await harness(false);
+  const { start, pipelines } = await harness({ video: false });
   const { orchestrator, store } = await start();
   const added = await orchestrator.addStream({ aceId: ACE_ID });
   await eventually(() => {
@@ -849,7 +852,7 @@ test("a canary engine checks a path where a standby could not load the stream's 
   /** The canary's request for a session waits for this. */
   const { promise: held, resolve: release } = Promise.withResolvers<undefined>();
   const canaryIp = "172.31.250.109";
-  const setup = await harness(true, {
+  const setup = await harness({
     paths: [direct, vpn],
     ownAddresses: true,
     session: (baseUrl) => {
@@ -899,7 +902,7 @@ test("a canary engine checks a path where a standby could not load the stream's 
 
 test("no canary engine starts with a delay of 0", async () => {
   const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
-  const setup = await harness(true, {
+  const setup = await harness({
     paths: [direct, vpn],
     ownAddresses: true,
     session: (baseUrl) => (baseUrl.endsWith(".11:6878") ? undefined : Promise.reject(new EngineError(LOAD_FAILED))),

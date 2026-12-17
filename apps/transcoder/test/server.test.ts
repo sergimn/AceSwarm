@@ -84,7 +84,7 @@ describe("the transcoder's playlists", () => {
       children.push(child);
       return child;
     };
-    manager = new PipelineManager(service, settings, logger, spawner, undefined, { openSource: sources.open });
+    manager = new PipelineManager(service, settings, logger, { spawner, openSource: sources.open });
     registerRoutes(service, manager);
   });
 
@@ -314,17 +314,13 @@ describe("the transcoder's playlists", () => {
     const own = createService({ name: "test", logger });
     const sources = fakeSources();
     const runs: string[][] = [];
-    const off = new PipelineManager(
-      own,
-      { ...settings, hlsDir: join(hlsDir, "off"), originalVideo: false },
-      logger,
-      (_command, args) => {
+    const off = new PipelineManager(own, { ...settings, hlsDir: join(hlsDir, "off"), originalVideo: false }, logger, {
+      spawner: (_command, args) => {
         runs.push(args);
         return fakeFfmpeg();
       },
-      undefined,
-      { openSource: sources.open },
-    );
+      openSource: sources.open,
+    });
     try {
       await off.start("stream1", "http://e1/play", false);
       sources.opened[0]?.layout(layoutOf(256, 0x24));
@@ -412,7 +408,8 @@ describe("the transcoder's playlists", () => {
     let clockSkew = 0;
     const own = createService({ name: "test", logger });
     const sources = fakeSources();
-    const clocked = new PipelineManager(own, settings, logger, fakeFfmpeg, undefined, {
+    const clocked = new PipelineManager(own, settings, logger, {
+      spawner: fakeFfmpeg,
       openSource: sources.open,
       clock: () => steady,
     });
@@ -450,7 +447,8 @@ describe("the transcoder's playlists", () => {
     let steady = 1_000_000_000;
     const own = createService({ name: "test", logger });
     const sources = fakeSources();
-    const clocked = new PipelineManager(own, settings, logger, fakeFfmpeg, undefined, {
+    const clocked = new PipelineManager(own, settings, logger, {
+      spawner: fakeFfmpeg,
       openSource: sources.open,
       clock: () => (steady += 300),
     });

@@ -70,6 +70,14 @@ export interface StandbyLiveEdge {
   liveEdge?: LiveEdgeSettings | undefined;
 }
 
+/** What `StandbyReaders` takes besides its settings; tests replace the network and the clock. */
+export interface StandbyReadersOptions {
+  fetch?: Fetch;
+  now?: () => number;
+  liveEdge?: StandbyLiveEdge;
+  decoder?: DecodeChecker;
+}
+
 /**
  * Reads one standby session's playback URL and throws the data away, so the engine keeps pulling
  * the stream from its peers as if a player were watching. Video goes nowhere: only the time of the
@@ -384,20 +392,13 @@ export class StandbyReaders {
   private readonly liveEdge: StandbyLiveEdge | undefined;
   private readonly decoder: DecodeChecker | undefined;
 
-  constructor(
-    logger: Logger,
-    settings: StandbyReaderSettings = DEFAULT_STANDBY_READER_SETTINGS,
-    fetchImpl: Fetch = fetch,
-    now: () => number = Date.now,
-    liveEdge?: StandbyLiveEdge,
-    decoder?: DecodeChecker,
-  ) {
+  constructor(logger: Logger, settings: StandbyReaderSettings, options: StandbyReadersOptions = {}) {
     this.logger = logger;
     this.settings = settings;
-    this.fetch = fetchImpl;
-    this.now = now;
-    this.liveEdge = liveEdge;
-    this.decoder = decoder;
+    this.fetch = options.fetch ?? fetch;
+    this.now = options.now ?? Date.now;
+    this.liveEdge = options.liveEdge;
+    this.decoder = options.decoder;
   }
 
   /** Reads exactly these sources from now on (a bare URL is a source without a stat URL). */

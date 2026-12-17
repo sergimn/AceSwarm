@@ -40,7 +40,7 @@ function fakeEngine(status = 200) {
 }
 
 /** Decode checks that each test ends by hand. */
-function fakeDecoder(free = true, overrides: Partial<DecodeCheckSettings> = {}) {
+function fakeDecoder({ free = true, ...overrides }: Partial<DecodeCheckSettings> & { free?: boolean } = {}) {
   const checks: {
     fed: Uint8Array[];
     priority: CheckPriority;
@@ -114,7 +114,11 @@ async function reading() {
   const engine = fakeEngine();
   const fake = fakeDecoder();
   const clock = { now: 1000 };
-  const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, undefined, fake.decoder);
+  const readers = new StandbyReaders(logger, settings, {
+    fetch: engine.fetch,
+    now: () => clock.now,
+    decoder: fake.decoder,
+  });
   readers.set(["http://e1/play"]);
   await vi.waitFor(() => {
     expect(engine.bodies).toHaveLength(1);
@@ -139,17 +143,21 @@ describe("StandbyReaders", () => {
     const clock = { now: 1000 };
     const edges = new Map<string, LiveEdge>();
     const stopped: string[] = [];
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, {
-      watch: (url, edge) => {
-        edges.set(url, edge);
-        return {
-          edge,
-          stop: () => {
-            stopped.push(url);
-          },
-        };
+    const readers = new StandbyReaders(logger, settings, {
+      fetch: engine.fetch,
+      now: () => clock.now,
+      liveEdge: {
+        watch: (url, edge) => {
+          edges.set(url, edge);
+          return {
+            edge,
+            stop: () => {
+              stopped.push(url);
+            },
+          };
+        },
+        liveEdge: { staleAfterMs: 60_000, noLiveAfterPolls: 10 },
       },
-      liveEdge: { staleAfterMs: 60_000, noLiveAfterPolls: 10 },
     });
     readers.set([{ source: "http://e1/play", stat: "http://e1/stat" }]);
     await vi.waitFor(() => {
@@ -188,7 +196,7 @@ describe("StandbyReaders", () => {
   test("reads a standby session, following its redirect, and reports when data last came", async () => {
     const engine = fakeEngine();
     const clock = { now: 1000 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now });
     expect(readers.set(["http://e1/play"])).toMatchObject([{ source: "http://e1/play", state: "connecting" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -221,12 +229,16 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const clock = { now: 1000 };
     let edge: LiveEdge | undefined;
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, {
-      watch: (_url, watched) => {
-        edge = watched;
-        return { edge: watched, stop: () => undefined };
+    const readers = new StandbyReaders(logger, settings, {
+      fetch: engine.fetch,
+      now: () => clock.now,
+      liveEdge: {
+        watch: (_url, watched) => {
+          edge = watched;
+          return { edge: watched, stop: () => undefined };
+        },
+        liveEdge: { staleAfterMs: 60_000, noLiveAfterPolls: 10 },
       },
-      liveEdge: { staleAfterMs: 60_000, noLiveAfterPolls: 10 },
     });
     readers.set([{ source: "http://e1/play", stat: "http://e1/stat" }]);
     await vi.waitFor(() => {
@@ -246,7 +258,7 @@ describe("StandbyReaders", () => {
 
   test("says when a standby gets plenty of data that isn't MPEG-TS video, until video comes", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => 5000);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 5000 });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -273,7 +285,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const { decoder, checks, asked } = fakeDecoder();
     const clock = { now: 1000 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -309,7 +321,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const { decoder, checks } = fakeDecoder();
     const clock = { now: 1000 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -374,7 +386,7 @@ describe("StandbyReaders", () => {
   test("feeds a running check every chunk, so ffmpeg gets the stream without gaps", async () => {
     const engine = fakeEngine();
     const { decoder, checks } = fakeDecoder();
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => 1000, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 1000, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -398,7 +410,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const { decoder, checks, cancelled } = fakeDecoder();
     const clock = { now: 1000 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -461,9 +473,9 @@ describe("StandbyReaders", () => {
 
   test("checks cut short wait longer each time, within what the last answer allows", async () => {
     const engine = fakeEngine();
-    const { decoder, checks } = fakeDecoder(true, { intervalMs: 15_000 });
+    const { decoder, checks } = fakeDecoder({ intervalMs: 15_000 });
     const clock = { now: 0 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -524,7 +536,7 @@ describe("StandbyReaders", () => {
   test("a running check goes on while ffmpeg takes the standby's source over, and stops with the reader", async () => {
     const engine = fakeEngine();
     const { decoder, checks, cancelled } = fakeDecoder();
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => 1000, undefined, decoder);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 1000, decoder });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -543,9 +555,17 @@ describe("StandbyReaders", () => {
   test("asks for no decode check on data that isn't MPEG-TS, and waits while none is free", async () => {
     const engine = fakeEngine();
     const zeros = fakeDecoder();
-    const busy = fakeDecoder(false);
-    const first = new StandbyReaders(logger, settings, engine.fetch, () => 1000, undefined, zeros.decoder);
-    const second = new StandbyReaders(logger, settings, engine.fetch, () => 1000, undefined, busy.decoder);
+    const busy = fakeDecoder({ free: false });
+    const first = new StandbyReaders(logger, settings, {
+      fetch: engine.fetch,
+      now: () => 1000,
+      decoder: zeros.decoder,
+    });
+    const second = new StandbyReaders(logger, settings, {
+      fetch: engine.fetch,
+      now: () => 1000,
+      decoder: busy.decoder,
+    });
     first.set(["http://e1/play"]);
     second.set(["http://e2/play"]);
     await vi.waitFor(() => {
@@ -568,7 +588,7 @@ describe("StandbyReaders", () => {
 
   test("reads exactly the sources it is given, and stops the others", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, settings, engine.fetch);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
     readers.set(["http://e1/play", "http://e2/play"]);
     await vi.waitFor(() => {
       expect(engine.requests).toHaveLength(2);
@@ -590,7 +610,7 @@ describe("StandbyReaders", () => {
 
   test("hands on the reader of a source ffmpeg takes over: it reads on until it is closed", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, settings, engine.fetch);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
     readers.set(["http://e1/play", "http://e2/play"]);
     await vi.waitFor(() => {
       expect(engine.requests).toHaveLength(2);
@@ -613,7 +633,7 @@ describe("StandbyReaders", () => {
   test("a reader handed on tells what it got up to now: when, where in the broadcast, and whether it still reads", async () => {
     const engine = fakeEngine();
     const clock = { now: 50_000 };
-    const readers = new StandbyReaders(logger, settings, engine.fetch, () => clock.now);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -646,7 +666,11 @@ describe("StandbyReaders", () => {
 
   test("a reader whose connection ended does not read, until the next one brings the stream", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 20 }, engine.fetch, () => 1000);
+    const readers = new StandbyReaders(
+      logger,
+      { idleTimeoutMs: 200, retryMs: 20 },
+      { fetch: engine.fetch, now: () => 1000 },
+    );
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -675,7 +699,7 @@ describe("StandbyReaders", () => {
 
   test("connects again when the engine ends the stream", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, settings, engine.fetch);
+    const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
@@ -689,7 +713,7 @@ describe("StandbyReaders", () => {
 
   test("drops a connection that brings no data, and connects again", async () => {
     const engine = fakeEngine();
-    const readers = new StandbyReaders(logger, { idleTimeoutMs: 20, retryMs: 5 }, engine.fetch);
+    const readers = new StandbyReaders(logger, { idleTimeoutMs: 20, retryMs: 5 }, { fetch: engine.fetch });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(engine.requests.length).toBeGreaterThanOrEqual(2);
@@ -701,7 +725,7 @@ describe("StandbyReaders", () => {
 
   test("says what the engine answered when it refuses the session", async () => {
     const engine = fakeEngine(500);
-    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 1000 }, engine.fetch);
+    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 1000 }, { fetch: engine.fetch });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(readers.status()).toMatchObject([{ state: "waiting", error: "the engine answered 500" }]);
@@ -716,7 +740,7 @@ describe("StandbyReaders", () => {
       requests.push(url);
       return Promise.resolve(new Response("failed to seek", { headers: { "content-type": "text/plain" } }));
     };
-    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 5 }, refuses, () => 1000);
+    const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 5 }, { fetch: refuses, now: () => 1000 });
     readers.set(["http://e1/play"]);
     await vi.waitFor(() => {
       expect(requests.length).toBeGreaterThanOrEqual(2);
