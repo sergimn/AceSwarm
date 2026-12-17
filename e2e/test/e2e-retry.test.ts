@@ -10,6 +10,7 @@ const CALLER = readFileSync(join(WORKFLOWS, "e2e-retry.yml"), "utf8");
 const E2E = readFileSync(join(WORKFLOWS, "e2e.yml"), "utf8");
 
 const STEP = /^ {6}STEP: (.+)$/m.exec(JOB)?.[1] ?? "";
+const MAX_ATTEMPTS = /^ {6}MAX_ATTEMPTS: (\d+)$/m.exec(JOB)?.[1] ?? "";
 const RATE_LIMIT_MESSAGE =
   "gh: API rate limit exceeded for installation. If you reach out to GitHub Support for help, please include the request ID 1640:37BBCD:1DB526A:55AECE9:6B239C2C and timestamp 2026-12-17 08:24:12 UTC. (HTTP 403)";
 
@@ -74,32 +75,47 @@ function run(scenario: Scenario = {}): Outcome {
     ],
   };
   writeFileSync(join(directory, "jobs.json"), JSON.stringify(jobs));
-  writeFileSync(join(directory, "newest.txt"), `${newest.id} ${newest.attempt}\n`);
+  writeFileSync(
+    join(directory, "newest.json"),
+    JSON.stringify([{ databaseId: Number(newest.id), attempt: Number(newest.attempt) }]),
+  );
   writeFileSync(join(directory, "failures.txt"), failures.map((message) => `${message}\n`).join(""));
   const now = Math.floor(Date.now() / 1000);
-  writeFileSync(
-    join(directory, "limit.txt"),
-    limit === undefined ? "5000 9999999999\n" : `${String(limit.remaining)} ${String(now + limit.resetIn)}\n`,
-  );
+  const core =
+    limit === undefined
+      ? { limit: 1000, remaining: 1000, reset: 9_999_999_999 }
+      : { limit: 1000, remaining: limit.remaining, reset: now + limit.resetIn };
+  writeFileSync(join(directory, "limit.json"), JSON.stringify({ resources: { core } }));
 
-  // The first lines of failures.txt are what the API answers to the first calls, one line each.
+  // The first lines of failures.txt are what the API answers to the first calls, one line each. An
+  // answer goes through the script's own --jq filter, so that the filters are tested as well.
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env bash
-if [[ "$1 $2" == "api rate_limit" ]]; then cat "$FAKE/limit.txt"; exit 0; fi
+filter=""
+for ((i = 1; i < $#; i++)); do
+  if [[ "\${!i}" == --jq ]]; then
+    next=$((i + 1))
+    filter="\${!next}"
+  fi
+done
+answer() {
+  if [[ -n "$filter" ]]; then jq -r "$filter" "$1"; else cat "$1"; fi
+}
+if [[ "$1 $2" == "api rate_limit" ]]; then answer "$FAKE/limit.json"; exit 0; fi
 echo "$*" >>"$FAKE/calls.log"
 if [[ -s "$FAKE/failures.txt" ]]; then
-  answer="$(head -n 1 "$FAKE/failures.txt")"
+  reply="$(head -n 1 "$FAKE/failures.txt")"
   tail -n +2 "$FAKE/failures.txt" >"$FAKE/failures.tmp"
   mv "$FAKE/failures.tmp" "$FAKE/failures.txt"
-  if [[ "$answer" != ok ]]; then
-    echo "$answer" >&2
+  if [[ "$reply" != ok ]]; then
+    echo "$reply" >&2
     exit 1
   fi
 fi
 case "$1 $2" in
-  "api repos/"*) cat "$FAKE/jobs.json" ;;
-  "run list") cat "$FAKE/newest.txt" ;;
+  "api repos/"*) answer "$FAKE/jobs.json" ;;
+  "run list") answer "$FAKE/newest.json" ;;
   "run rerun") ;;
   *) echo "unexpected call: $*" >&2; exit 99 ;;
 esac
@@ -115,6 +131,8 @@ esac
 
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", script], {
     encoding: "utf8",
+    // A script that loops for ever would block the test, which vitest can't interrupt.
+    timeout: 30_000,
     env: {
       PATH: `${bin}:${process.env["PATH"] ?? ""}`,
       FAKE: directory,
@@ -124,7 +142,7 @@ esac
       ATTEMPT: "2",
       BRANCH: "renovate/some-branch",
       STEP,
-      MAX_ATTEMPTS: "50",
+      MAX_ATTEMPTS,
       WAIT_SECONDS: "600",
       LAST_RESORT: "false",
       ...env,
@@ -154,12 +172,25 @@ describe("E2E retry", () => {
     expect(E2E).toContain(`name: ${STEP}\n`);
   });
 
+  it("takes the run, its attempt and its branch from the run that finished, and hands over what the step prints", () => {
+    expect(JOB).toContain("RUN_ID: ${{ github.event.workflow_run.id }}");
+    expect(JOB).toContain("ATTEMPT: ${{ github.event.workflow_run.run_attempt }}");
+    expect(JOB).toContain("BRANCH: ${{ github.event.workflow_run.head_branch }}");
+    expect(JOB).toContain("WAIT_SECONDS: ${{ inputs.wait-seconds }}");
+    expect(JOB).toContain("LAST_RESORT: ${{ inputs.last-resort }}");
+    // The step that says "rate-limited=true" is the one that the job's output and the workflow's read.
+    expect(JOB).toMatch(/^ {8}id: rerun$/m);
+    expect(JOB).toContain("rate-limited: ${{ steps.rerun.outputs.rate-limited }}");
+    expect(JOB).toContain("value: ${{ jobs.retry.outputs.rate-limited }}");
+    expect(retryScript()).toContain('echo "rate-limited=true" >>"$GITHUB_OUTPUT"');
+  });
+
   it("re-runs a run that stopped at a NAT, once", () => {
     const outcome = run();
     expect(outcome.status).toBe(0);
     expect(rerunCalls(outcome)).toEqual(["run rerun 100"]);
     expect(outcome.sleeps).toEqual([]);
-    expect(outcome.log).toContain("Starting attempt 3 of 50");
+    expect(outcome.log).toContain(`Starting attempt 3 of ${MAX_ATTEMPTS}`);
     expect(outcome.githubOutput).toBe("");
   });
 
@@ -173,10 +204,10 @@ describe("E2E retry", () => {
   });
 
   it("gives up at the last attempt that GitHub allows", () => {
-    const outcome = run({ env: { ATTEMPT: "50" }, newest: { id: "100", attempt: "50" } });
+    const outcome = run({ env: { ATTEMPT: MAX_ATTEMPTS }, newest: { id: "100", attempt: MAX_ATTEMPTS } });
     expect(outcome.status).toBe(0);
     expect(rerunCalls(outcome)).toEqual([]);
-    expect(outcome.log).toContain("giving up at 50 attempts");
+    expect(outcome.log).toContain(`giving up at ${MAX_ATTEMPTS} attempts`);
   });
 
   it("fails on an error that is not a rate limit, without waiting", () => {
@@ -191,8 +222,8 @@ describe("E2E retry", () => {
       const outcome = run({ failures: [RATE_LIMIT_MESSAGE], limit: { remaining: 0, resetIn: 120 } });
       expect(outcome.status).toBe(0);
       expect(outcome.sleeps).toHaveLength(1);
-      // The reset time and five seconds more, give or take the second that the script started in.
-      expect(outcome.sleeps[0]).toBeGreaterThanOrEqual(124);
+      // The reset time and five seconds more, less the seconds that went by before the script asked.
+      expect(outcome.sleeps[0]).toBeGreaterThanOrEqual(120);
       expect(outcome.sleeps[0]).toBeLessThanOrEqual(125);
       expect(rerunCalls(outcome)).toEqual(["run rerun 100"]);
       expect(outcome.log).toContain("rate limit is used up until");
@@ -250,7 +281,7 @@ describe("E2E retry", () => {
         env: { LAST_RESORT: "true", WAIT_SECONDS: "3900" },
       });
       expect(outcome.status).toBe(0);
-      expect(outcome.sleeps[0]).toBeGreaterThanOrEqual(3504);
+      expect(outcome.sleeps[0]).toBeGreaterThanOrEqual(3500);
       expect(rerunCalls(outcome)).toEqual(["run rerun 100"]);
     });
 
