@@ -30,7 +30,7 @@ export interface FakeSource {
   end: (reason: string) => void;
   /** The hand over the owner asked for and the reader has not made yet (see `SourceReader.handOver`). */
   asked: (() => Sink | undefined) | undefined;
-  /** Makes the hand over that was asked for, as the reader does at its next chunk. Returns whether the owner handed over another sink. */
+  /** Makes the hand over that was asked for, as the reader does at the next key frame. Returns whether the owner handed over another sink. */
   handOver: () => boolean;
 }
 

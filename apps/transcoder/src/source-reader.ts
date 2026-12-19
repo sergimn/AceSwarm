@@ -621,10 +621,6 @@ class EngineReader implements SourceReader {
       return;
     }
     this.letGo(out);
-    if (this.looking !== undefined) {
-      // What was let go began a move: the hand over waits for it to be decided.
-      return;
-    }
     this.handover = undefined;
     const next = handover.next();
     if (next === undefined || next === this.sink) {

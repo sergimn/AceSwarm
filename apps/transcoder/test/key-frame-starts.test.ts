@@ -100,8 +100,9 @@ describe("mayTakeOverAt", () => {
     expect(mayTakeOverAt(layout, continuation(256), 0, 256, TAKE_OVER_PATIENCE_MS)).toBe(false);
   });
 
-  it("takes any packet of a layout without known video", () => {
+  it("takes no packet of a layout without known video, however long it waited: nothing tells where its pictures begin", () => {
     const audioOnly = { ...layout, programs: [{ ...layout.programs[0]!, streams: [layout.programs[0]!.streams[1]!] }] };
-    expect(mayTakeOverAt(audioOnly, continuation(257), 0, 257, 0)).toBe(true);
+    expect(mayTakeOverAt(audioOnly, continuation(257), 0, 257, 0)).toBe(false);
+    expect(mayTakeOverAt(audioOnly, continuation(257), 0, 257, TAKE_OVER_PATIENCE_MS)).toBe(false);
   });
 });

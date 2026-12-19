@@ -126,6 +126,9 @@ export class Pipeline {
         }
       },
       keyFramesBack: this.keyFrames.back,
+      restart: (run: Generation, reason: string) => {
+        this.restartInMode(run, reason);
+      },
       started: (source: string, start: SourceStart) => this.events.sourceStarted?.(id, source, start),
       refused: (source: string, how: SourceRefusal) => this.events.sourceRefused?.(id, source, how),
     };
@@ -641,8 +644,20 @@ export class Pipeline {
     }
     const what = mode === "transcode" ? "source is not H.264; re-encoding" : "source is H.264; copying";
     this.logger.info({ generation: generation.number, codec }, `${what} the full stream`);
+    this.restartInMode(generation, mode);
+  }
+
+  /**
+   * Starts a run in place of `generation` that opens its source again, in the mode the stream's
+   * video needs now (see `SourceFeeds.startMode`), unless it is no longer one of the stream's.
+   */
+  private restartInMode(generation: Generation, reason: string): void {
+    const current = generation === this.active || generation === this.pending;
+    if (!current || generation.retired || this.stopped) {
+      return;
+    }
     const { source, inputTimeoutSeconds, reopens, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, reopens, stat), mode);
+    this.swap(generation, this.prepare(source, inputTimeoutSeconds, reopens, stat), reason);
   }
 
   /**

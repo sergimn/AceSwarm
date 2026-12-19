@@ -530,7 +530,7 @@ describe("Pipeline following what its source carries", () => {
     it("re-encodes on the same connection once the stream runs in full, and copies again once it no longer does", async () => {
       const instance = await copyingHevc();
       instance.setInFull(true);
-      // The reader hands over at its next chunk.
+      // The reader hands over at the next key frame.
       expect(runs).toHaveLength(1);
       expect(opened[0]?.handOver()).toBe(true);
       expect(runs).toHaveLength(2);
@@ -584,12 +584,54 @@ describe("Pipeline following what its source carries", () => {
       await instance.start("http://e2/play", true);
       expect(modeOf(1)).toBe("copy");
       instance.setInFull(true);
-      // The run that waits to take over is replaced too, as soon as its reader can.
+      // The run that waits to take over doesn't know its video yet: it gets the mode from its tables.
       expect(opened[1]?.handOver()).toBe(false);
       opened[1]?.layout(layoutOf(256, HEVC));
       expect(modeOf(2)).toBe("transcode");
       expect(opened[0]?.handOver()).toBe(true);
       expect(modeOf(3)).toBe("transcode");
+    });
+
+    it("replaces the run that waits to take over on its own connection, once it knows its video", async () => {
+      const instance = await copyingHevc();
+      await instance.start("http://e2/play", true);
+      expect(opened[1]?.layout(layoutOf(256, HEVC))).toBe(false);
+      expect(modeOf(1)).toBe("copy");
+      instance.setInFull(true);
+      expect(opened[1]?.handOver()).toBe(true);
+      expect(modeOf(2)).toBe("transcode");
+      expect(inputEnded(1)).toBe(true);
+      expect(opened).toHaveLength(2);
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(modeOf(3)).toBe("transcode");
+      expect(reasons.slice(-2)).toEqual(["in-full", "in-full"]);
+      expect(instance.status()).toMatchObject({ mode: "transcode", inFull: true });
+    });
+
+    it("opens the source again where its tables don't name the video, once ffmpeg tells the codec", async () => {
+      const instance = start();
+      instance.setInFull(false);
+      await instance.start("http://e1/play", false);
+      expect(opened[0]?.layout(layoutOf(256, UNNAMED))).toBe(false);
+      await banner(0, "hevc");
+      expect(runs).toHaveLength(1);
+      expect(modeOf(0)).toBe("copy");
+
+      // The reader can't tell where its pictures begin: it hands over nothing.
+      instance.setInFull(true);
+      expect(opened[0]?.handOver()).toBe(false);
+      await eventually(() => {
+        expect(runs).toHaveLength(2);
+      });
+      expect(modeOf(1)).toBe("transcode");
+      expect(reasons).toEqual(["start", "in-full"]);
+      expect(opened).toHaveLength(2);
+      expect(opened[0]?.stopped).toBe(true);
+
+      // Its new run finds the same codec: it stays.
+      expect(opened[1]?.layout(layoutOf(256, UNNAMED))).toBe(false);
+      await banner(1, "hevc");
+      expect(runs).toHaveLength(2);
     });
   });
 

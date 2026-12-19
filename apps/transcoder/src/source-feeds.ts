@@ -12,7 +12,14 @@ import type {
   SourceRefusal,
   SourceStart,
 } from "./source-reader.ts";
-import { changeKind, describeLayout, videoCodecOfLayout, type Layout, type LayoutChangeKind } from "./ts-tables.ts";
+import {
+  changeKind,
+  describeLayout,
+  firstVideo,
+  videoCodecOfLayout,
+  type Layout,
+  type LayoutChangeKind,
+} from "./ts-tables.ts";
 
 /**
  * Browsers only decode H.264 reliably, so other codecs are re-encoded for the full output while
@@ -74,6 +81,8 @@ export interface FeedHost {
   started: (source: string, start: SourceStart) => void;
   /** The engine turned a reader of `source` away before any of its stream came (see `SourceRefusal`). */
   refused: (source: string, how: SourceRefusal) => void;
+  /** Starts a new run in place of `run`, which opens its source again: one that couldn't go on with it in another mode. */
+  restart: (run: Generation, reason: string) => void;
 }
 
 /**
@@ -184,6 +193,8 @@ export class SourceFeeds {
   }
 
   private modeFor(codec: string | undefined): FullMode {
+    // A copy that can't be cut leaves no picture at all: re-encoding is the only way to have one,
+    // in full or not.
     if (this.copyFails) {
       return "transcode";
     }
@@ -215,36 +226,55 @@ export class SourceFeeds {
 
   /**
    * The stream runs in full from now on, or no longer does (see `inFull`). Each of `runs` (the
-   * pipeline's current ones) whose video now needs the other mode gets a new run that takes over on
-   * the same connection, as at a change of layout: its reader hands over at the start of its next
-   * chunk (see `SourceReader.handOver`), and what the old run still writes out is published first.
-   * A run that doesn't know its layout yet gets the right mode once it does (see `onLayout`).
+   * pipeline's current ones) whose video now needs the other mode gets a new run in that mode:
+   *
+   * - Where the run's tables name its video, the new run takes over on the same connection, as at
+   *   a change of layout: the reader hands over right before the next key frame of that video that
+   *   has a timestamp (see `SourceReader.handOver`), and what the old run still writes out is
+   *   published first.
+   * - Where they don't (a source that isn't MPEG-TS, or video of a stream type they don't name),
+   *   the reader can't tell where a picture begins: once ffmpeg knows the codec, a new run opens
+   *   the source again, as when ffmpeg's finding changes the mode (see `FeedHost.restart`).
+   * - A run that knows neither yet gets the right mode once it does (see `onLayout`, `found`).
    */
   setInFull(inFull: boolean, runs: readonly (Generation | undefined)[]): void {
     if (inFull === this.inFull) {
       return;
     }
     this.inFull = inFull;
+    const reason = inFull ? "in-full" : "not-in-full";
     for (const run of runs) {
       const connection = run?.connection;
-      if (run !== undefined && connection !== undefined && !run.retired) {
-        connection.reader?.handOver?.(() => this.followMode(connection));
+      if (run === undefined || connection === undefined || run.retired) {
+        continue;
+      }
+      if (run.layout !== undefined && firstVideo(run.layout) !== undefined) {
+        connection.reader?.handOver?.(() => this.followMode(connection, reason));
+      } else if (run.videoCodec !== undefined && this.modeFor(run.videoCodec) !== run.mode) {
+        this.logger.info(
+          { generation: run.number, codec: run.videoCodec },
+          `${this.inFullText()}; opening the source again`,
+        );
+        this.host.restart(run, reason);
       }
     }
   }
 
+  private inFullText(): string {
+    return `the stream ${this.inFull ? "runs" : "no longer runs"} in full`;
+  }
+
   /** Starts a run in the mode the stream's video needs now, in place of the one the connection feeds, if it is in the other. */
-  private followMode(connection: Connection): Sink | undefined {
+  private followMode(connection: Connection, reason: string): Sink | undefined {
     const run = connection.run;
     const { layout } = run;
     const mode = this.modeFor(this.codecOf(run));
     if (run.retired || layout === undefined || mode === run.mode) {
       return undefined;
     }
-    const reason = this.inFull ? "in-full" : "not-in-full";
     this.logger.info(
       { generation: run.number, codec: this.codecOf(run), mode },
-      `the stream ${this.inFull ? "runs" : "no longer runs"} in full; a new ffmpeg run takes over`,
+      `${this.inFullText()}; a new ffmpeg run takes over`,
     );
     return this.host.succeed(run, { layout, mode, midStream: true, drain: true }, reason)?.sink;
   }

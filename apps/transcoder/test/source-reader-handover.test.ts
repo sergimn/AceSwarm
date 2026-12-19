@@ -8,7 +8,20 @@ const H264: TableStream[] = [
   { pid: 256, type: 0x1b },
   { pid: 257, type: 0x0f },
 ];
+const HEVC: TableStream[] = [
+  { pid: 256, type: 0x24 },
+  { pid: 257, type: 0x0f },
+];
 const START = 900_000;
+
+/** The packets of a picture whose PES header says it has no timestamp, as some broadcasts send key frames. */
+function untimed(packets: Uint8Array): Uint8Array {
+  const copy = Uint8Array.from(packets);
+  const at = Buffer.from(copy).indexOf(Buffer.from([0, 0, 1, 0xe0]));
+  // The PTS and DTS flags; the timestamp's bytes stay as stuffing, which the header's length covers.
+  copy[at + 7] = 0;
+  return copy;
+}
 
 const same = (a: Uint8Array, b: Uint8Array): boolean => Buffer.from(a).equals(Buffer.from(b));
 
@@ -66,6 +79,26 @@ describe("readSource handing over to a new run when its owner asks", () => {
     await feed(more);
     expect(asked).toBe(1);
     expect(same(afterTables(next), concatBytes(from, more))).toBe(true);
+  });
+
+  it("skips an HEVC key frame without a timestamp, which ffmpeg can't start a copy on, for the next one that has one", async () => {
+    const opened = open();
+    const encoder = new Encoder({ video: 256, audio: 257, start: START, codec: "hevc" });
+    const { sink, feed, reader } = opened;
+    const before = concatBytes(tablePackets(HEVC), encoder.picture("idr"));
+    await feed(before);
+    const next = recordingSink();
+    reader.handOver?.(() => next);
+
+    const meanwhile = concatBytes(encoder.picture("p"), untimed(encoder.video("idr")), encoder.picture("p"));
+    await feed(meanwhile);
+    expect(sink.ended).toBe(false);
+
+    const from = concatBytes(encoder.picture("idr"), encoder.picture("p"));
+    await feed(from);
+    expect(sink.ended).toBe(true);
+    expect(same(sink.bytes(), await plainly(before, meanwhile))).toBe(true);
+    expect(same(afterTables(next), from)).toBe(true);
   });
 
   it("takes any picture with a timestamp once it waited long enough for a key frame", async () => {
