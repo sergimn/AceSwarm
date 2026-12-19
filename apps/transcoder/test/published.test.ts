@@ -114,6 +114,7 @@ describe("Published", () => {
 
   it("lists nothing for the page of a run whose full output browsers can't play, and counts its video all the same", async () => {
     const copied = run(1, "copy");
+    const unplayable = new Set([copied]);
     published = new Published(
       6,
       {
@@ -129,7 +130,7 @@ describe("Published", () => {
       (shownRun) => {
         shown.push(shownRun.number);
       },
-      (of) => of !== copied,
+      (of) => !unplayable.has(of),
     );
     await published.openGate(copied);
     await wrote(copied, "full", 2);
@@ -150,6 +151,17 @@ describe("Published", () => {
     await published.publish(reencoded, () => true);
     expect(listed()).toEqual(["../g2/full/seg_000000.ts"]);
     expect(told.original.at(-1)).toBe("../g2/original/seg_000000.ts");
+
+    // Copied again once it no longer does: a player that opens it now must not start on what the
+    // re-encoding left, so the page's playlist lists nothing at all.
+    const again = run(3, "copy");
+    unplayable.add(again);
+    await published.openGate(again);
+    await wrote(again, "full", 1);
+    await published.publish(again, () => true);
+    expect(listed()).toEqual([]);
+    expect(again.published).toBe(true);
+    expect(shown).toEqual([1, 2, 3]);
   });
 
   it("holds back what each output wrote before the run's live edge was seen to move", async () => {

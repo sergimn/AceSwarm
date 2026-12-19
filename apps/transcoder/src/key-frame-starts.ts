@@ -48,15 +48,23 @@ export function startsTimedKeyframe(data: Uint8Array, at: number, codec: string 
  * Whether a new run can take over right before the packet at `at`, on `pid`, of a stream in
  * `layout`: the packet begins a key frame of the layout's video with a timestamp (see
  * `startsTimedKeyframe`), or any picture with one once the new run waited `TAKE_OVER_PATIENCE_MS`
- * for that (`waitedMs` says how long it did). A layout without known video takes none: nothing
+ * for that (`waitedMs` says how long it did). `codec` is the video's where it isn't the one the
+ * tables name. A layout without known video takes none: nothing
  * tells where its pictures begin.
  */
-export function mayTakeOverAt(layout: Layout, data: Uint8Array, at: number, pid: number, waitedMs: number): boolean {
+export function mayTakeOverAt(
+  layout: Layout,
+  data: Uint8Array,
+  at: number,
+  pid: number,
+  waitedMs: number,
+  codec?: string,
+): boolean {
   const video = firstVideo(layout);
   if (video?.pid !== pid) {
     return false;
   }
-  return startsTimedKeyframe(data, at, waitedMs < TAKE_OVER_PATIENCE_MS ? video.codec : undefined);
+  return startsTimedKeyframe(data, at, waitedMs < TAKE_OVER_PATIENCE_MS ? (codec ?? video.codec) : undefined);
 }
 
 /** Whether the start of an access unit, as its PES carries it, is that of a key frame (see `startsTimedKeyframe`). */

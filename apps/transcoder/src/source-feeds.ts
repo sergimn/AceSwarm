@@ -249,15 +249,14 @@ export class SourceFeeds {
         continue;
       }
       if (run.layout !== undefined && firstVideo(run.layout) !== undefined) {
-        connection.reader?.handOver?.(() => this.followMode(connection, reason));
+        connection.reader?.handOver?.(() => this.followMode(connection, reason), this.codecOf(run));
         continue;
       }
-      const mode = run.videoCodec === undefined ? run.mode : this.modeFor(run.videoCodec);
-      if (mode !== run.mode) {
-        this.logger.info(
-          { generation: run.number, codec: run.videoCodec, mode },
-          `${this.inFullText()}; opening the source again`,
-        );
+      const codec = run.videoCodec;
+      const mode = codec === undefined ? run.mode : this.modeFor(codec);
+      if (codec !== undefined && mode !== run.mode) {
+        this.logger.info({ generation: run.number, codec, mode }, `${this.inFullText()}; opening the source again`);
+        this.carries(codec);
         this.host.restart(run, mode, reason);
       }
     }
@@ -271,14 +270,14 @@ export class SourceFeeds {
   private followMode(connection: Connection, reason: string): Sink | undefined {
     const run = connection.run;
     const { layout } = run;
-    const mode = this.modeFor(this.codecOf(run));
-    if (run.retired || layout === undefined || mode === run.mode) {
+    const codec = this.codecOf(run);
+    const mode = this.modeFor(codec);
+    if (run.retired || layout === undefined || codec === undefined || mode === run.mode) {
       return undefined;
     }
-    this.logger.info(
-      { generation: run.number, codec: this.codecOf(run), mode },
-      `${this.inFullText()}; a new ffmpeg run takes over`,
-    );
+    this.logger.info({ generation: run.number, codec, mode }, `${this.inFullText()}; a new ffmpeg run takes over`);
+    // The new run's outputs are for this video (see `keepsOriginal`), whatever another source's run found.
+    this.carries(codec);
     return this.host.succeed(run, { layout, mode, midStream: true, drain: true }, reason)?.sink;
   }
 

@@ -73,6 +73,31 @@ test("the API waits until the orchestrator started; the HLS proxy doesn't", asyn
   await service.app.close();
 });
 
+test("counts the page's player of a stream there is as playing it whenever it asks for the full playlist", async () => {
+  const service = createService({ name: "controller", logger: createLogger("test", "silent") });
+  const orchestrator = { hasExternalPlaylist: (id: string) => id === "abcdef" } as unknown as Orchestrator;
+  const asked: string[] = [];
+  await registerRoutes(service, orchestrator, {
+    uiDir: "/nonexistent",
+    transcoderUrl: "http://127.0.0.1:9",
+    pagePlaylist: (stream) => {
+      asked.push(stream);
+    },
+  });
+  // Whatever the transcoder answers: a player whose stream has no playlist yet asks again.
+  for (const url of [
+    "/hls/abcdef/full/index.m3u8",
+    "/hls/mnopqr/full/index.m3u8",
+    "/hls/abcdef/preview/index.m3u8",
+    "/hls/abcdef/g1/full/seg_000001.ts",
+  ]) {
+    await service.app.inject({ method: "GET", url });
+  }
+  await service.app.inject({ method: "HEAD", url: "/hls/abcdef/full/index.m3u8" });
+  expect(asked).toEqual(["abcdef"]);
+  await service.app.close();
+});
+
 /** The addresses a playlist for IPTV apps lists. */
 function listed(playlist: string): string[] {
   return playlist.split("\n").filter((line) => line.startsWith("http"));

@@ -25,6 +25,17 @@ const EXTERNAL_PLAYLISTS = new Set(["external", "original"]);
  * of it once. Read the same way here, `/hls/abcdef/%65xternal/index.m3u8` is such a playlist too.
  */
 export function externalPlaylistStream(pathname: string): string | undefined {
+  return playlistStream(pathname, EXTERNAL_PLAYLISTS);
+}
+
+/** The stream whose full playlist for the page's player the transcoder serves at this path (read as above). */
+export function pagePlaylistStream(pathname: string): string | undefined {
+  return playlistStream(pathname, PAGE_PLAYLISTS);
+}
+
+const PAGE_PLAYLISTS: ReadonlySet<string> = new Set(["full"]);
+
+function playlistStream(pathname: string, variants: ReadonlySet<string>): string | undefined {
   let parts: string[];
   try {
     parts = pathname.split("/").map((part) => decodeURIComponent(part));
@@ -33,7 +44,6 @@ export function externalPlaylistStream(pathname: string): string | undefined {
     return undefined;
   }
   const [root, hls, id = "", variant = "", file] = parts;
-  const external =
-    parts.length === 5 && root === "" && hls === "hls" && EXTERNAL_PLAYLISTS.has(variant) && file === "index.m3u8";
+  const external = parts.length === 5 && root === "" && hls === "hls" && variants.has(variant) && file === "index.m3u8";
   return external && /^[a-z0-9]{6,32}$/.test(id) ? id : undefined;
 }

@@ -55,6 +55,8 @@ export class Viewers {
   private readonly lastLeft = new Map<string, number>();
   /** When any stream last lost a viewer (see `lastWatched`). */
   private anyLeft: number | undefined;
+  /** When the page's player last asked for each stream's full playlist (see `pagePlays`). */
+  private readonly pageAsked = new Map<string, number>();
 
   constructor(options: ViewersOptions) {
     this.pingMs = options.pingMs;
@@ -96,8 +98,27 @@ export class Viewers {
     this.put(viewer, { stream, device: describePlayer(userAgent), timeoutMs: this.externalTimeoutMs, key });
   }
 
+  /**
+   * The page's player asked for the stream's full playlist. It asks every few seconds while it
+   * plays, the page hidden or not, and every 2 seconds while there is none yet.
+   */
+  pagePlaylist(stream: string): void {
+    this.pageAsked.set(stream, this.now());
+  }
+
+  /**
+   * Whether the page's player plays the stream: it asked for its full playlist within as long as a
+   * player outside the page counts. It counts as no viewer: a hidden page reports that it shows
+   * nothing, and the stream then has no use for an engine of its own (see `SupervisorDeps.pagePlays`).
+   */
+  pagePlays(stream: string): boolean {
+    const asked = this.pageAsked.get(stream);
+    return asked !== undefined && this.now() - asked <= this.externalTimeoutMs;
+  }
+
   /** Viewers of a stream that went away (it was removed or disabled): they stop counting right away. */
   forgetStream(stream: string): void {
+    this.pageAsked.delete(stream);
     for (const [id, viewer] of this.viewers) {
       if (viewer.stream === stream) {
         this.remove(id);

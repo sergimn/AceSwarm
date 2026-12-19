@@ -18,7 +18,7 @@ import { toProfileName } from "@aceswarm/shared/wireguard";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import { HyperactiveNotAllowedError } from "./activity-modes.ts";
-import { externalPlaylistStream } from "./hls-urls.ts";
+import { externalPlaylistStream, pagePlaylistStream } from "./hls-urls.ts";
 import { iptvPlaylist, requestOrigin } from "./iptv.ts";
 import { NetworkPolicyError, UnknownPathError, type Orchestrator } from "./orchestrator.ts";
 import { DuplicateStreamError, STREAM_NAME_MAX_LENGTH, type NewStream } from "./stream-store.ts";
@@ -88,6 +88,8 @@ export interface ServerOptions {
   ready?: Promise<void>;
   /** The version of every part of AceSwarm (see `VersionCheck`). */
   versions?: () => VersionsView;
+  /** The page's player asked for a stream's full playlist (see `Viewers.pagePlaylist`). */
+  pagePlaylist?: (stream: string) => void;
 }
 
 /** Registers the REST API, the live event stream, the HLS proxy, the playlist for IPTV apps and the static UI. */
@@ -381,6 +383,13 @@ export async function registerRoutes(
     }
     if (external !== undefined && !orchestrator.hasExternalPlaylist(external)) {
       return reply.code(404).send({ error: "no such stream" });
+    }
+    // The page's player keeps asking for the full playlist while it plays, the page hidden or not,
+    // and while the stream has none yet (see `Viewers.pagePlays`). Only a stream there is counts.
+    const page = pagePlaylistStream(target.pathname);
+    const { pagePlaylist } = options;
+    if (page !== undefined && request.method === "GET" && pagePlaylist && orchestrator.hasExternalPlaylist(page)) {
+      pagePlaylist(page);
     }
     let upstream: Response;
     try {

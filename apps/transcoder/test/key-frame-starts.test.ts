@@ -91,6 +91,15 @@ describe("mayTakeOverAt", () => {
     expect(mayTakeOverAt(layout, pesPacket(257, HEVC_IDR), 0, 257, 0)).toBe(false);
   });
 
+  it("tells key frames by the codec ffmpeg found where the tables name another", () => {
+    // The tables say H.264; the video is HEVC.
+    const named = layoutOf(256);
+    expect(mayTakeOverAt(named, pesPacket(256, HEVC_IDR), 0, 256, 0, "hevc")).toBe(true);
+    expect(mayTakeOverAt(named, pesPacket(256, HEVC_TRAILING), 0, 256, 0, "hevc")).toBe(false);
+    // Read as H.264, HEVC's key frames would be none.
+    expect(mayTakeOverAt(named, pesPacket(256, HEVC_IDR), 0, 256, 0)).toBe(false);
+  });
+
   it("takes any timed picture once it waited long enough for a key frame", () => {
     const trailing = pesPacket(256, HEVC_TRAILING);
     expect(mayTakeOverAt(layout, trailing, 0, 256, TAKE_OVER_PATIENCE_MS - 1)).toBe(false);

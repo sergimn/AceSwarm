@@ -30,6 +30,8 @@ export interface FakeSource {
   end: (reason: string) => void;
   /** The hand over the owner asked for and the reader has not made yet (see `SourceReader.handOver`). */
   asked: (() => Sink | undefined) | undefined;
+  /** The codec the owner said the video has, with the hand over it asked for last. */
+  askedCodec: string | undefined;
   /** Makes the hand over that was asked for, as the reader does at the next key frame. Returns whether the owner handed over another sink. */
   handOver: () => boolean;
 }
@@ -77,6 +79,7 @@ export function fakeSources(): { open: OpenSource; opened: FakeSource[] } {
           request.onEnd({ reason });
         },
         asked: undefined,
+        askedCodec: undefined,
         handOver: () => {
           const next = source.asked?.();
           source.asked = undefined;
@@ -93,8 +96,9 @@ export function fakeSources(): { open: OpenSource; opened: FakeSource[] } {
         stop: () => {
           source.stopped = true;
         },
-        handOver: (next) => {
+        handOver: (next, codec) => {
           source.asked = next;
+          source.askedCodec = codec;
         },
       };
     },

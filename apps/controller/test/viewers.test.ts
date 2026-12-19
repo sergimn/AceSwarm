@@ -297,3 +297,25 @@ test.each([
 ])("describes the player %s as %s", (userAgent, expected) => {
   expect(describePlayer(userAgent)).toBe(expected);
 });
+
+describe("the page's player", () => {
+  test("plays a stream for as long as a player outside the page counts after it last asked for its full playlist, and counts as no viewer", () => {
+    const { tracker, clock } = viewers();
+    expect(tracker.pagePlays("s1")).toBe(false);
+    tracker.pagePlaylist("s1");
+    expect(tracker.pagePlays("s1")).toBe(true);
+    expect(tracker.pagePlays("s2")).toBe(false);
+    expect(tracker.count("s1")).toBe(0);
+    clock.now += 30_000;
+    expect(tracker.pagePlays("s1")).toBe(true);
+    clock.now += 1;
+    expect(tracker.pagePlays("s1")).toBe(false);
+  });
+
+  test("plays a stream that went away no more", () => {
+    const { tracker } = viewers();
+    tracker.pagePlaylist("s1");
+    tracker.forgetStream("s1");
+    expect(tracker.pagePlays("s1")).toBe(false);
+  });
+});

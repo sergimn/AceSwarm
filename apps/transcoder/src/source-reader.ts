@@ -121,9 +121,10 @@ export interface SourceReader {
    * follows. Only while the stream's tables name the layout the run reads, and not while its first
    * tables or a move are awaited. With another sink, the old one ends right before that picture
    * and the new one begins with the stream's tables, then the picture. A later call takes the
-   * place of one not made yet. A stream that is not MPEG-TS never gets there.
+   * place of one not made yet. A stream that is not MPEG-TS never gets there. `codec` says what
+   * the video is where ffmpeg found another codec than the tables name (see `SourceFeeds.found`).
    */
-  handOver?: (next: () => Sink | undefined) => void;
+  handOver?: (next: () => Sink | undefined, codec?: string) => void;
 }
 
 /** Starts reading a source; replaceable in tests. */
@@ -209,7 +210,7 @@ class EngineReader implements SourceReader {
   private readonly watchingCuts = (): boolean => this.request.cutPoints?.watching() === true;
   private delivered = false;
   /** A hand over the owner asked for (see `SourceReader.handOver`), and when, until it is made. */
-  private handover: { next: () => Sink | undefined; since: number } | undefined;
+  private handover: { next: () => Sink | undefined; since: number; codec: string | undefined } | undefined;
   /** How the stream began to come, until the owner was told (see `SourceStart`). */
   private start: { at: number; bytes: number; packets: TsPackets; pcr: FirstPcr } | undefined = {
     at: 0,
@@ -232,8 +233,8 @@ class EngineReader implements SourceReader {
     this.closed.abort();
   }
 
-  handOver(next: () => Sink | undefined): void {
-    this.handover = { next, since: this.handover?.since ?? this.now() };
+  handOver(next: () => Sink | undefined, codec?: string): void {
+    this.handover = { next, since: this.handover?.since ?? this.now(), codec };
   }
 
   /** A method, so that a check after an `await` sees `stop()` calls made meanwhile. */
@@ -608,7 +609,8 @@ class EngineReader implements SourceReader {
   private mayHandOverAt(data: Uint8Array, at: number, pid: number): boolean {
     const { fed, handover } = this;
     const settled = this.early === undefined && this.looking === undefined && this.tables.layout?.key === fed?.key;
-    return settled && fed !== undefined && mayTakeOverAt(fed, data, at, pid, this.now() - (handover?.since ?? 0));
+    const waited = this.now() - (handover?.since ?? 0);
+    return settled && fed !== undefined && mayTakeOverAt(fed, data, at, pid, waited, handover?.codec);
   }
 
   /**

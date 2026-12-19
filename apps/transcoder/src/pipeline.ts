@@ -656,7 +656,10 @@ export class Pipeline {
     if (!current || generation.retired || this.stopped) {
       return;
     }
-    this.restartedAt = this.now();
+    // It describes the active run: a pending one that starts over is none of the controller's concern.
+    if (generation === this.active) {
+      this.restartedAt = this.now();
+    }
     const tries = Math.max(generation.reopens, REOPENS_AFTER_FALLBACK);
     this.swap(generation, this.prepare(generation, tries, mode), reason);
   }

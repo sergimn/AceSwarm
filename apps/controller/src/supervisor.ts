@@ -67,7 +67,7 @@ export class StreamSupervisor {
 
   constructor(stream: StreamConfig, given: SupervisorDeps) {
     // Every pipeline the stream starts is told whether it runs in full (see `inFull`).
-    const deps = { ...given, transcoder: startingInFull(given.transcoder, () => this.inFull()) };
+    const deps = { ...given, transcoder: startingInFull(given.transcoder, () => this.playsInFull()) };
     this.deps = deps;
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
@@ -216,6 +216,15 @@ export class StreamSupervisor {
    */
   private inFull(): boolean {
     return this.deps.hotStandby?.() === true || this.now() < this.inFullUntil;
+  }
+
+  /**
+   * Whether the transcoder re-encodes a broadcast browsers can't play (see `PipelineRequest.inFull`):
+   * the stream runs in full, or the page's player still plays it where the page is hidden, which
+   * reports nobody watching (see `SupervisorDeps.pagePlays`).
+   */
+  private playsInFull(): boolean {
+    return this.inFull() || this.deps.pagePlays?.() === true;
   }
 
   /** The stream shares its path's engine with the other streams there. */
@@ -461,13 +470,14 @@ export class StreamSupervisor {
   }
 
   /**
-   * Tells the transcoder whether the stream runs in full, when its pipeline says otherwise: the
-   * mode changed, someone began or stopped watching, or the transcoder or the controller restarted.
+   * Tells the transcoder whether the stream runs in full (see `playsInFull`), when its pipeline says
+   * otherwise: the mode changed, someone began or stopped watching or playing it, or the transcoder
+   * or the controller restarted.
    * A transcoder that doesn't say is older than the setting, and always re-encodes.
    */
   private async followInFull(): Promise<void> {
     const { pipeline } = this;
-    const inFull = this.inFull();
+    const inFull = this.playsInFull();
     if (pipeline?.inFull === undefined || pipeline.inFull === inFull) {
       return;
     }

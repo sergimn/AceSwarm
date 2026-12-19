@@ -65,6 +65,12 @@ export class Published {
         const added = listed
           ? this.playlists[output].append(generation.number, segments, prefix, now)
           : segments.length;
+        if (output === "full" && !listed && !generation.published) {
+          // What the page's playlist still lists is the last run's, which players could play: a
+          // player that opens the stream now would start on it, and stop where it ends. Without
+          // it, the page gets no playlist, and asks again until the new run's is there.
+          this.playlists.full.expire(Infinity);
+        }
         if (output === "full" && added > 0 && !generation.published) {
           // Its video counts from now on: players can get it. A run that has no frame of its own
           // yet leaves the last one it carries, if any (see `Pipeline.swap`, and

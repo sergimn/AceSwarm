@@ -169,6 +169,8 @@ interface Fakes {
   failEngineStarts?: { on: boolean };
   /** While on, the stream keeps hot standbys on the other paths (off by default). */
   hotStandby?: { on: boolean };
+  /** Whether the page's player asks for the stream's full playlist (see `SupervisorDeps.pagePlays`). */
+  pagePlays?: { on: boolean };
   standby?: Partial<StandbySettings>;
   /** Whether sessions start on each path (`ok` for one it doesn't name); no count of the tries without it. */
   startHealth?: Record<string, StartHealthState>;
@@ -575,6 +577,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     }),
     sharedEngines: () => fakes.sharing?.on === true,
     hotStandby: () => fakes.hotStandby?.on === true,
+    pagePlays: () => fakes.pagePlays?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
     standby: { ...DEFAULT_STANDBY_SETTINGS, ...fakes.standby },
     viewers: () => fakes.viewers ?? 0,
@@ -5465,6 +5468,22 @@ describe("telling the transcoder whether the stream runs in full", () => {
     hotStandby.on = false;
     await fake.instance.observe();
     expect(fake.toldInFull).toEqual([false, true, false]);
+  });
+
+  test("keeps it re-encoding while the page's player plays the stream with the page hidden, without standbys", async () => {
+    const hotStandby = { on: true };
+    const pagePlays = { on: true };
+    const fake = supervisor([direct], { hotStandby, pagePlays, reportsInFull: true });
+    await fake.instance.tick();
+    expect(fake.toldInFull).toEqual([true]);
+    // The page is hidden: it reports nobody watching, and its player plays on.
+    hotStandby.on = false;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([true]);
+    // The player closed: it asks for the playlist no more.
+    pagePlays.on = false;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([true, false]);
   });
 
   test("tells a transcoder that doesn't say nothing more: it always re-encodes", async () => {
