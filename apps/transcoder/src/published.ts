@@ -13,6 +13,10 @@ import { parseMediaPlaylist, segmentIndex, VirtualPlaylist, type PlaylistSegment
  * writes it to an output of its own (see `Generation.original`), and a run that copies the video
  * has it in its full output. It only tells of those segments, in the order players may get them:
  * the playlist that lists them is kept elsewhere (see `ExternalPlaylist`).
+ *
+ * A run whose full output browsers can't play (one that copies HEVC while its stream doesn't run
+ * in full, see `SourceFeeds.inFull`) adds nothing to the full playlist, which players of it would
+ * fail on: its segments are the broadcast's video as it is alone. Its video counts all the same.
  */
 export class Published {
   readonly playlists: Record<Variant, VirtualPlaylist>;
@@ -21,14 +25,20 @@ export class Published {
   private readonly now: () => number;
   private readonly logger: Logger;
   private readonly onShown: (generation: Generation) => void;
+  private readonly fullPlays: (generation: Generation) => boolean;
 
-  /** `onShown`: a run's first segment is in the full output's playlist, so players can get its video. */
+  /**
+   * `onShown`: a run's first segment is in the full output's playlist, so players can get its video
+   * (or would be, if browsers played it: see `fullPlays`). `fullPlays`: whether browsers play the
+   * run's full output; every run's do unless told otherwise.
+   */
   constructor(
     playlistSize: number,
     events: Pick<PipelineEvents, "fullSegment" | "originalSegment">,
     now: () => number,
     logger: Logger,
     onShown: (generation: Generation) => void,
+    fullPlays: (generation: Generation) => boolean = () => true,
   ) {
     this.playlists = {
       full: new VirtualPlaylist(playlistSize, events.fullSegment),
@@ -38,6 +48,7 @@ export class Published {
     this.now = now;
     this.logger = logger;
     this.onShown = onShown;
+    this.fullPlays = fullPlays;
   }
 
   /** Adds the segments the generation may publish to the playlists, while it is `still` the one to. */
@@ -50,7 +61,10 @@ export class Published {
       const prefix = `../g${String(generation.number)}/${output}/`;
       const now = this.now();
       if (output !== "original") {
-        const added = this.playlists[output].append(generation.number, segments, prefix, now);
+        const listed = output !== "full" || this.fullPlays(generation);
+        const added = listed
+          ? this.playlists[output].append(generation.number, segments, prefix, now)
+          : segments.length;
         if (output === "full" && added > 0 && !generation.published) {
           // Its video counts from now on: players can get it. A run that has no frame of its own
           // yet leaves the last one it carries, if any (see `Pipeline.swap`, and

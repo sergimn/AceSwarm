@@ -361,6 +361,13 @@ export interface PipelineRequest {
    * publishes video while the broadcast's newest data keeps moving (see `LiveEdgeView`).
    */
   stat?: string | undefined;
+  /**
+   * Whether the stream runs in full: someone watches it, or every stream does in Hyperactive (see
+   * `ActivityMode`). Only then is a broadcast in another codec than H.264 re-encoded for browsers;
+   * otherwise its full output copies it as it is, and the page's playlist waits for video. Missing
+   * means true. `PUT /pipelines/:id/in-full` changes it for a stream that has a pipeline.
+   */
+  inFull?: boolean;
 }
 
 /**
@@ -465,6 +472,12 @@ export interface PipelineStatus {
    * this field.
    */
   original?: boolean;
+  /**
+   * Whether the stream runs in full as far as the transcoder was told (see `PipelineRequest.inFull`):
+   * only then is a broadcast in another codec than H.264 re-encoded for browsers. Missing from a
+   * transcoder older than this field, which always re-encodes it.
+   */
+  inFull?: boolean;
 }
 
 /** One standby session the transcoder reads to keep it pulling the stream (`PUT /standbys/:id`). */

@@ -118,7 +118,6 @@ describe.skipIf(FFMPEG === undefined)("the slate, made by the image's ffmpeg", (
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 160,
         segmentSeconds: SEGMENT_SECONDS,
         playlistSize: 6,

@@ -1,7 +1,9 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { describeError } from "@aceswarm/shared/http";
 import { CutPointHold, type HeldUnit } from "./cut-point-hold.ts";
+import { answerOf, isTextAnswer } from "./engine-answers.ts";
 import { FollowBrake } from "./follow-brake.ts";
+import { mayTakeOverAt } from "./key-frame-starts.ts";
 import type { CutPoint } from "./h264-cut-points.ts";
 import { FirstPcr, type PcrReading } from "./pcr.ts";
 import { PidMoves, type PacketVerdict } from "./pid-moves.ts";
@@ -112,6 +114,16 @@ export interface SourceRequest {
 export interface SourceReader {
   /** Closes the connection at once. Nothing is reported after it. */
   stop: () => void;
+  /**
+   * Asks for a new ffmpeg run to take over mid-stream, as at a change of layout: at the start of
+   * the next key frame of the run's video that has a timestamp (see `startsTimedKeyframe`), or of
+   * any picture with one after a while (see `mayTakeOverAt`), `next` is asked for the sink of what
+   * follows. Only while the stream's tables name the layout the run reads, and not while its first
+   * tables or a move are awaited. With another sink, the old one ends right before that picture
+   * and the new one begins with the stream's tables, then the picture. A later call takes the
+   * place of one not made yet. A stream that is not MPEG-TS never gets there.
+   */
+  handOver?: (next: () => Sink | undefined) => void;
 }
 
 /** Starts reading a source; replaceable in tests. */
@@ -129,8 +141,6 @@ const FORMAT_PATIENCE_BYTES = 64 * 1024;
  */
 const TABLES_PATIENCE_BYTES = 2 * 1024 * 1024;
 const NULL_PID = 0x1f_ff;
-/** What an engine says instead of video is short; more than this of it tells nothing. */
-const MAX_ANSWER_BYTES = 200;
 /**
  * How much of a stream a reader looks through for its first PCR before it tells how it started
  * without one (see `SourceStart`). A broadcast sends its clock at least ten times a second.
@@ -198,6 +208,8 @@ class EngineReader implements SourceReader {
   private readonly cuts = new CutPointHold();
   private readonly watchingCuts = (): boolean => this.request.cutPoints?.watching() === true;
   private delivered = false;
+  /** A hand over the owner asked for (see `SourceReader.handOver`), and when, until it is made. */
+  private handover: { next: () => Sink | undefined; since: number } | undefined;
   /** How the stream began to come, until the owner was told (see `SourceStart`). */
   private start: { at: number; bytes: number; packets: TsPackets; pcr: FirstPcr } | undefined = {
     at: 0,
@@ -218,6 +230,10 @@ class EngineReader implements SourceReader {
 
   stop(): void {
     this.closed.abort();
+  }
+
+  handOver(next: () => Sink | undefined): void {
+    this.handover = { next, since: this.handover?.since ?? this.now() };
   }
 
   /** A method, so that a check after an `await` sees `stop()` calls made meanwhile. */
@@ -434,6 +450,10 @@ class EngineReader implements SourceReader {
         this.heard ??= new Set();
       }
       this.heard?.add(pid);
+      if (this.handover !== undefined && this.mayHandOverAt(buffer, at, pid)) {
+        flush();
+        this.handOverNow(out);
+      }
       if (pid === NULL_PID || this.dropped.has(pid)) {
         // Padding carries nothing, and a PID the stream left would look like one more stream.
         flush();
@@ -573,15 +593,56 @@ class EngineReader implements SourceReader {
       this.again(unit.packets, out);
       return;
     }
+    this.switchTo(next, out);
+    // The new run reads the stream as it comes, from this unit on.
+    this.moves.begin(fed, unit.packets);
+    out.push({ sink: next, bytes: Buffer.concat(unit.packets) });
+  }
+
+  /**
+   * Whether the hand over the owner asked for (see `SourceReader.handOver`) can be made right
+   * before this packet: the stream's tables are on the layout the run reads, no move is looked at,
+   * and the packet begins a key frame of its video with a timestamp (any picture with one, once the
+   * hand over waited long enough). A layout without known video takes any packet.
+   */
+  private mayHandOverAt(data: Uint8Array, at: number, pid: number): boolean {
+    const { fed, handover } = this;
+    const settled = this.early === undefined && this.looking === undefined && this.tables.layout?.key === fed?.key;
+    return settled && fed !== undefined && mayTakeOverAt(fed, data, at, pid, this.now() - (handover?.since ?? 0));
+  }
+
+  /**
+   * Makes the hand over the owner asked for, right here (see `mayHandOverAt`). What was held back
+   * for a cut point goes to the old run first, as it belongs to its stream.
+   */
+  private handOverNow(out: Piece[]): void {
+    const { handover, fed } = this;
+    if (handover === undefined || fed === undefined) {
+      return;
+    }
+    this.letGo(out);
+    if (this.looking !== undefined) {
+      // What was let go began a move: the hand over waits for it to be decided.
+      return;
+    }
+    this.handover = undefined;
+    const next = handover.next();
+    if (next === undefined || next === this.sink) {
+      return;
+    }
+    this.switchTo(next, out);
+    // The new run reads the stream as it comes, from this picture on.
+    this.moves.begin(fed);
+  }
+
+  /** The old sink ends here (if it got anything), and `next` begins with the stream's tables. */
+  private switchTo(next: Sink, out: Piece[]): void {
     if (this.delivered) {
       out.push({ sink: this.sink, end: true });
     }
     this.sink = next;
     this.delivered = false;
     out.push({ sink: next, bytes: this.tables.tablePackets() });
-    // The new run reads the stream as it comes, from this unit on.
-    this.moves.begin(fed, unit.packets);
-    out.push({ sink: next, bytes: Buffer.concat(unit.packets) });
   }
 
   /** What was held back for a cut point goes on as it came: the stream changes, or ends. */
@@ -662,29 +723,6 @@ class EngineReader implements SourceReader {
     }
     await sink.write(bytes);
   }
-}
-
-/** Whether an engine answered with text where its stream should come (see `EngineReader`). */
-export function isTextAnswer(response: Response): boolean {
-  return /^text\//i.test(response.headers.get("content-type") ?? "");
-}
-
-/** The start of what an engine answered instead of video, as text. */
-export async function answerOf(response: Response): Promise<string> {
-  let text = "";
-  const body = response.body ?? [];
-  try {
-    for await (const chunk of body) {
-      text += Buffer.from(chunk as Uint8Array).toString("utf8");
-      if (text.length >= MAX_ANSWER_BYTES) {
-        await response.body?.cancel();
-        break;
-      }
-    }
-  } catch {
-    // Whatever came of it is enough.
-  }
-  return text.slice(0, MAX_ANSWER_BYTES).replaceAll(/\s+/g, " ").trim();
 }
 
 /** Reads `request.source` (see `EngineReader`). */

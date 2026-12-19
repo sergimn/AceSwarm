@@ -14,7 +14,10 @@ import type {
 } from "./source-reader.ts";
 import { changeKind, describeLayout, videoCodecOfLayout, type Layout, type LayoutChangeKind } from "./ts-tables.ts";
 
-/** Browsers only decode H.264 reliably, so other codecs are re-encoded for the full output. */
+/**
+ * Browsers only decode H.264 reliably, so other codecs are re-encoded for the full output while
+ * the stream runs in full (see `SourceFeeds.inFull`).
+ */
 const COPYABLE_CODECS = new Set(["h264"]);
 /**
  * How long a run that handed over may take to write out its last segments before the next run's
@@ -78,8 +81,9 @@ export interface FeedHost {
  * run does with the video from what its source carries:
  *
  * - The full output's mode belongs to a run, not to the stream: it copies H.264 and re-encodes
- *   anything else, and everything once a copy of the stream's video couldn't be cut (see
- *   `copyFails`). A source's program tables say what it carries before ffmpeg gets a byte of it,
+ *   anything else while the stream runs in full (see `inFull`), and everything once a copy of the
+ *   stream's video couldn't be cut (see `copyFails`). A stream that doesn't run in full copies
+ *   any codec: nobody plays its full output, and the copy costs next to no CPU. A source's program tables say what it carries before ffmpeg gets a byte of it,
  *   so a run in the wrong mode is replaced right there, without reading the source again. A run
  *   starts in the mode that suited the stream's last known video, as most sources stay as they
  *   are. Where the tables don't tell (no MPEG-TS, or a kind of stream they don't name), ffmpeg's
@@ -117,6 +121,13 @@ export class SourceFeeds {
   }
 
   private reencoding = false;
+  /**
+   * The stream runs in full (see `setInFull`): someone watches it, or every stream does in
+   * Hyperactive. Its full output is then H.264 for browsers. Otherwise video in another codec is
+   * copied as it is, which browsers can't play (see `fullPlays`), and only the previews and
+   * thumbnails decode it.
+   */
+  private inFull = true;
   /**
    * A run's output with the broadcast's own video wrote no segment while the run made video (see
    * `StuckRuns`). The stream's runs write no such output from then on, whatever its sources carry
@@ -176,7 +187,66 @@ export class SourceFeeds {
     if (this.copyFails) {
       return "transcode";
     }
-    return codec === undefined ? "copy" : fullModeFor(codec);
+    return codec === undefined || !this.inFull ? "copy" : fullModeFor(codec);
+  }
+
+  /** The codec of the run's video, as far as known: ffmpeg's finding, or else what its tables say. */
+  private codecOf(run: Generation): string | undefined {
+    const { layout } = run;
+    return (
+      run.videoCodec ??
+      (layout === undefined ? undefined : (this.corrected.get(layout.key) ?? videoCodecOfLayout(layout)))
+    );
+  }
+
+  /**
+   * Whether browsers play the run's full output: it re-encodes the video, or copies H.264 (or video
+   * of a codec not known yet, which most broadcasts send as H.264). A run of a stream that doesn't
+   * run in full copies video of any codec (see `inFull`).
+   */
+  fullPlays(run: Generation): boolean {
+    return run.mode === "transcode" || fullModeFor(this.codecOf(run) ?? "h264") === "copy";
+  }
+
+  /** Whether the stream runs in full (see `inFull`). */
+  get runsInFull(): boolean {
+    return this.inFull;
+  }
+
+  /**
+   * The stream runs in full from now on, or no longer does (see `inFull`). Each of `runs` (the
+   * pipeline's current ones) whose video now needs the other mode gets a new run that takes over on
+   * the same connection, as at a change of layout: its reader hands over at the start of its next
+   * chunk (see `SourceReader.handOver`), and what the old run still writes out is published first.
+   * A run that doesn't know its layout yet gets the right mode once it does (see `onLayout`).
+   */
+  setInFull(inFull: boolean, runs: readonly (Generation | undefined)[]): void {
+    if (inFull === this.inFull) {
+      return;
+    }
+    this.inFull = inFull;
+    for (const run of runs) {
+      const connection = run?.connection;
+      if (run !== undefined && connection !== undefined && !run.retired) {
+        connection.reader?.handOver?.(() => this.followMode(connection));
+      }
+    }
+  }
+
+  /** Starts a run in the mode the stream's video needs now, in place of the one the connection feeds, if it is in the other. */
+  private followMode(connection: Connection): Sink | undefined {
+    const run = connection.run;
+    const { layout } = run;
+    const mode = this.modeFor(this.codecOf(run));
+    if (run.retired || layout === undefined || mode === run.mode) {
+      return undefined;
+    }
+    const reason = this.inFull ? "in-full" : "not-in-full";
+    this.logger.info(
+      { generation: run.number, codec: this.codecOf(run), mode },
+      `the stream ${this.inFull ? "runs" : "no longer runs"} in full; a new ffmpeg run takes over`,
+    );
+    return this.host.succeed(run, { layout, mode, midStream: true, drain: true }, reason)?.sink;
   }
 
   /**

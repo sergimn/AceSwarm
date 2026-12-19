@@ -2,6 +2,7 @@ import type { PeerStats, PipelineStatus, StreamState, StreamView, PathAssignment
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { EngineSession, EngineStats } from "./acestream.ts";
+import { startingInFull } from "./clients.ts";
 import type { EngineHandle } from "./engines.ts";
 import { evaluateHealth } from "./health.ts";
 import { sleep } from "./playback.ts";
@@ -64,7 +65,9 @@ export class StreamSupervisor {
   /** Runs its steps, and keeps what the stream shows up to date while one takes long. */
   private readonly loop: StepLoop;
 
-  constructor(stream: StreamConfig, deps: SupervisorDeps) {
+  constructor(stream: StreamConfig, given: SupervisorDeps) {
+    // Every pipeline the stream starts is told whether it runs in full (see `inFull`).
+    const deps = { ...given, transcoder: startingInFull(given.transcoder, () => this.inFull()) };
     this.deps = deps;
     this.engines = new StreamEngines(stream.id, deps);
     this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
@@ -94,7 +97,7 @@ export class StreamSupervisor {
       logger: this.logger,
       now: this.now,
       sleep: this.sleep,
-      enabled: () => deps.hotStandby?.() === true || this.now() < this.inFullUntil,
+      enabled: () => this.inFull(),
       sharing: () => this.sharing,
       playing: () => this.playing(),
       sourceStale: () => this.sourceWait.waiting,
@@ -203,6 +206,16 @@ export class StreamSupervisor {
     const standbys = this.engines.standbys.view();
     const live = { state, stateSince, message, pipeline, stats, peers, recoveries: this.steps.taken, engine, standbys };
     return streamView(this.stream, this.deps.viewers?.() ?? 0, live);
+  }
+
+  /**
+   * Whether the stream runs in full: the mode wants it to (someone watches it, or Hyperactive is
+   * on), or it took over its own engine after a restart moments ago (see `keepsOwnEngine`). It
+   * then keeps hot standbys, and the transcoder re-encodes a broadcast browsers can't play (see
+   * `PipelineRequest.inFull`).
+   */
+  private inFull(): boolean {
+    return this.deps.hotStandby?.() === true || this.now() < this.inFullUntil;
   }
 
   /** The stream shares its path's engine with the other streams there. */
@@ -444,6 +457,27 @@ export class StreamSupervisor {
     // With what its session's stream data grew by counted.
     this.stats = this.record.bytes.saw(session, polled.stats);
     this.peers = polled.peers;
+    await this.followInFull();
+  }
+
+  /**
+   * Tells the transcoder whether the stream runs in full, when its pipeline says otherwise: the
+   * mode changed, someone began or stopped watching, or the transcoder or the controller restarted.
+   * A transcoder that doesn't say is older than the setting, and always re-encodes.
+   */
+  private async followInFull(): Promise<void> {
+    const { pipeline } = this;
+    const inFull = this.inFull();
+    if (pipeline?.inFull === undefined || pipeline.inFull === inFull) {
+      return;
+    }
+    // The next poll's status shows it: the pipeline's status is not replaced here, as steps tell
+    // by it whether the stream moved meanwhile.
+    try {
+      await this.deps.transcoder.setInFull(this.stream.id, inFull);
+    } catch (error) {
+      this.logger.warn({ err: error, inFull }, "could not tell the transcoder whether the stream runs in full");
+    }
   }
 
   /** It is on a path the policy turned off (see `leaveDisallowedPath`). */

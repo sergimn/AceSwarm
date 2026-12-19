@@ -135,9 +135,16 @@ export class Pipeline {
     this.feeds = new SourceFeeds(host, openSource, this.logger, this.now, cutTimes);
     this.stuck = new StuckRuns(stuck, settings.plan.thumbnailIntervalSeconds, options);
     this.root = join(settings.hlsDir, id);
-    this.published = new Published(settings.plan.playlistSize, events, this.now, this.logger, (run) => {
-      this.changes.shown(run);
-    });
+    this.published = new Published(
+      settings.plan.playlistSize,
+      events,
+      this.now,
+      this.logger,
+      (run) => {
+        this.changes.shown(run);
+      },
+      (run) => this.feeds.fullPlays(run),
+    );
     this.syncTimer = setInterval(() => {
       void this.sync();
     }, 1000);
@@ -194,13 +201,26 @@ export class Pipeline {
     }
   }
 
+  /**
+   * The stream runs in full from now on, or no longer does: its full output is H.264 for browsers
+   * only while it does (see `SourceFeeds.inFull`). Its current runs go on in the mode that needs.
+   */
+  setInFull(inFull: boolean): void {
+    if (this.stopped || inFull === this.feeds.runsInFull) {
+      return;
+    }
+    this.logger.info({ inFull }, inFull ? "the stream runs in full" : "the stream no longer runs in full");
+    this.feeds.setInFull(inFull, [this.active, this.pending]);
+  }
+
   status(): PipelineStatus {
+    const inFull = this.feeds.runsInFull;
     const generation = this.active;
     const pendingSource = this.pending?.source ?? null;
     const layoutChangedAt = this.layoutChangedAt === undefined ? null : new Date(this.layoutChangedAt).toISOString();
     const restartedAt = this.restartedAt === undefined ? null : new Date(this.restartedAt).toISOString();
     if (generation === undefined) {
-      return statusWithoutRun(this.id, this.now(), { layoutChangedAt, pendingSource, restartedAt });
+      return statusWithoutRun(this.id, this.now(), { layoutChangedAt, pendingSource, restartedAt, inFull });
     }
     const { layout } = generation;
     const tableCodec = layout === undefined ? undefined : videoCodecOfLayout(layout);
@@ -225,6 +245,7 @@ export class Pipeline {
       liveEdge: generation.watch?.edge.view() ?? null,
       restartedAt,
       original: generation.original,
+      inFull,
     };
   }
 
@@ -595,7 +616,11 @@ export class Pipeline {
         this.changes.waited(ms);
       },
       onExit: (code, signal) => {
-        this.logger.info({ generation: number, code, signal, error: generation.error }, "ffmpeg exited");
+        // What ffmpeg said last tells why a run failed before any video, which its error line alone
+        // often doesn't. Not for a run that was stopped: another took its place, or none is needed.
+        const failed = code !== 0 && signal === null && generation.frames === 0 && !generation.retired;
+        const stderr = failed ? generation.stderrTail.slice(-8) : undefined;
+        this.logger.info({ generation: number, code, signal, error: generation.error, stderr }, "ffmpeg exited");
       },
     });
   }

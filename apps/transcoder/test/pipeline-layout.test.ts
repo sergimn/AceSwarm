@@ -122,7 +122,6 @@ describe("Pipeline following what its source carries", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 8,
@@ -276,6 +275,19 @@ describe("Pipeline following what its source carries", () => {
     await wrote(1, 3);
     await frames(75, 0);
     expect(await playlist(instance)).toEqual(["g1:0", "g1:1", "g1:2"]);
+    await frames(100, 0);
+    return instance;
+  }
+
+  /** A stream that doesn't run in full and plays HEVC: its first run copied three segments, its last frame at the clock's time. */
+  async function copyingHevc(): Promise<Pipeline> {
+    const instance = start();
+    instance.setInFull(false);
+    await instance.start("http://e1/play", false);
+    expect(opened[0]?.layout(layoutOf(256, HEVC))).toBe(false);
+    await wrote(1, 3);
+    await frames(75, 0);
+    await playlist(instance);
     await frames(100, 0);
     return instance;
   }
@@ -496,6 +508,88 @@ describe("Pipeline following what its source carries", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(runs).toHaveLength(3);
       expect(instance.status()).toMatchObject({ mode: "copy", videoCodec: "h264" });
+    });
+  });
+
+  describe("a stream that doesn't run in full", () => {
+    it("copies video browsers can't play, lists none of it for the page, and counts its video all the same", async () => {
+      const instance = await copyingHevc();
+      expect(runs).toHaveLength(1);
+      expect(modeOf(0)).toBe("copy");
+      expect(await playlist(instance)).toEqual([]);
+      expect(instance.status()).toMatchObject({
+        state: "running",
+        mode: "copy",
+        videoCodec: "hevc",
+        inFull: false,
+        original: false,
+        lastFrameAt: iso(clock.now),
+      });
+    });
+
+    it("re-encodes on the same connection once the stream runs in full, and copies again once it no longer does", async () => {
+      const instance = await copyingHevc();
+      instance.setInFull(true);
+      // The reader hands over at its next chunk.
+      expect(runs).toHaveLength(1);
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(runs).toHaveLength(2);
+      expect(modeOf(1)).toBe("transcode");
+      expect(reasons).toEqual(["start", "in-full"]);
+      // It knows the stream from the tables in front of it, and the engine's session is read on.
+      expect(analyzes(1)).toBe(1);
+      expect(opened).toHaveLength(1);
+      expect(inputEnded(0)).toBe(true);
+      expect(killed(0)).toBe(false);
+      expect(instance.status()).toMatchObject({ mode: "transcode", inFull: true, original: true });
+
+      // What the old run still writes out is no more for the page than the rest of it; the new run's is.
+      await wrote(1, 4);
+      exit(0);
+      await wrote(2, 1);
+      expect(await playlist(instance)).toEqual(["g2:0"]);
+
+      instance.setInFull(false);
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(modeOf(2)).toBe("copy");
+      expect(reasons).toEqual(["start", "in-full", "not-in-full"]);
+      expect(instance.status()).toMatchObject({ mode: "copy", inFull: false });
+    });
+
+    it("hands over nothing where the mode stays: H.264 is copied either way", async () => {
+      const instance = start();
+      instance.setInFull(false);
+      await instance.start("http://e1/play", false);
+      opened[0]?.layout(layoutOf(256));
+      instance.setInFull(true);
+      expect(opened[0]?.handOver()).toBe(false);
+      expect(runs).toHaveLength(1);
+      expect(instance.status()).toMatchObject({ mode: "copy", inFull: true });
+    });
+
+    it("gives a run that doesn't know its video yet the mode once the tables tell", async () => {
+      const instance = start();
+      await instance.start("http://e1/play", false);
+      instance.setInFull(false);
+      expect(opened[0]?.handOver()).toBe(false);
+      expect(opened[0]?.layout(layoutOf(256, HEVC))).toBe(false);
+      expect(runs).toHaveLength(1);
+      instance.setInFull(true);
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(modeOf(1)).toBe("transcode");
+    });
+
+    it("starts the next source's run in the mode the flag says", async () => {
+      const instance = await copyingHevc();
+      await instance.start("http://e2/play", true);
+      expect(modeOf(1)).toBe("copy");
+      instance.setInFull(true);
+      // The run that waits to take over is replaced too, as soon as its reader can.
+      expect(opened[1]?.handOver()).toBe(false);
+      opened[1]?.layout(layoutOf(256, HEVC));
+      expect(modeOf(2)).toBe("transcode");
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(modeOf(3)).toBe("transcode");
     });
   });
 

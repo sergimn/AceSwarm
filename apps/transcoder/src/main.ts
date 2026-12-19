@@ -2,7 +2,8 @@ import { createLogger } from "@aceswarm/shared/logger";
 import { createService, runService } from "@aceswarm/shared/service";
 import { loadConfig, previewMode } from "./config.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS } from "./live-edge.ts";
-import { PipelineManager, registerRoutes } from "./server.ts";
+import { registerRoutes } from "./routes.ts";
+import { PipelineManager } from "./server.ts";
 
 const config = loadConfig();
 const logger = createLogger("transcoder");
@@ -25,7 +26,6 @@ const manager = new PipelineManager(
       previewHeight: config.PREVIEW_HEIGHT,
       previewFps: config.PREVIEW_FPS,
       previewBitrateKbps: config.PREVIEW_BITRATE_KBPS,
-      fullTranscodeMaxHeight: config.FULL_TRANSCODE_MAX_HEIGHT,
       audioBitrateKbps: config.AUDIO_BITRATE_KBPS,
       originalAudio: config.ORIGINAL_AUDIO_TRACKS,
       segmentSeconds: config.SEGMENT_SECONDS,

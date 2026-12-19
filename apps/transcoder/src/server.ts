@@ -1,15 +1,13 @@
-import { createReadStream } from "node:fs";
 import { rm } from "node:fs/promises";
 import type { PipelineStatus, StandbyReaderStatus, StandbySource } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Service } from "@aceswarm/shared/service";
 import { Counter, Gauge, Histogram } from "@prometheus-io/client";
-import { z } from "zod";
 import { FULL_MODES, fullFilesKept } from "./ffmpeg-args.ts";
 import { DECODINGS } from "./key-frames.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS, watchLiveEdge, type WatchLiveEdge } from "./live-edge.ts";
-import { Pipeline, VARIANTS, type PipelineSettings, type Spawner, type Variant } from "./pipeline.ts";
+import { Pipeline, type PipelineSettings, type Spawner } from "./pipeline.ts";
 import type { OpenSource } from "./source-reader.ts";
 import { LAYOUT_CHANGE_KINDS } from "./ts-tables.ts";
 import { StandbyReaders, type StandbyReaderSettings } from "./standby-readers.ts";
@@ -17,16 +15,9 @@ import { StandbyTakeovers } from "./standby-takeover.ts";
 import { createDecodeChecker, DEFAULT_DECODE_CHECK_SETTINGS, type DecodeChecker } from "./decode-check.ts";
 import { ExternalPlaylist, steadyNow, type Slate } from "./external-playlist.ts";
 import type { OnSegment } from "./playlist.ts";
-import { makeSlate, SLATE_NAME, slateFile, type RunFfmpeg } from "./slate.ts";
+import { makeSlate, slateFile, type RunFfmpeg } from "./slate.ts";
 import { DEFAULT_STUCK_LIMITS } from "./stuck-runs.ts";
 
-const idParams = z.object({ id: z.string().regex(/^[a-z0-9]{6,32}$/) });
-const httpUrl = z.url({ protocol: /^https?$/ });
-const startBody = z.object({ source: httpUrl, stat: httpUrl.optional() });
-const startQuery = z.object({ handover: z.enum(["true", "false"]).default("false") });
-/** A stream has a standby on at most a few other paths; the limit only guards against mistakes. */
-const standbySource = z.union([httpUrl, z.object({ source: httpUrl, stat: httpUrl.optional() })]);
-const standbysBody = z.object({ sources: z.array(standbySource).max(16) });
 /**
  * How many times the pipeline opens a source again that it takes over from a standby's reader (see
  * `start`): a session that takes one reader turns it away while that reader reads, and for a
@@ -39,14 +30,15 @@ const REOPENS_AFTER_RELEASE = 5;
  * ffmpeg runs' own files: a playlist names them relative to the stream.
  *
  * - `/hls/<id>/external/index.m3u8` has the full output's segments: H.264, whatever the broadcast
- *   has, and its audio tracks.
+ *   has, and its audio tracks. A broadcast in another codec is H.264 there only while its stream
+ *   runs in full (see `SourceFeeds.inFull`); until then the playlist has the slate.
  * - `/hls/<id>/original/index.m3u8` has the broadcast's video as it is. Where the full output
  *   re-encodes it, those are the segments of the run's output of it (see `Generation.original`),
  *   and where the full output copies it, the full output's: for an H.264 broadcast the two
  *   playlists list the same segments. A player that has it plays on whichever the broadcast
  *   changes to.
  */
-const EXTERNAL_PLAYLISTS = ["external", "original"] as const;
+export const EXTERNAL_PLAYLISTS = ["external", "original"] as const;
 export type ExternalName = (typeof EXTERNAL_PLAYLISTS)[number];
 /** A stream's playlists for players outside the page, and when one of them was last asked for. */
 interface Externals {
@@ -293,7 +285,11 @@ export class PipelineManager {
     return this.pipelines.get(id);
   }
 
-  async start(id: string, source: string, handover: boolean, stat?: string): Promise<PipelineStatus> {
+  /**
+   * Starts the stream's pipeline on `source`, or hands it over there. `inFull`: whether the stream
+   * runs in full (see `PipelineRequest.inFull`), true unless said otherwise.
+   */
+  async start(id: string, source: string, handover: boolean, stat?: string, inFull = true): Promise<PipelineStatus> {
     await this.stopping.get(id);
     let pipeline = this.pipelines.get(id);
     if (pipeline === undefined) {
@@ -352,6 +348,8 @@ export class PipelineManager {
     // pipeline away because the session takes one reader (see `StandbyTakeovers`): the pipeline
     // then opens the source again if its run fails before any video.
     const takeover = this.takeovers.opening(id, source, this.standbys.get(id)?.lend(source));
+    // Before the new run is made, which then starts in the mode it needs.
+    pipeline.setInFull(inFull);
     try {
       await pipeline.start(source, handover, takeover ? REOPENS_AFTER_RELEASE : 0, stat);
     } catch (error) {
@@ -359,6 +357,16 @@ export class PipelineManager {
       throw error;
     }
     return pipeline.status();
+  }
+
+  /**
+   * Tells the stream's pipeline whether the stream runs in full (see `PipelineRequest.inFull`).
+   * Returns false when it has none.
+   */
+  setInFull(id: string, inFull: boolean): boolean {
+    const pipeline = this.pipelines.get(id);
+    pipeline?.setInFull(inFull);
+    return pipeline !== undefined;
   }
 
   /**
@@ -504,100 +512,4 @@ export class PipelineManager {
   async clean(): Promise<void> {
     await rm(this.settings.hlsDir, { recursive: true, force: true }).catch(() => undefined);
   }
-}
-
-export function registerRoutes(service: Service, manager: PipelineManager): void {
-  const { app } = service;
-
-  app.get("/pipelines", () => manager.list());
-
-  app.get("/pipelines/:id", async (request, reply) => {
-    const params = idParams.safeParse(request.params);
-    const pipeline = params.success ? manager.get(params.data.id) : undefined;
-    return pipeline === undefined ? reply.code(404).send({ error: "pipeline not found" }) : pipeline.status();
-  });
-
-  app.put("/pipelines/:id", async (request, reply) => {
-    const params = idParams.safeParse(request.params);
-    const body = startBody.safeParse(request.body);
-    const query = startQuery.safeParse(request.query);
-    return params.success && body.success && query.success
-      ? manager.start(params.data.id, body.data.source, query.data.handover === "true", body.data.stat)
-      : reply.code(400).send({ error: "expected /pipelines/:id?handover=bool with { source, stat? }" });
-  });
-
-  app.get("/standbys/:id", async (request, reply) => {
-    const params = idParams.safeParse(request.params);
-    const status = params.success ? manager.standbyStatus(params.data.id) : undefined;
-    return status ?? reply.code(404).send({ error: "no pipeline and no standby readers" });
-  });
-
-  app.put("/standbys/:id", async (request, reply) => {
-    const params = idParams.safeParse(request.params);
-    const body = standbysBody.safeParse(request.body);
-    return params.success && body.success
-      ? manager.setStandbys(params.data.id, body.data.sources)
-      : reply.code(400).send({ error: "expected /standbys/:id with { sources }" });
-  });
-
-  app.delete("/pipelines/:id", async (request, reply) => {
-    const params = idParams.safeParse(request.params);
-    return params.success && (await manager.stop(params.data.id))
-      ? reply.code(204).send()
-      : reply.code(404).send({ error: "pipeline not found" });
-  });
-
-  app.get("/hls/:id/:variant/index.m3u8", async (request, reply) => {
-    const { id, variant } = request.params as { id: string; variant: string };
-    const external = idParams.safeParse({ id }).success
-      ? EXTERNAL_PLAYLISTS.find((name) => name === variant)
-      : undefined;
-    const pipeline = manager.get(id);
-    if (external === undefined && (pipeline === undefined || !VARIANTS.includes(variant as Variant))) {
-      return reply.code(404).send({ error: "no such stream" });
-    }
-    const playlist =
-      external === undefined
-        ? await pipeline?.playlist(variant as Variant)
-        : await manager.externalPlaylist(id, undefined, external);
-    if (playlist === undefined) {
-      return reply.code(404).send({ error: "no segments yet" });
-    }
-    return reply
-      .header("content-type", "application/vnd.apple.mpegurl")
-      .header("cache-control", "no-cache")
-      .send(playlist);
-  });
-
-  app.get("/hls/:id/thumbnail.jpg", async (request, reply) => {
-    const { id } = request.params as { id: string };
-    const path = manager.get(id)?.thumbnailPath();
-    return path === undefined
-      ? reply.code(404).send({ error: "no thumbnail yet" })
-      : reply.header("content-type", "image/jpeg").header("cache-control", "no-cache").send(createReadStream(path));
-  });
-
-  app.get(`/hls/:id/${SLATE_NAME}/:file`, async (request, reply) => {
-    const { id, file = "" } = request.params as Partial<Record<string, string>>;
-    const path = idParams.safeParse({ id }).success ? manager.slatePath(file) : undefined;
-    if (path === undefined) {
-      return reply.code(404).send({ error: "segment not found" });
-    }
-    return reply
-      .header("content-type", "video/mp2t")
-      .header("cache-control", "max-age=60")
-      .send(createReadStream(path));
-  });
-
-  app.get("/hls/:id/:generation/:variant/:file", async (request, reply) => {
-    const { id = "", generation = "", variant = "", file = "" } = request.params as Partial<Record<string, string>>;
-    const path = manager.get(id)?.segmentPath(generation, variant, file);
-    if (path === undefined) {
-      return reply.code(404).send({ error: "segment not found" });
-    }
-    return reply
-      .header("content-type", "video/mp2t")
-      .header("cache-control", "max-age=60")
-      .send(createReadStream(path));
-  });
 }
