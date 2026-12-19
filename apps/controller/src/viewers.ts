@@ -37,6 +37,14 @@ interface Viewer {
  * A player outside the page, such as VLC, reports nothing: its requests for the playlist count
  * (see `poll`).
  */
+/**
+ * How long the page's player plays a stream after it last asked for its full playlist (see
+ * `Viewers.pagePlays`). More than a minute: a browser lets the timers of a page that was hidden
+ * for 5 minutes, and plays no sound (a muted player), fire about once a minute (Chrome does), and
+ * hls.js asks for a live playlist on such a timer.
+ */
+export const PAGE_PLAYS_MS = 90_000;
+
 export class Viewers {
   /** How often players report (see `ViewersOptions`). */
   readonly pingMs: number;
@@ -107,13 +115,13 @@ export class Viewers {
   }
 
   /**
-   * Whether the page's player plays the stream: it asked for its full playlist within as long as a
-   * player outside the page counts. It counts as no viewer: a hidden page reports that it shows
+   * Whether the page's player plays the stream: it asked for its full playlist within
+   * `PAGE_PLAYS_MS`. It counts as no viewer: a hidden page reports that it shows
    * nothing, and the stream then has no use for an engine of its own (see `SupervisorDeps.pagePlays`).
    */
   pagePlays(stream: string): boolean {
     const asked = this.pageAsked.get(stream);
-    return asked !== undefined && this.now() - asked <= this.externalTimeoutMs;
+    return asked !== undefined && this.now() - asked <= PAGE_PLAYS_MS;
   }
 
   /** Viewers of a stream that went away (it was removed or disabled): they stop counting right away. */

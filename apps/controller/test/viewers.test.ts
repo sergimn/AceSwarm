@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { describeDevice, describePlayer, Viewers } from "../src/viewers.ts";
+import { describeDevice, describePlayer, PAGE_PLAYS_MS, Viewers } from "../src/viewers.ts";
 
 function viewers(maxViewers?: number) {
   const clock = { now: 1_000_000 };
@@ -299,14 +299,16 @@ test.each([
 });
 
 describe("the page's player", () => {
-  test("plays a stream for as long as a player outside the page counts after it last asked for its full playlist, and counts as no viewer", () => {
+  test("plays a stream for a while after it last asked for its full playlist, and counts as no viewer", () => {
     const { tracker, clock } = viewers();
     expect(tracker.pagePlays("s1")).toBe(false);
     tracker.pagePlaylist("s1");
     expect(tracker.pagePlays("s1")).toBe(true);
     expect(tracker.pagePlays("s2")).toBe(false);
     expect(tracker.count("s1")).toBe(0);
-    clock.now += 30_000;
+    // A hidden, muted page's timers may fire only once a minute.
+    clock.now += PAGE_PLAYS_MS;
+    expect(PAGE_PLAYS_MS).toBeGreaterThan(60_000);
     expect(tracker.pagePlays("s1")).toBe(true);
     clock.now += 1;
     expect(tracker.pagePlays("s1")).toBe(false);

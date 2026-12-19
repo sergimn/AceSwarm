@@ -24,6 +24,13 @@ function pesPacket(pid: number, data: Uint8Array, timed = true): Uint8Array {
   return packet;
 }
 
+/** A TS packet on PID 256 that goes on with a PES begun earlier, carrying `data` and then filler. */
+function continuationOf(data: Uint8Array): Uint8Array {
+  const packet = new Uint8Array(188).fill(0xff);
+  packet.set([0x47, 0x01, 0x00, 0x11, ...data]);
+  return packet;
+}
+
 /** A TS packet on `pid` that goes on with a PES begun earlier. */
 function continuation(pid: number): Uint8Array {
   const packet = new Uint8Array(188).fill(0xaf);
@@ -79,6 +86,25 @@ describe("startsTimedKeyframe", () => {
     const buffer = new Uint8Array(3 * 188);
     buffer.set(pesPacket(256, HEVC_IDR), 188);
     expect(startsTimedKeyframe(buffer, 188, "hevc")).toBe(true);
+  });
+});
+
+describe("startsTimedKeyframe with parameter sets that fill the unit's first packet", () => {
+  // The access unit delimiter and the parameter sets, as an encoder that repeats them sends with every picture.
+  const sets = hevc(35, 32, 33, 34);
+  const first = pesPacket(256, sets);
+
+  it("looks for the first slice in the next packets of its PID", () => {
+    const trailing = Buffer.concat([first, pesPacket(257, h264(1)), continuationOf(hevc(1))]);
+    expect(startsTimedKeyframe(trailing, 0, "hevc")).toBe(false);
+    const key = Buffer.concat([first, continuationOf(hevc(19))]);
+    expect(startsTimedKeyframe(key, 0, "hevc")).toBe(true);
+  });
+
+  it("takes the parameter sets for a key frame where the next packets aren't there yet, or are another unit", () => {
+    expect(startsTimedKeyframe(first, 0, "hevc")).toBe(true);
+    const nextUnit = Buffer.concat([first, pesPacket(256, hevc(1))]);
+    expect(startsTimedKeyframe(nextUnit, 0, "hevc")).toBe(true);
   });
 });
 

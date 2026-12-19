@@ -250,7 +250,8 @@ export class Pipeline {
       pendingSource,
       liveEdge: generation.watch?.edge.view() ?? null,
       restartedAt,
-      original: generation.original,
+      // A copy browsers can't play goes to the original playlist alone (see `Published`).
+      original: generation.original || !this.feeds.fullPlays(generation),
       inFull,
     };
   }

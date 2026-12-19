@@ -8,6 +8,9 @@ import { firstVideo, type Layout } from "./ts-tables.ts";
  * that never times them must not keep the stream from switching.
  */
 export const TAKE_OVER_PATIENCE_MS = 10_000;
+/** How many packets of a unit's PID are looked at for its first slice: its parameter sets and SEI fit in a few. */
+const HEAD_PACKETS = 4;
+const SYNC_BYTE = 0x47;
 /** H.264 NAL unit types (ITU-T H.264, table 7-1): an IDR slice, the highest slice type, and a sequence parameter set. */
 const H264_IDR = 5;
 const H264_LAST_SLICE = 5;
@@ -34,15 +37,47 @@ const MPEG_INTRA = 1;
  * frames whose PES has none (an HEVC one sent 2 of 9 that way). A run that begins on one of
  * those fails before any video.
  *
- * Only the start of the unit that is in this packet is looked at, up to its first slice. A unit
- * whose first slice comes in a later packet counts as a key frame when the parameter sets it
- * carries before it say so (encoders send them with key frames). A codec it doesn't know takes any
- * unit that has a timestamp.
+ * The unit is looked at up to its first slice: in this packet, and in the next ones of its PID
+ * that `data` holds already (see `unitHead`). Some encoders send parameter sets with every
+ * picture, and with them the first slice is often in the second packet. A unit whose first slice
+ * isn't in `data` yet counts as a key frame when it carries parameter sets before it (encoders
+ * send them with key frames). A codec it doesn't know takes any unit that has a timestamp.
  */
 export function startsTimedKeyframe(data: Uint8Array, at: number, codec: string | undefined): boolean {
   const pes = pesStart(data, at, packetParts(data, at));
-  return pes?.pts !== undefined && isKeyframeStart(data.subarray(pes.dataAt, at + PACKET_BYTES), codec);
+  return pes?.pts !== undefined && isKeyframeStart(unitHead(data, at, pes.dataAt), codec);
 }
+
+/**
+ * The start of the unit whose PES begins in the packet at `at`, its data from `dataAt`: what it
+ * has in that packet, then in the next `HEAD_PACKETS` of its PID in `data`, up to the next unit.
+ */
+function unitHead(data: Uint8Array, at: number, dataAt: number): Uint8Array {
+  const pid = pidAt(data, at);
+  const parts = [data.subarray(dataAt, at + PACKET_BYTES)];
+  for (
+    let next = at + PACKET_BYTES;
+    parts.length < HEAD_PACKETS && next + PACKET_BYTES <= data.length;
+    next += PACKET_BYTES
+  ) {
+    if (data[next] !== SYNC_BYTE) {
+      break;
+    }
+    if (pidAt(data, next) !== pid) {
+      continue;
+    }
+    const following = packetParts(data, next);
+    if (following.unitStart) {
+      break;
+    }
+    if (following.payloadAt >= 0) {
+      parts.push(data.subarray(following.payloadAt, next + PACKET_BYTES));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+const pidAt = (data: Uint8Array, at: number): number => (((data[at + 1] ?? 0) & 0x1f) << 8) | (data[at + 2] ?? 0);
 
 /**
  * Whether a new run can take over right before the packet at `at`, on `pid`, of a stream in

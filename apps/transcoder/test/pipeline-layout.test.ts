@@ -522,7 +522,8 @@ describe("Pipeline following what its source carries", () => {
         mode: "copy",
         videoCodec: "hevc",
         inFull: false,
-        original: false,
+        // Its copy is the broadcast's own video, which players outside the page get as the original.
+        original: true,
         lastFrameAt: iso(clock.now),
       });
     });
