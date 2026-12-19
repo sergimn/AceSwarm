@@ -5,6 +5,21 @@ import { OUTAGE_TOLERANT_LOADING } from "./hls-config.ts";
 export const RETRY_MS = 2000;
 
 /**
+ * Starts `video`, muted if the browser won't play its sound before the person did anything on
+ * the page (it rejects with `NotAllowedError` then). A playlist that fails to load rejects with
+ * another error: the video stays as it was, and plays with its sound once it loads again.
+ */
+export function play(video: HTMLVideoElement): void {
+  video.play().catch((error: unknown) => {
+    if (!(error instanceof DOMException) || error.name !== "NotAllowedError") {
+      return;
+    }
+    video.muted = true;
+    void video.play().catch(() => undefined);
+  });
+}
+
+/**
  * Plays the playlist at `url` in `video`: with hls.js where the browser has MSE, and with the
  * browser's own HLS elsewhere (Safari without MSE). Either loads it again `RETRY_MS` after each
  * fatal error: a stream's playlist may not be there yet, as a broadcast in another codec than
@@ -48,7 +63,7 @@ export function natively(video: HTMLVideoElement, url: string): () => void {
     clearTimeout(retry);
     retry = setTimeout(() => {
       video.src = url;
-      void video.play().catch(() => undefined);
+      play(video);
     }, RETRY_MS);
   };
   video.addEventListener("error", onError);

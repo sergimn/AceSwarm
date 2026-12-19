@@ -12,6 +12,10 @@ const HEVC: TableStream[] = [
   { pid: 256, type: 0x24 },
   { pid: 257, type: 0x0f },
 ];
+const MOVED: TableStream[] = [
+  { pid: 211, type: 0x1b },
+  { pid: 221, type: 0x0f },
+];
 const START = 900_000;
 
 /** The packets of a picture whose PES header says it has no timestamp, as some broadcasts send key frames. */
@@ -143,6 +147,61 @@ describe("readSource handing over to a new run when its owner asks", () => {
     await feed(tablePackets(H264), after);
     expect(asked).toBe(1);
     expect(same(afterTables(next), after)).toBe(true);
+  });
+
+  it("hands over at no key frame while the tables name a change that waits its turn, and once they name what the run reads", async () => {
+    const { sink, feed, reader, encoder, clock } = reading();
+    await feed(tablePackets(H264), encoder.picture("idr"), encoder.picture("p"));
+    clock.now += 500;
+    // Too soon after the start: the change waits its turn, and the stream stays where the run reads it.
+    await feed(tablePackets(MOVED, 0x10_00, 1), encoder.picture("p"));
+    const next = recordingSink();
+    reader.handOver?.(() => next);
+    await feed(encoder.picture("idr"), encoder.picture("p"));
+    expect(sink.ended).toBe(false);
+
+    clock.now += 500;
+    // The tables are back on what the run reads before the change's turn came.
+    await feed(tablePackets(H264, 0x10_00, 2), encoder.picture("p"));
+    const after = encoder.picture("idr");
+    await feed(after);
+    expect(sink.ended).toBe(true);
+    // It begins with the tables of what it reads.
+    expect(same(afterTables(next), after)).toBe(true);
+    const pmt = Buffer.from(readPackets(next.bytes().subarray(0, 2 * 188))[1]?.payload ?? []);
+    expect(pmt.includes(Buffer.from([0x1b, 0xe1, 0x00]))).toBe(true);
+  });
+
+  it("hands over at no key frame while a move waits its turn, and after the move with its tables", async () => {
+    const { sink, feed, reader, encoder, clock, moves } = reading();
+    await feed(tablePackets(H264), encoder.picture("idr"), encoder.picture("p"));
+    clock.now += 500;
+    await feed(tablePackets(MOVED, 0x10_00, 1), encoder.picture("p"));
+    const next = recordingSink();
+    let movesWhenAsked: number | undefined;
+    reader.handOver?.(() => {
+      movesWhenAsked = moves.length;
+      return next;
+    });
+    // The old encoder's last pictures, a key frame among them.
+    await feed(encoder.picture("idr"), encoder.picture("p"));
+    expect(sink.ended).toBe(false);
+
+    clock.now += 2600;
+    // The change's turn came; the new encoder starts on the move's PIDs.
+    const there = new Encoder({ video: 211, audio: 221, start: 5_000_000 });
+    await feed(there.picture("idr"), there.picture("p"), there.picture("idr"), there.picture("p"));
+    expect(moves).toHaveLength(1);
+    expect(movesWhenAsked).toBe(1);
+    expect(sink.ended).toBe(true);
+    const tables = readPackets(next.bytes().subarray(0, 2 * 188));
+    expect(Buffer.from(tables[1]?.payload ?? []).includes(Buffer.from([0x1b, 0xe0, 211]))).toBe(true);
+    const pids = readPackets(next.bytes()).map((packet) => packet.pid);
+    expect(new Set(pids)).toEqual(new Set([0, 0x10_00, 211, 221]));
+    // It begins at a key frame of the moved video.
+    const first = readPackets(afterTables(next)).find((packet) => packet.pid === 211);
+    expect(first?.start).toBe(true);
+    expect(first?.pts).toBeDefined();
   });
 
   it("takes the latest ask only", async () => {

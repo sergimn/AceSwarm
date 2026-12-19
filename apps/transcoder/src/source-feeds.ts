@@ -81,8 +81,8 @@ export interface FeedHost {
   started: (source: string, start: SourceStart) => void;
   /** The engine turned a reader of `source` away before any of its stream came (see `SourceRefusal`). */
   refused: (source: string, how: SourceRefusal) => void;
-  /** Starts a new run in place of `run`, which opens its source again: one that couldn't go on with it in another mode. */
-  restart: (run: Generation, reason: string) => void;
+  /** Starts a new run in `mode` in place of `run`, mid-stream, which opens its source again: one that couldn't go on with it in another mode. */
+  restart: (run: Generation, mode: FullMode, reason: string) => void;
 }
 
 /**
@@ -250,12 +250,15 @@ export class SourceFeeds {
       }
       if (run.layout !== undefined && firstVideo(run.layout) !== undefined) {
         connection.reader?.handOver?.(() => this.followMode(connection, reason));
-      } else if (run.videoCodec !== undefined && this.modeFor(run.videoCodec) !== run.mode) {
+        continue;
+      }
+      const mode = run.videoCodec === undefined ? run.mode : this.modeFor(run.videoCodec);
+      if (mode !== run.mode) {
         this.logger.info(
-          { generation: run.number, codec: run.videoCodec },
+          { generation: run.number, codec: run.videoCodec, mode },
           `${this.inFullText()}; opening the source again`,
         );
-        this.host.restart(run, reason);
+        this.host.restart(run, mode, reason);
       }
     }
   }

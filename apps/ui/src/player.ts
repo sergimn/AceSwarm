@@ -5,7 +5,7 @@ import { errorMessage, h, icon, setText, toast } from "./dom.ts";
 import { copyText, externalUrl, handOffFor, handOffMessage, openExternally, type HandOff } from "./external-player.ts";
 import { staleNotice, type PageTime } from "./liveness.ts";
 import type { Navigator } from "./navigation.ts";
-import { playPlaylist } from "./playback.ts";
+import { play, playPlaylist } from "./playback.ts";
 import { pictureRect, PLAYER_STATS, playerStats, statsTop, waitingRoom, type PlayerStatKey } from "./player-stats.ts";
 import type { WatchReporter } from "./watch.ts";
 
@@ -466,10 +466,7 @@ export class Player {
 
   private attach(url: string): void {
     this.stopPlaying = playPlaylist(this.video, url);
-    this.video.play().catch(() => {
-      this.video.muted = true;
-      void this.video.play().catch(() => undefined);
-    });
+    play(this.video);
   }
 
   private detach(): void {

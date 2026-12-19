@@ -627,11 +627,36 @@ describe("Pipeline following what its source carries", () => {
       expect(reasons).toEqual(["start", "in-full"]);
       expect(opened).toHaveLength(2);
       expect(opened[0]?.stopped).toBe(true);
+      // The controller gives the new run time to start, as after any restart mid-stream.
+      expect(instance.status()).toMatchObject({ restartedAt: iso(clock.now) });
 
       // Its new run finds the same codec: it stays.
       expect(opened[1]?.layout(layoutOf(256, UNNAMED))).toBe(false);
       await banner(1, "hevc");
       expect(runs).toHaveLength(2);
+    });
+
+    it("opens the source again in the mode its own video needs, whatever another source's run found", async () => {
+      const instance = start();
+      instance.setInFull(false);
+      await instance.start("http://e1/play", false);
+      expect(opened[0]?.layout(layoutOf(256, UNNAMED))).toBe(false);
+      await banner(0, "hevc");
+      // The next source, which waits to take over, sends H.264.
+      await instance.start("http://e2/play", true);
+      expect(opened[1]?.layout(layoutOf(256))).toBe(false);
+
+      instance.setInFull(true);
+      expect(opened[1]?.handOver()).toBe(false);
+      expect(opened[0]?.handOver()).toBe(false);
+      await eventually(() => {
+        expect(runs).toHaveLength(3);
+      });
+      expect(modeOf(1)).toBe("copy");
+      expect(modeOf(2)).toBe("transcode");
+      expect(opened[2]?.layout(layoutOf(256, UNNAMED))).toBe(false);
+      await banner(2, "hevc");
+      expect(runs).toHaveLength(3);
     });
   });
 

@@ -603,7 +603,7 @@ class EngineReader implements SourceReader {
    * Whether the hand over the owner asked for (see `SourceReader.handOver`) can be made right
    * before this packet: the stream's tables are on the layout the run reads, no move is looked at,
    * and the packet begins a key frame of its video with a timestamp (any picture with one, once the
-   * hand over waited long enough). A layout without known video takes any packet.
+   * hand over waited long enough). A layout without known video takes none (see `mayTakeOverAt`).
    */
   private mayHandOverAt(data: Uint8Array, at: number, pid: number): boolean {
     const { fed, handover } = this;

@@ -1,17 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RETRY_MS, natively } from "../src/playback.ts";
+import { natively, play, RETRY_MS } from "../src/playback.ts";
 
-/** What `natively` uses of a video element: its source, `play`, and its error events. */
+/** What `play` and `natively` use of a video element: its source, `muted`, `play`, and its error events. */
 class FakeVideo extends EventTarget {
   src = "";
+  muted = false;
   loads: string[] = [];
+  /** How `play` fails: as when the playlist doesn't load, or the browser won't play sound yet. */
+  refuse: string | undefined;
   play(): Promise<void> {
     this.loads.push(this.src);
-    return Promise.resolve();
+    const refuse = this.refuse;
+    return refuse === undefined ? Promise.resolve() : Promise.reject(new DOMException("refused", refuse));
   }
 }
 
 const URL = "/hls/s1/full/index.m3u8";
+
+describe("play", () => {
+  it("mutes the video where the browser won't play its sound yet, and plays it so", async () => {
+    const video = new FakeVideo();
+    video.refuse = "NotAllowedError";
+    play(video as unknown as HTMLVideoElement);
+    await vi.waitFor(() => {
+      expect(video.loads).toHaveLength(2);
+    });
+    expect(video.muted).toBe(true);
+  });
+
+  it("keeps the sound where the playlist didn't load: it plays with its sound once it does", async () => {
+    const video = new FakeVideo();
+    video.refuse = "NotSupportedError";
+    play(video as unknown as HTMLVideoElement);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(video.muted).toBe(false);
+    expect(video.loads).toHaveLength(1);
+  });
+});
 
 describe("natively", () => {
   beforeEach(() => {

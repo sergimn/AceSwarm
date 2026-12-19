@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { buildFfmpegArgs, type FfmpegPlan } from "./ffmpeg-args.ts";
+import { buildFfmpegArgs, type FfmpegPlan, type FullMode } from "./ffmpeg-args.ts";
 import { attachFfmpeg } from "./ffmpeg-process.ts";
 import { Generation, modifiedAt, statusWithoutRun, VARIANTS, type GenerationPlan, type Variant } from "./generation.ts";
 import { KeyFrames, REOPENS_AFTER_FALLBACK, type Decoding } from "./key-frames.ts";
@@ -26,6 +26,9 @@ import { DEFAULT_STUCK_LIMITS, StuckRuns } from "./stuck-runs.ts";
 import { describeLayout, videoCodecOfLayout } from "./ts-tables.ts";
 
 export { VARIANTS, type Variant } from "./generation.ts";
+
+/** What a new run needs to know of the source it reads. */
+type RunSource = Pick<GenerationPlan, "source" | "inputTimeoutSeconds" | "stat">;
 export type { PipelineEvents, PipelineOptions, PipelineSettings, PlanSettings, Spawner } from "./pipeline-settings.ts";
 
 /** ffmpeg gets the stream on its standard input, from the source's reader. */
@@ -126,8 +129,8 @@ export class Pipeline {
         }
       },
       keyFramesBack: this.keyFrames.back,
-      restart: (run: Generation, reason: string) => {
-        this.restartInMode(run, reason);
+      restart: (run: Generation, mode: FullMode, reason: string) => {
+        this.reopenMidStream(run, mode, reason);
       },
       started: (source: string, start: SourceStart) => this.events.sourceStarted?.(id, source, start),
       refused: (source: string, how: SourceRefusal) => this.events.sourceRefused?.(id, source, how),
@@ -380,8 +383,7 @@ export class Pipeline {
     this.feeds.originalFails ||= stuck.reason === "original-output-stalled";
     this.keyFrames.allFrames ||= stuck.reason === "full-output-stalled";
     this.restartedAt = this.now();
-    const { source, inputTimeoutSeconds, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, REOPENS_AFTER_FALLBACK, stat), stuck.reason);
+    this.swap(generation, this.prepare(generation, REOPENS_AFTER_FALLBACK), stuck.reason);
     return true;
   }
 
@@ -431,12 +433,7 @@ export class Pipeline {
 
   /** Starts ffmpeg again on the source of a run that failed before any video (see `start`). */
   private reopen(generation: Generation): void {
-    const next = this.prepare(
-      generation.source,
-      generation.inputTimeoutSeconds,
-      generation.reopens - 1,
-      generation.stat,
-    );
+    const next = this.prepare(generation, generation.reopens - 1);
     this.logger.info(
       { generation: generation.number, stderr: generation.stderrTail.slice(-5), reopensLeft: next.reopens },
       "ffmpeg failed before any video; opening the source again",
@@ -470,8 +467,7 @@ export class Pipeline {
       return false;
     }
     this.logger.warn({ generation: generation.number }, "key frames only decoding gave no frame; decoding every frame");
-    const { source, inputTimeoutSeconds, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, REOPENS_AFTER_FALLBACK, stat), "all-frames");
+    this.swap(generation, this.prepare(generation, REOPENS_AFTER_FALLBACK), "all-frames");
     return true;
   }
 
@@ -503,14 +499,15 @@ export class Pipeline {
     reopens = 0,
     stat?: string,
   ): Promise<Generation> {
-    const generation = this.prepare(source, inputTimeoutSeconds, reopens, stat);
+    const generation = this.prepare({ source, inputTimeoutSeconds, stat }, reopens);
     await this.run(generation, reason);
     return generation;
   }
 
-  /** A new generation for the source, not running yet. */
-  private prepare(source: string, inputTimeoutSeconds: number, reopens: number, stat: string | undefined): Generation {
-    const generation = this.create({ source, stat, inputTimeoutSeconds, mode: this.feeds.startMode() });
+  /** A new generation for the source `from` names (a run of it, say), not running yet. */
+  private prepare(from: RunSource, reopens: number, mode = this.feeds.startMode()): Generation {
+    const { source, inputTimeoutSeconds, stat } = from;
+    const generation = this.create({ source, stat, inputTimeoutSeconds, mode });
     generation.reopens = reopens;
     if (stat !== undefined) {
       generation.watch = this.watchLiveEdge(stat, new LiveEdge(this.liveEdge, this.now, this.newestEdge()));
@@ -644,20 +641,24 @@ export class Pipeline {
     }
     const what = mode === "transcode" ? "source is not H.264; re-encoding" : "source is H.264; copying";
     this.logger.info({ generation: generation.number, codec }, `${what} the full stream`);
-    this.restartInMode(generation, mode);
+    this.swap(generation, this.prepare(generation, generation.reopens), mode);
   }
 
   /**
-   * Starts a run in place of `generation` that opens its source again, in the mode the stream's
-   * video needs now (see `SourceFeeds.startMode`), unless it is no longer one of the stream's.
+   * Starts a run in `mode` in place of `generation`, mid-stream, that opens its source again (see
+   * `FeedHost.restart`), unless it is no longer one of the stream's. As when a stuck run is started
+   * again, the new connection may be turned away for a moment after the old one left, so it gets
+   * `REOPENS_AFTER_FALLBACK` tries, and the controller gives it time to start (see
+   * `PipelineStatus.restartedAt`).
    */
-  private restartInMode(generation: Generation, reason: string): void {
+  private reopenMidStream(generation: Generation, mode: FullMode, reason: string): void {
     const current = generation === this.active || generation === this.pending;
     if (!current || generation.retired || this.stopped) {
       return;
     }
-    const { source, inputTimeoutSeconds, reopens, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, reopens, stat), reason);
+    this.restartedAt = this.now();
+    const tries = Math.max(generation.reopens, REOPENS_AFTER_FALLBACK);
+    this.swap(generation, this.prepare(generation, tries, mode), reason);
   }
 
   /**
