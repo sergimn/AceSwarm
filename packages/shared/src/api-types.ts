@@ -467,9 +467,10 @@ export interface PipelineStatus {
   /**
    * Whether the stream's ffmpeg also writes the broadcast's own video and audio tracks as they
    * are, next to the full output that re-encodes the video for browsers: players outside the page
-   * get them from the stream's `original` playlist (see `StreamView.hls`). True too where the full
-   * output copies video browsers can't play, while the stream doesn't run in full, unless the
-   * original video is turned off (`ORIGINAL_VIDEO=false`): that copy is the original, and fills
+   * get them from the stream's `original` playlist (see `StreamView.hls`). True too where the active
+   * run's full output copies video browsers can't play (while the stream doesn't run in full, or
+   * until a run in the other mode takes over), unless the original video is turned off
+   * (`ORIGINAL_VIDEO=false`): that copy is the original, and fills
    * that playlist alone. False where the full output copies video
    * browsers play (it is the original then), and missing from a transcoder older than this field.
    */

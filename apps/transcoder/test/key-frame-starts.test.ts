@@ -107,6 +107,17 @@ describe("startsTimedKeyframe with parameter sets that fill the unit's first pac
     expect(startsTimedKeyframe(longKey, 0, "hevc")).toBe(true);
   });
 
+  it("takes none whose first slice is past the lookahead's limit: what comes after it may say otherwise", () => {
+    const past = Array.from({ length: 31 }, () => continuationOf(new Uint8Array(0)));
+    const key = Buffer.concat([first, ...past, continuationOf(hevc(19))]);
+    const ended = Buffer.concat([first, ...past, pesPacket(256, hevc(1))]);
+    expect(startsTimedKeyframe(key, 0, "hevc")).toBe(false);
+    expect(startsTimedKeyframe(ended, 0, "hevc")).toBe(false);
+    // Within it, a unit that ends without a slice counts by its parameter sets.
+    const within = Buffer.concat([first, ...past.slice(1), pesPacket(256, hevc(1))]);
+    expect(startsTimedKeyframe(within, 0, "hevc")).toBe(true);
+  });
+
   it("takes none where the next packets aren't there yet, and the parameter sets for a key frame where the unit ends without a slice", () => {
     // Its slice is in the reader's next chunk: it may be a trailing picture's.
     expect(startsTimedKeyframe(first, 0, "hevc")).toBe(false);
