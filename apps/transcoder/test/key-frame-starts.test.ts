@@ -99,6 +99,12 @@ describe("startsTimedKeyframe with parameter sets that fill the unit's first pac
     expect(startsTimedKeyframe(trailing, 0, "hevc")).toBe(false);
     const key = Buffer.concat([first, continuationOf(hevc(19))]);
     expect(startsTimedKeyframe(key, 0, "hevc")).toBe(true);
+    // SEI (captions, say) that take several packets before the slice.
+    const filler = Array.from({ length: 5 }, () => continuationOf(new Uint8Array(0)));
+    const longTrailing = Buffer.concat([first, ...filler, continuationOf(hevc(1))]);
+    const longKey = Buffer.concat([first, ...filler, continuationOf(hevc(19))]);
+    expect(startsTimedKeyframe(longTrailing, 0, "hevc")).toBe(false);
+    expect(startsTimedKeyframe(longKey, 0, "hevc")).toBe(true);
   });
 
   it("takes none where the next packets aren't there yet, and the parameter sets for a key frame where the unit ends without a slice", () => {

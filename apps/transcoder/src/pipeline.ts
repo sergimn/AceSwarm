@@ -208,10 +208,6 @@ export class Pipeline {
   }
 
   /**
-   * The stream runs in full from now on, or no longer does: its full output is H.264 for browsers
-   * only while it does (see `SourceFeeds.inFull`). Its current runs go on in the mode that needs.
-   */
-  /**
    * The stream runs in full from now on, or no longer does (see `SourceFeeds.setInFull`). `how` is
    * for a run about to start (see `PipelineManager.start`): with `record`, the current runs go on
    * as they are, as a restart replaces them; with `hand-over`, the active run's reader hands over

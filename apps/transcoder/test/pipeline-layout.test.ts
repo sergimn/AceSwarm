@@ -551,6 +551,17 @@ describe("Pipeline following what its source carries", () => {
       expect(opened).toHaveLength(2);
     });
 
+    it("has the active run's reader hand over to a run in the other mode when a handover to another source brings the flag", async () => {
+      const instance = await copyingHevc();
+      instance.setInFull(true, "hand-over");
+      expect(opened[0]?.asked).toBeDefined();
+      expect(opened[0]?.handOver()).toBe(true);
+      expect(modeOf(1)).toBe("transcode");
+      // The new source's run starts in that mode too.
+      await instance.start("http://e2/play", true);
+      expect(modeOf(2)).toBe("transcode");
+    });
+
     it("opens no source again when a handover to another source brings the flag", async () => {
       const instance = start();
       instance.setInFull(false);

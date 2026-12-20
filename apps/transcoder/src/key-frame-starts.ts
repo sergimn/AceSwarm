@@ -8,8 +8,11 @@ import { firstVideo, type Layout } from "./ts-tables.ts";
  * that never times them must not keep the stream from switching.
  */
 export const TAKE_OVER_PATIENCE_MS = 10_000;
-/** How many packets of a unit's PID are looked at for its first slice: its parameter sets and SEI fit in a few. */
-const HEAD_PACKETS = 4;
+/**
+ * How many packets of a unit's PID are looked at for its first slice: its parameter sets and SEI
+ * (captions among them) fit in a few. Only while a hand-over waits, and only up to the first slice.
+ */
+const HEAD_PACKETS = 32;
 const SYNC_BYTE = 0x47;
 /** H.264 NAL unit types (ITU-T H.264, table 7-1): an IDR slice, the highest slice type, and a sequence parameter set. */
 const H264_IDR = 5;
@@ -81,8 +84,8 @@ function unitHead(data: Uint8Array, at: number, dataAt: number): { head: Uint8Ar
       parts.push(data.subarray(following.payloadAt, next + PACKET_BYTES));
     }
   }
-  // Not all of it where `data` ran out first: the rest is in the reader's next chunk.
-  return { head: Buffer.concat(parts), complete: complete || parts.length >= HEAD_PACKETS };
+  // All of it only up to the next unit: where `data` or the limit ran out first, the rest may hold its first slice.
+  return { head: Buffer.concat(parts), complete };
 }
 
 const pidAt = (data: Uint8Array, at: number): number => (((data[at + 1] ?? 0) & 0x1f) << 8) | (data[at + 2] ?? 0);
