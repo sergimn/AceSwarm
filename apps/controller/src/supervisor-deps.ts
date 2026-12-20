@@ -46,6 +46,12 @@ export interface SupervisorDeps extends StreamEnginesDeps {
   /** Whether the stream keeps hot standbys on the other paths (the mode decides, as above). */
   hotStandby?: () => boolean;
   /**
+   * Whether the page's player asked for the stream's full playlist moments ago (see
+   * `Viewers.pagePlays`). A hidden page reports nobody watching, so the stream gives up its own
+   * engine and standbys, but its player plays on: the transcoder keeps re-encoding for it.
+   */
+  pagePlays?: () => boolean;
+  /**
    * How long a stream that took over its own engine at its first start (after a controller restart)
    * runs in full, whatever the mode says: the restart forgot who watched it, and this gives their
    * players time to report again (see `Viewers.timeoutMs`). `IN_FULL_AFTER_RESTART_MS` by default.

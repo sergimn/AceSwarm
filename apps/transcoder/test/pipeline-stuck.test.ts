@@ -126,7 +126,6 @@ describe("Pipeline with a run that goes on but is stuck", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds,
         playlistSize: 6,

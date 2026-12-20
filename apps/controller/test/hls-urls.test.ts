@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { externalPlaylistStream, hlsUrls } from "../src/hls-urls.ts";
+import { externalPlaylistStream, hlsUrls, pagePlaylistStream } from "../src/hls-urls.ts";
 
 test("a stream's playlist for players outside the page is told from every other address", () => {
   expect(externalPlaylistStream(hlsUrls("abcdef").external)).toBe("abcdef");
@@ -12,6 +12,15 @@ test("a stream's playlist for players outside the page is told from every other 
   for (const id of ["abc", "ABCDEF", "abc_def", "a".repeat(33), ""]) {
     expect(externalPlaylistStream(`/hls/${id}/external/index.m3u8`), id).toBeUndefined();
   }
+});
+
+test("the page's full playlist of a stream is told from every other address", () => {
+  expect(pagePlaylistStream(hlsUrls("abcdef").full)).toBe("abcdef");
+  expect(pagePlaylistStream("/hls/abcdef/%66ull/index.m3u8")).toBe("abcdef");
+  expect(pagePlaylistStream(hlsUrls("abcdef").external)).toBeUndefined();
+  expect(pagePlaylistStream(hlsUrls("abcdef").preview)).toBeUndefined();
+  expect(pagePlaylistStream("/hls/abcdef/g1/full/seg_000001.ts")).toBeUndefined();
+  expect(pagePlaylistStream("/hls/ABCDEF/full/index.m3u8")).toBeUndefined();
 });
 
 test("a stream has a second playlist for players outside the page while its video is kept as it is", () => {

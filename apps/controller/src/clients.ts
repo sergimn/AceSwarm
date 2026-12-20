@@ -90,6 +90,36 @@ export class TranscoderClient {
   async list(): Promise<PipelineStatus[]> {
     return requestJson<PipelineStatus[]>(`${this.baseUrl}/pipelines`, { timeoutMs: 3000 });
   }
+
+  /**
+   * Tells the transcoder whether the stream runs in full (see `PipelineRequest.inFull`). Returns
+   * false when the stream has no pipeline there.
+   */
+  async setInFull(id: string, inFull: boolean): Promise<boolean> {
+    try {
+      await requestOk(`${this.baseUrl}/pipelines/${encodeURIComponent(id)}/in-full`, {
+        method: "PUT",
+        body: { inFull },
+        timeoutMs: 3000,
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) {
+        return false;
+      }
+      throw error;
+    }
+  }
+}
+
+/**
+ * The transcoder's client for one stream's supervisor: every pipeline it starts is told whether
+ * the stream runs in full (see `PipelineRequest.inFull`), as `inFull` says at that moment.
+ */
+export function startingInFull(client: TranscoderClient, inFull: () => boolean): TranscoderClient {
+  const start: TranscoderClient["start"] = async (id, request, handover) =>
+    client.start(id, { ...request, inFull: request.inFull ?? inFull() }, handover);
+  return Object.assign(Object.create(client) as TranscoderClient, { start });
 }
 
 /** Client for the network gateway, which owns the WireGuard tunnels and per-engine routing. */

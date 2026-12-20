@@ -1,12 +1,11 @@
 import type { Snapshot, StreamView } from "@aceswarm/shared/api-types";
-import Hls from "hls.js/light";
 import { api } from "./api.ts";
 import { startClock } from "./clock.ts";
 import { errorMessage, h, icon, setText, toast } from "./dom.ts";
 import { copyText, externalUrl, handOffFor, handOffMessage, openExternally, type HandOff } from "./external-player.ts";
-import { OUTAGE_TOLERANT_LOADING } from "./hls-config.ts";
 import { staleNotice, type PageTime } from "./liveness.ts";
 import type { Navigator } from "./navigation.ts";
+import { play, playPlaylist } from "./playback.ts";
 import { pictureRect, PLAYER_STATS, playerStats, statsTop, waitingRoom, type PlayerStatKey } from "./player-stats.ts";
 import type { WatchReporter } from "./watch.ts";
 
@@ -111,7 +110,8 @@ export class Player {
    */
   private readonly topBar: HTMLElement;
   private readonly actions: HTMLElement;
-  private hls: Hls | undefined;
+  /** Stops playing the stream's playlist (see `playPlaylist`), while it plays. */
+  private stopPlaying: (() => void) | undefined;
   private streamId: string | undefined;
   /** The stream as the page last heard of it. */
   private stream: StreamView | undefined;
@@ -465,38 +465,13 @@ export class Player {
   }
 
   private attach(url: string): void {
-    if (Hls.isSupported()) {
-      const hls = new Hls({ ...OUTAGE_TOLERANT_LOADING, liveSyncDurationCount: 3, backBufferLength: 30 });
-      hls.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) {
-          return;
-        }
-        // Live streams recover by reloading; the controller keeps the playlist continuous.
-        if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-          hls.recoverMediaError();
-        } else {
-          setTimeout(() => {
-            if (this.hls === hls) {
-              hls.loadSource(url);
-            }
-          }, 2000);
-        }
-      });
-      hls.loadSource(url);
-      hls.attachMedia(this.video);
-      this.hls = hls;
-    } else {
-      this.video.src = url;
-    }
-    this.video.play().catch(() => {
-      this.video.muted = true;
-      void this.video.play().catch(() => undefined);
-    });
+    this.stopPlaying = playPlaylist(this.video, url);
+    play(this.video);
   }
 
   private detach(): void {
-    this.hls?.destroy();
-    this.hls = undefined;
+    this.stopPlaying?.();
+    this.stopPlaying = undefined;
     this.video.removeAttribute("src");
     this.video.load();
   }

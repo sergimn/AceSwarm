@@ -115,7 +115,6 @@ describe("stopping a stream, and starting it again", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,

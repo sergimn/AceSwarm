@@ -169,6 +169,8 @@ interface Fakes {
   failEngineStarts?: { on: boolean };
   /** While on, the stream keeps hot standbys on the other paths (off by default). */
   hotStandby?: { on: boolean };
+  /** Whether the page's player asks for the stream's full playlist (see `SupervisorDeps.pagePlays`). */
+  pagePlays?: { on: boolean };
   standby?: Partial<StandbySettings>;
   /** Whether sessions start on each path (`ok` for one it doesn't name); no count of the tries without it. */
   startHealth?: Record<string, StartHealthState>;
@@ -186,6 +188,8 @@ interface Fakes {
   standbyStale?: { on: boolean };
   /** While on, the transcoder can't be reached. */
   transcoderDown?: { on: boolean };
+  /** The transcoder says whether the stream runs in full, as it was told last (a transcoder older than that says nothing). */
+  reportsInFull?: boolean;
   /** When the stream last had video in an earlier run. */
   lastFrameAt?: string;
   /** The live edge the transcoder reports for the source it reads (none by default). */
@@ -429,8 +433,13 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
   };
   const transcoderStarts: string[] = [];
   let transcoderStops = 0;
+  /** What every start and every later word told the transcoder of whether the stream runs in full, in order. */
+  const toldInFull: (boolean | undefined)[] = [];
+  const inFullOf = (): { inFull?: boolean } =>
+    fakes.reportsInFull === true ? { inFull: toldInFull.at(-1) ?? true } : {};
   const transcoder = {
-    start: (_id: string, input: { source: string }, handover?: boolean) => {
+    start: (_id: string, input: { source: string; inFull?: boolean }, handover?: boolean) => {
+      toldInFull.push(input.inFull);
       if (fakes.transcoderStartFails !== undefined && fakes.transcoderStartFails.left > 0) {
         fakes.transcoderStartFails.left -= 1;
         return Promise.reject(new Error("transcoder said no"));
@@ -458,7 +467,11 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         }
         return Promise.resolve(realStatus());
       }
-      return Promise.resolve({ ...pipeline, startedAt });
+      return Promise.resolve({ ...pipeline, startedAt, ...inFullOf() });
+    },
+    setInFull: (_id: string, inFull: boolean) => {
+      toldInFull.push(inFull);
+      return Promise.resolve(true);
     },
     status: () => {
       if (fakes.transcoderDown?.on === true) {
@@ -475,10 +488,11 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         pending = undefined;
       }
       const liveEdge = fakes.liveEdge?.value ?? null;
+      const told = inFullOf();
       return Promise.resolve(
         delivers
-          ? { ...pipeline, source, liveEdge, startedAt, lastFrameAt: new Date(clock.now).toISOString() }
-          : { ...pipeline, source, liveEdge, startedAt },
+          ? { ...pipeline, ...told, source, liveEdge, startedAt, lastFrameAt: new Date(clock.now).toISOString() }
+          : { ...pipeline, ...told, source, liveEdge, startedAt },
       );
     },
     stop: () => {
@@ -563,6 +577,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     }),
     sharedEngines: () => fakes.sharing?.on === true,
     hotStandby: () => fakes.hotStandby?.on === true,
+    pagePlays: () => fakes.pagePlays?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
     standby: { ...DEFAULT_STANDBY_SETTINGS, ...fakes.standby },
     viewers: () => fakes.viewers ?? 0,
@@ -588,6 +603,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     handovers,
     sessions: () => sessions,
     transcoderStarts,
+    toldInFull,
     transcoderStops: () => transcoderStops,
     creates: () => creates,
     readers,
@@ -5429,5 +5445,53 @@ describe("a path that can't start streams", () => {
     await stallAndRecover(fake, 4);
     expect(fake.restarted).toEqual([engine.containerId, engine.containerId]);
     expect(fake.instance.path).toBe("direct");
+  });
+});
+
+describe("telling the transcoder whether the stream runs in full", () => {
+  test("starts the pipeline with it, and tells the transcoder whenever it changes", async () => {
+    const hotStandby = { on: false };
+    const fake = supervisor([direct], { hotStandby, reportsInFull: true });
+    await fake.instance.tick();
+    expect(fake.toldInFull).toEqual([false]);
+    // The transcoder says what it was told: nothing more to tell.
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([false]);
+
+    // Someone watches it, or Hyperactive is on.
+    hotStandby.on = true;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([false, true]);
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([false, true]);
+
+    hotStandby.on = false;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([false, true, false]);
+  });
+
+  test("keeps it re-encoding while the page's player plays the stream with the page hidden, without standbys", async () => {
+    const hotStandby = { on: true };
+    const pagePlays = { on: true };
+    const fake = supervisor([direct], { hotStandby, pagePlays, reportsInFull: true });
+    await fake.instance.tick();
+    expect(fake.toldInFull).toEqual([true]);
+    // The page is hidden: it reports nobody watching, and its player plays on.
+    hotStandby.on = false;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([true]);
+    // The player closed: it asks for the playlist no more.
+    pagePlays.on = false;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([true, false]);
+  });
+
+  test("tells a transcoder that doesn't say nothing more: it always re-encodes", async () => {
+    const hotStandby = { on: false };
+    const fake = supervisor([direct], { hotStandby });
+    await fake.instance.tick();
+    hotStandby.on = true;
+    await fake.instance.observe();
+    expect(fake.toldInFull).toEqual([false]);
   });
 });

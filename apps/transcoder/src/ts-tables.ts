@@ -138,7 +138,7 @@ export function videoCodecOf(entry: StreamEntry): string | undefined {
 }
 
 /** The layout's first stream known to be video: the one a reader takes when it is asked for "the video". */
-function firstVideo(layout: Layout): { pid: number; codec: string } | undefined {
+export function firstVideo(layout: Layout): { pid: number; codec: string } | undefined {
   for (const program of layout.programs) {
     for (const entry of program.streams) {
       const codec = videoCodecOf(entry);

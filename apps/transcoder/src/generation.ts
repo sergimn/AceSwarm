@@ -57,7 +57,7 @@ export interface GenerationPlan {
 export function statusWithoutRun(
   id: string,
   now: number,
-  rest: Pick<PipelineStatus, "layoutChangedAt" | "pendingSource" | "restartedAt">,
+  rest: Pick<PipelineStatus, "layoutChangedAt" | "pendingSource" | "restartedAt" | "inFull">,
 ): PipelineStatus {
   return {
     id,
