@@ -40,21 +40,27 @@ const MPEG_INTRA = 1;
  * The unit is looked at up to its first slice: in this packet, and in the next ones of its PID
  * that `data` holds already (see `unitHead`). Some encoders send parameter sets with every
  * picture, and with them the first slice is often in the second packet. A unit whose first slice
- * isn't in `data` yet counts as a key frame when it carries parameter sets before it (encoders
- * send them with key frames). A codec it doesn't know takes any unit that has a timestamp.
+ * isn't in `data` yet counts as none: the hand-over waits for the next one. One that ends
+ * without a slice where `data` has all of it counts as a key frame when it carries parameter sets
+ * (encoders send them with key frames). A codec it doesn't know takes any unit that has a timestamp.
  */
 export function startsTimedKeyframe(data: Uint8Array, at: number, codec: string | undefined): boolean {
   const pes = pesStart(data, at, packetParts(data, at));
-  return pes?.pts !== undefined && isKeyframeStart(unitHead(data, at, pes.dataAt), codec);
+  if (pes?.pts === undefined) {
+    return false;
+  }
+  const { head, complete } = unitHead(data, at, pes.dataAt);
+  return isKeyframeStart(head, codec, complete);
 }
 
 /**
  * The start of the unit whose PES begins in the packet at `at`, its data from `dataAt`: what it
  * has in that packet, then in the next `HEAD_PACKETS` of its PID in `data`, up to the next unit.
  */
-function unitHead(data: Uint8Array, at: number, dataAt: number): Uint8Array {
+function unitHead(data: Uint8Array, at: number, dataAt: number): { head: Uint8Array; complete: boolean } {
   const pid = pidAt(data, at);
   const parts = [data.subarray(dataAt, at + PACKET_BYTES)];
+  let complete = false;
   for (
     let next = at + PACKET_BYTES;
     parts.length < HEAD_PACKETS && next + PACKET_BYTES <= data.length;
@@ -68,13 +74,15 @@ function unitHead(data: Uint8Array, at: number, dataAt: number): Uint8Array {
     }
     const following = packetParts(data, next);
     if (following.unitStart) {
+      complete = true;
       break;
     }
     if (following.payloadAt >= 0) {
       parts.push(data.subarray(following.payloadAt, next + PACKET_BYTES));
     }
   }
-  return Buffer.concat(parts);
+  // Not all of it where `data` ran out first: the rest is in the reader's next chunk.
+  return { head: Buffer.concat(parts), complete: complete || parts.length >= HEAD_PACKETS };
 }
 
 const pidAt = (data: Uint8Array, at: number): number => (((data[at + 1] ?? 0) & 0x1f) << 8) | (data[at + 2] ?? 0);
@@ -103,10 +111,11 @@ export function mayTakeOverAt(
 }
 
 /** Whether the start of an access unit, as its PES carries it, is that of a key frame (see `startsTimedKeyframe`). */
-export function isKeyframeStart(head: Uint8Array, codec: string | undefined): boolean {
+export function isKeyframeStart(head: Uint8Array, codec: string | undefined, complete = true): boolean {
   if (codec === "hevc") {
     return byNalUnits(
       head,
+      complete,
       (byte) => (byte >> 1) & 0x3f,
       (type) => {
         if (type < HEVC_FIRST_NON_VCL) {
@@ -119,6 +128,7 @@ export function isKeyframeStart(head: Uint8Array, codec: string | undefined): bo
   if (codec === "h264") {
     return byNalUnits(
       head,
+      complete,
       (byte) => byte & 0x1f,
       (type) => {
         if (type >= 1 && type <= H264_LAST_SLICE) {
@@ -129,7 +139,7 @@ export function isKeyframeStart(head: Uint8Array, codec: string | undefined): bo
     );
   }
   if (codec === "mpeg1video" || codec === "mpeg2video") {
-    return byNalUnits(head, (byte) => byte, mpegVerdict);
+    return byNalUnits(head, complete, (byte) => byte, mpegVerdict);
   }
   return true;
 }
@@ -148,10 +158,12 @@ function mpegVerdict(code: number, unit: Uint8Array): "key" | "not" | undefined 
 /**
  * Walks the units after each start code (`00 00 01`) of `head`, telling each one's type (from its
  * first byte, by `typeOf`) to `verdict`, until that says the picture is a key frame or not.
- * Without a verdict by the end, parameter sets that came count for a key frame.
+ * Without a verdict by the end, parameter sets that came count for a key frame, unless the unit
+ * goes on past `head` (`complete` false): its first slice may say otherwise, so it counts as none.
  */
 function byNalUnits(
   head: Uint8Array,
+  complete: boolean,
   typeOf: (byte: number) => number,
   verdict: (type: number, unit: Uint8Array) => "key" | "not" | "sets" | undefined,
 ): boolean {
@@ -168,5 +180,5 @@ function byNalUnits(
     sets ||= said === "sets";
     at += 2;
   }
-  return sets;
+  return complete && sets;
 }

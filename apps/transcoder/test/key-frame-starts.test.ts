@@ -101,8 +101,9 @@ describe("startsTimedKeyframe with parameter sets that fill the unit's first pac
     expect(startsTimedKeyframe(key, 0, "hevc")).toBe(true);
   });
 
-  it("takes the parameter sets for a key frame where the next packets aren't there yet, or are another unit", () => {
-    expect(startsTimedKeyframe(first, 0, "hevc")).toBe(true);
+  it("takes none where the next packets aren't there yet, and the parameter sets for a key frame where the unit ends without a slice", () => {
+    // Its slice is in the reader's next chunk: it may be a trailing picture's.
+    expect(startsTimedKeyframe(first, 0, "hevc")).toBe(false);
     const nextUnit = Buffer.concat([first, pesPacket(256, hevc(1))]);
     expect(startsTimedKeyframe(nextUnit, 0, "hevc")).toBe(true);
   });
