@@ -349,7 +349,7 @@ export class PipelineManager {
     // then opens the source again if its run fails before any video.
     const takeover = this.takeovers.opening(id, source, this.standbys.get(id)?.lend(source));
     // Before the new run is made, which then starts in the mode it needs.
-    pipeline.setInFull(inFull);
+    pipeline.setInFull(inFull, handover ? "hand-over" : "record");
     try {
       await pipeline.start(source, handover, takeover ? REOPENS_AFTER_RELEASE : 0, stat);
     } catch (error) {

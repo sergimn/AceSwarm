@@ -236,8 +236,10 @@ export class SourceFeeds {
    *   the reader can't tell where a picture begins: once ffmpeg knows the codec, a new run opens
    *   the source again, as when ffmpeg's finding changes the mode (see `FeedHost.restart`).
    * - A run that knows neither yet gets the right mode once it does (see `onLayout`, `found`).
+   *
+   * Without `reopen`, none opens its source again: one that is about to be replaced.
    */
-  setInFull(inFull: boolean, runs: readonly (Generation | undefined)[]): void {
+  setInFull(inFull: boolean, runs: readonly (Generation | undefined)[], reopen = true): void {
     if (inFull === this.inFull) {
       return;
     }
@@ -254,7 +256,7 @@ export class SourceFeeds {
       }
       const codec = run.videoCodec;
       const mode = codec === undefined ? run.mode : this.modeFor(codec);
-      if (codec !== undefined && mode !== run.mode) {
+      if (reopen && codec !== undefined && mode !== run.mode) {
         this.logger.info({ generation: run.number, codec, mode }, `${this.inFullText()}; opening the source again`);
         this.carries(codec);
         this.host.restart(run, mode, reason);

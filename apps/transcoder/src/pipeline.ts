@@ -211,12 +211,20 @@ export class Pipeline {
    * The stream runs in full from now on, or no longer does: its full output is H.264 for browsers
    * only while it does (see `SourceFeeds.inFull`). Its current runs go on in the mode that needs.
    */
-  setInFull(inFull: boolean): void {
+  /**
+   * The stream runs in full from now on, or no longer does (see `SourceFeeds.setInFull`). `how` is
+   * for a run about to start (see `PipelineManager.start`): with `record`, the current runs go on
+   * as they are, as a restart replaces them; with `hand-over`, the active run's reader hands over
+   * to a run in the other mode, but none opens its source again (see `FeedHost.restart`), as the
+   * new source's run takes its place soon.
+   */
+  setInFull(inFull: boolean, how: "follow" | "hand-over" | "record" = "follow"): void {
     if (this.stopped || inFull === this.feeds.runsInFull) {
       return;
     }
     this.logger.info({ inFull }, inFull ? "the stream runs in full" : "the stream no longer runs in full");
-    this.feeds.setInFull(inFull, [this.active, this.pending]);
+    const runs = how === "record" ? [] : [this.active, this.pending];
+    this.feeds.setInFull(inFull, runs, how === "follow");
   }
 
   status(): PipelineStatus {
@@ -251,7 +259,7 @@ export class Pipeline {
       liveEdge: generation.watch?.edge.view() ?? null,
       restartedAt,
       // A copy browsers can't play goes to the original playlist alone (see `Published`).
-      original: generation.original || !this.feeds.fullPlays(generation),
+      original: generation.original || (this.settings.originalVideo !== false && !this.feeds.fullPlays(generation)),
       inFull,
     };
   }

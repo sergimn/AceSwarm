@@ -28,6 +28,14 @@ interface Viewer {
 }
 
 /**
+ * How long the page's player plays a stream after it last asked for its full playlist (see
+ * `Viewers.pagePlays`). More than a minute: a browser lets the timers of a page that was hidden
+ * for 5 minutes, and plays no sound (a muted player), fire about once a minute (Chrome does), and
+ * hls.js asks for a live playlist on such a timer.
+ */
+export const PAGE_PLAYS_MS = 90_000;
+
+/**
  * Who watches which stream.
  *
  * A page says so itself, in periodic reports, while it shows the stream full screen. Its viewer is
@@ -37,14 +45,6 @@ interface Viewer {
  * A player outside the page, such as VLC, reports nothing: its requests for the playlist count
  * (see `poll`).
  */
-/**
- * How long the page's player plays a stream after it last asked for its full playlist (see
- * `Viewers.pagePlays`). More than a minute: a browser lets the timers of a page that was hidden
- * for 5 minutes, and plays no sound (a muted player), fire about once a minute (Chrome does), and
- * hls.js asks for a live playlist on such a timer.
- */
-export const PAGE_PLAYS_MS = 90_000;
-
 export class Viewers {
   /** How often players report (see `ViewersOptions`). */
   readonly pingMs: number;
