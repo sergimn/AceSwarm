@@ -12,12 +12,12 @@ test("every scrape shows the current values, not the previous scrape's", async (
   let viewers: ViewerView[] = [];
   let shared: SharedEngineView[] = [];
   let engines: EngineCount | undefined;
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [], paths: [] }),
-    () => [],
-    { viewers: () => viewers, sharedEngines: () => shared, engines: () => engines },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [], paths: [] }), {
+    engineMemory: () => [],
+    viewers: () => viewers,
+    sharedEngines: () => shared,
+    engines: () => engines,
+  });
   expect(await registry.metrics()).not.toContain("aceswarm_viewer_watching{");
   // Before the first sample of the engines, there is no count rather than a wrong one.
   expect(await registry.metrics()).not.toContain("aceswarm_engines{");
@@ -70,10 +70,8 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
     standbys: [],
   };
   const places = new EnginePlaces(() => []);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => [
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => [
       {
         stream: "s1",
         engine: "e1",
@@ -95,8 +93,8 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
         cacheBytes: 700,
       },
     ],
-    { enginePlaces: (engines, streams) => places.resolve(engines, streams) },
-  );
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+  });
   const scrape = await registry.metrics();
   expect(scrape).toContain('aceswarm_stream_peers{stream="s1",kind="uploading"} 1');
   // Each engine says what it is for and which path it is on, next to its container's name.
@@ -129,12 +127,10 @@ test("an engine that replaces another keeps its place's labels, and the one that
   const stream = { ...streamOnSharedEngine("s1"), engine: { name: "aceswarm-engine-s1-1", shared: false } };
   let memory = [sample("aceswarm-engine-s1-1")];
   const places = new EnginePlaces(() => []);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => memory,
-    { enginePlaces: (engines, streams) => places.resolve(engines, streams) },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => memory,
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+  });
   const place = 'role="playing",path="direct"';
   expect(await registry.metrics()).toContain(
     `aceswarm_engine_memory_bytes{stream="s1",engine="aceswarm-engine-s1-1",${place}} 300`,
@@ -160,15 +156,11 @@ test("exports whether each engine says it is connected under its place, and noth
     ["e2", false],
   ]);
   const places = new EnginePlaces(() => []);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => [sample("e1"), sample("e2", "172.31.250.131"), sample("e3", "172.31.250.132")],
-    {
-      enginePlaces: (engines, streams) => places.resolve(engines, streams),
-      engineConnected: (engine) => said.get(engine),
-    },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => [sample("e1"), sample("e2", "172.31.250.131"), sample("e3", "172.31.250.132")],
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+    engineConnected: (engine) => said.get(engine),
+  });
   const scrape = await registry.metrics();
   expect(scrape).toContain('aceswarm_engine_connected{stream="s1",engine="e1",role="playing",path="direct"} 1');
   expect(scrape).toContain('aceswarm_engine_connected{stream="s1",engine="e2",role="standby",path="wg:a"} 0');
@@ -193,12 +185,10 @@ test("exports what engines with their cache on disk say of it under their place,
   });
   let engines = [onDisk("e1"), onDisk("e2", "172.31.250.131"), sample("e3", "172.31.250.132")];
   const places = new EnginePlaces(() => []);
-  const metrics = new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => engines,
-    { enginePlaces: (all, streams) => places.resolve(all, streams) },
-  );
+  const metrics = new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => engines,
+    enginePlaces: (all, streams) => places.resolve(all, streams),
+  });
   const disk = { activeBytes: 40 * MB, inactiveBytes: 2 * MB, limitBytes: 64 * MB, freeBytes: 9000 * MB };
   metrics.engineDiskCaches.saw("e1", disk);
   // An engine with its cache in memory answers with figures of a disk cache it doesn't use.
@@ -260,21 +250,17 @@ test("exports each engine's traffic with its peers under the engine's place: byt
     "172.31.250.133": [trafficOf("9.9.9.9", "CH", [50_000, 1], [1, 1])],
   };
   const places = new EnginePlaces(() => []);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => [
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => [
       sample("e1"),
       sample("e2", "172.31.250.131"),
       { ...sample("e3", "172.31.250.132"), stream: "", sharedPath: "wg:b" },
       // No address on the engines network: the gateway knows no peers of it.
       sample("e4", ""),
     ],
-    {
-      enginePlaces: (engines, streams) => places.resolve(engines, streams),
-      peerTraffic: (ip) => (traffic === undefined ? undefined : (traffic[ip] ?? [])),
-    },
-  );
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+    peerTraffic: (ip) => (traffic === undefined ? undefined : (traffic[ip] ?? [])),
+  });
   const playing = 'stream="s1",engine="e1",role="playing",path="direct",peer="1.1.1.1",country="AU"';
   const standby = 'stream="s1",engine="e2",role="standby",path="wg:a",peer="1.1.1.1",country="AU"';
   const shared = 'stream="",engine="e3",role="shared",path="wg:b",peer="5.5.5.5",country=""';
@@ -339,15 +325,11 @@ test("two failovers that give an engine its place back count its peers' bytes on
   // The gateway's totals of the one peer of each engine, which go on whatever the engines are for.
   const totals = { e1: 1_000_000, e2: 500_000 };
   const places = new EnginePlaces(() => []);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => [sample("e1"), sample("e2", "172.31.250.131")],
-    {
-      enginePlaces: (engines, streams) => places.resolve(engines, streams),
-      peerTraffic: (ip) => [trafficOf("1.1.1.1", "AU", [ip === "172.31.250.130" ? totals.e1 : totals.e2, 0])],
-    },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => [sample("e1"), sample("e2", "172.31.250.131")],
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+    peerTraffic: (ip) => [trafficOf("1.1.1.1", "AU", [ip === "172.31.250.130" ? totals.e1 : totals.e2, 0])],
+  });
   /** The peer's bytes down after a scrape, by the engine and its place. */
   const down = async (): Promise<Record<string, number>> => {
     const series = peerSeries(await registry.metrics())
@@ -403,10 +385,8 @@ test("two failovers that give an engine its place back count its peers' bytes on
 
 test("without a source for the engines' places, their role and path are empty", async () => {
   const registry = new Registry();
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [], paths: [] }),
-    () => [
+  new ControllerMetrics(registry, () => ({ streams: [], paths: [] }), {
+    engineMemory: () => [
       {
         stream: "s1",
         engine: "e1",
@@ -418,7 +398,7 @@ test("without a source for the engines' places, their role and path are empty", 
         cacheBytes: 0,
       },
     ],
-  );
+  });
   expect(await registry.metrics()).toContain(
     'aceswarm_engine_memory_bytes{stream="s1",engine="e1",role="",path=""} 300',
   );
@@ -501,12 +481,10 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
   };
   let streams = [stream];
   let since = 0;
-  new ControllerMetrics(
-    registry,
-    () => ({ streams, paths: [] }),
-    () => [],
-    { runningSince: () => since },
-  );
+  new ControllerMetrics(registry, () => ({ streams, paths: [] }), {
+    engineMemory: () => [],
+    runningSince: () => since,
+  });
   const age = async (): Promise<number | undefined> => {
     const match = /^aceswarm_stream_last_frame_age_seconds\{stream="s1"\} (\S+)$/m.exec(await registry.metrics());
     return match === null ? undefined : Number(match[1]);
@@ -558,12 +536,10 @@ test("a disabled stream has no up value, so it is neither an outage nor in the a
   };
   let current = stream;
   let mode: ActivityMode = "normal";
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [current], paths: [] }),
-    () => [],
-    { mode: () => mode },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [current], paths: [] }), {
+    engineMemory: () => [],
+    mode: () => mode,
+  });
   const up = async (): Promise<string | undefined> =>
     /^aceswarm_stream_up\{stream="s1"\} (\S+)$/m.exec(await registry.metrics())?.[1];
 
@@ -720,11 +696,7 @@ test("exports when each stream's transport file was kept, and nothing for a stre
   const kept = { ...streamOnSharedEngine("s1"), transportFileKeptAt: "2026-11-30T12:00:00.000Z" };
   const disabled = { ...streamOnSharedEngine("s2"), enabled: false, transportFileKeptAt: "2026-11-29T12:00:00.000Z" };
   const streams = [kept, disabled, streamOnSharedEngine("s3")];
-  new ControllerMetrics(
-    registry,
-    () => ({ streams }),
-    () => [],
-  );
+  new ControllerMetrics(registry, () => ({ streams }), { engineMemory: () => [] });
   const scrape = await registry.metrics();
   expect(scrape).toContain(
     `aceswarm_stream_transport_file_kept_timestamp_seconds{stream="s1"} ${String(Date.parse("2026-11-30T12:00:00.000Z") / 1000)}`,
@@ -766,15 +738,11 @@ test("exports each engine's version and platform under its place, once it said t
   const stream = { ...streamOnSharedEngine("s1"), engine: { name: "e1", shared: false } };
   const places = new EnginePlaces(() => []);
   const versions = new Map<string, EngineVersion>([["e1", { version: "3.2.11", platform: "linux" }]]);
-  new ControllerMetrics(
-    registry,
-    () => ({ streams: [stream], paths: [] }),
-    () => [sample("e1"), sample("e2", "172.31.250.131")],
-    {
-      enginePlaces: (engines, streams) => places.resolve(engines, streams),
-      engineVersion: (engine) => versions.get(engine),
-    },
-  );
+  new ControllerMetrics(registry, () => ({ streams: [stream], paths: [] }), {
+    engineMemory: () => [sample("e1"), sample("e2", "172.31.250.131")],
+    enginePlaces: (engines, streams) => places.resolve(engines, streams),
+    engineVersion: (engine) => versions.get(engine),
+  });
   let scrape = await registry.metrics();
   expect(scrape).toContain(
     'aceswarm_engine_info{stream="s1",engine="e1",role="playing",path="direct",version="3.2.11",platform="linux"} 1',

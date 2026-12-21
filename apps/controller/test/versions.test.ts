@@ -173,7 +173,7 @@ describe("VersionCheck", () => {
     const { check, answers } = setUp([], { "http://transcoder": "1.2.0", "http://netgw": "1.2.0" });
     await check.check();
     answers["http://transcoder"] = new Error("connection refused");
-    answers["http://netgw"] = new HttpError("not found", "http://netgw/version", 404);
+    answers["http://netgw"] = new HttpError("not found", "http://netgw/version", { status: 404 });
     await check.check();
     expect(check.view().services.slice(1)).toEqual([
       { service: "transcoder", version: "1.2.0", commit: "" },

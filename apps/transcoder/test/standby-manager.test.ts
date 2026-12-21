@@ -112,10 +112,14 @@ describe("standby readers of a stream", () => {
     const options = { openSource: sources.open };
     const service = createService({ name: "test", logger });
     metrics = async () => service.registry.metrics();
-    manager = new PipelineManager(service, settings, logger, spawner, standbys, options);
+    manager = new PipelineManager(service, settings, logger, { spawner, standbySettings: standbys, ...options });
     managerWith = (overrides) => {
       const other = createService({ name: "test", logger });
-      return new PipelineManager(other, { ...settings, ...overrides }, logger, spawner, standbys, options);
+      return new PipelineManager(other, { ...settings, ...overrides }, logger, {
+        spawner,
+        standbySettings: standbys,
+        ...options,
+      });
     };
   });
 

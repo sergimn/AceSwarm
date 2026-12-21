@@ -195,7 +195,8 @@ describe("stopping a stream, and starting it again", () => {
       removal.order.push("ffmpeg started");
       return quietProcess();
     };
-    const manager = new PipelineManager(createService({ name: "test", logger }), settings, logger, spawner, undefined, {
+    const manager = new PipelineManager(createService({ name: "test", logger }), settings, logger, {
+      spawner,
       openSource: fakeSources().open,
     });
     await manager.start("stream1", "http://engine/play", false);

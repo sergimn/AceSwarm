@@ -91,23 +91,19 @@ const engineConnections = new EngineConnections(ace, config.ENGINE_HTTP_PORT);
 const enginePlaces = new EnginePlaces(() => orchestrator.keptEngines());
 
 // The metrics read the orchestrator lazily at scrape time, after it exists.
-const metrics: ControllerMetrics = new ControllerMetrics(
-  service.registry,
-  () => orchestrator.snapshot(),
-  () => engineResources.latest(),
-  {
-    viewers: () => orchestrator.viewers(),
-    paths: () => orchestrator.pathViews(),
-    sharedEngines: () => sharedEngines.view(),
-    mode: () => orchestrator.modes.mode,
-    engines: () => engineResources.running(),
-    runningSince: (stream) => orchestrator.runningSince(stream),
-    enginePlaces: (engines, streams) => enginePlaces.resolve(engines, streams),
-    peerTraffic: (engineIp) => peerTraffic.of(engineIp),
-    engineVersion: (engine) => engines.versionOf(engine),
-    engineConnected: (engine) => engineConnections.of(engine),
-  },
-);
+const metrics: ControllerMetrics = new ControllerMetrics(service.registry, () => orchestrator.snapshot(), {
+  engineMemory: () => engineResources.latest(),
+  viewers: () => orchestrator.viewers(),
+  paths: () => orchestrator.pathViews(),
+  sharedEngines: () => sharedEngines.view(),
+  mode: () => orchestrator.modes.mode,
+  engines: () => engineResources.running(),
+  runningSince: (stream) => orchestrator.runningSince(stream),
+  enginePlaces: (engines, streams) => enginePlaces.resolve(engines, streams),
+  peerTraffic: (engineIp) => peerTraffic.of(engineIp),
+  engineVersion: (engine) => engines.versionOf(engine),
+  engineConnected: (engine) => engineConnections.of(engine),
+});
 const sharedEngines = new SharedEngines({
   engines,
   netgw,

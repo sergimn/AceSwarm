@@ -117,7 +117,7 @@ export class LiveEdge {
   private polls = { withoutLivePos: 0, failed: 0 };
   private hasNoLivePos = false;
 
-  constructor(settings: LiveEdgeSettings, now: () => number = Date.now, seed?: LiveEdgeSeed) {
+  constructor(settings: LiveEdgeSettings, now: () => number, seed?: LiveEdgeSeed) {
     this.settings = settings;
     this.now = now;
     this.seed = seed;

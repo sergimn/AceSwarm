@@ -118,7 +118,11 @@ export interface Opened {
   feed: (...parts: Uint8Array[]) => Promise<void>;
 }
 
-export function open(overrides: Partial<SourceRequest> = {}, engine = fakeEngine()): Opened {
+/** A reader on a fake engine (a new one by default), with the request's fields replaced by those given. */
+export function open({
+  engine = fakeEngine(),
+  ...overrides
+}: Partial<SourceRequest> & { engine?: FakeEngine } = {}): Opened {
   const sink = recordingSink();
   const layouts: LayoutChange[] = [];
   const moves: LayoutMove[] = [];

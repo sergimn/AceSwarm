@@ -112,7 +112,10 @@ describe("Pipeline following what its source carries", () => {
     expect(children.map((child) => child.signalledWhileReading)).toEqual(children.map(() => false));
   });
 
-  function start(logger = createLogger("test", "silent"), overrides: Partial<PipelineSettings> = {}): Pipeline {
+  function start({
+    logger = createLogger("test", "silent"),
+    ...overrides
+  }: Partial<PipelineSettings> & { logger?: Logger } = {}): Pipeline {
     const settings: PipelineSettings = {
       ...overrides,
       hlsDir,
@@ -282,7 +285,7 @@ describe("Pipeline following what its source carries", () => {
 
   /** A stream that doesn't run in full and plays HEVC: its first run copied three segments, its last frame at the clock's time. */
   async function copyingHevc(overrides: Partial<PipelineSettings> = {}): Promise<Pipeline> {
-    const instance = start(undefined, overrides);
+    const instance = start(overrides);
     instance.setInFull(false);
     await instance.start("http://e1/play", false);
     expect(opened[0]?.layout(layoutOf(256, HEVC))).toBe(false);
@@ -1034,7 +1037,7 @@ describe("Pipeline following what its source carries", () => {
           lines.push(`${level}: ${text.split(",", 1)[0] ?? ""}`);
         };
       const logger = { info: note("info"), debug: note("debug"), warn: note("warn"), error: note("error") };
-      const instance = start({ ...logger, child: () => logger } as unknown as Logger);
+      const instance = start({ logger: { ...logger, child: () => logger } as unknown as Logger });
       await instance.start("http://e1/play", false);
       opened[0]?.layout(layoutOf(256));
       lines.length = 0;

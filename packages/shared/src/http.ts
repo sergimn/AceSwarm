@@ -1,9 +1,14 @@
+export interface HttpErrorOptions extends ErrorOptions {
+  /** The status the server answered with; none when it could not be reached. */
+  status?: number;
+}
+
 /** Error raised when an HTTP call returns a non-2xx status or cannot be completed. */
 export class HttpError extends Error {
   readonly status: number | undefined;
   readonly url: string;
 
-  constructor(message: string, url: string, status?: number, options?: ErrorOptions) {
+  constructor(message: string, url: string, { status, ...options }: HttpErrorOptions = {}) {
     super(message, options);
     this.name = "HttpError";
     this.url = url;
@@ -34,9 +39,7 @@ async function send(url: string, options: RequestOptions): Promise<Response> {
   try {
     return await fetch(url, init);
   } catch (error) {
-    throw new HttpError(`request to ${url} failed: ${describeError(error)}`, url, undefined, {
-      cause: error,
-    });
+    throw new HttpError(`request to ${url} failed: ${describeError(error)}`, url, { cause: error });
   }
 }
 
@@ -48,7 +51,7 @@ export async function requestJson<T>(url: string, options: RequestOptions = {}):
     throw new HttpError(
       `${options.method ?? "GET"} ${url} returned ${String(response.status)}: ${text.slice(0, 300)}`,
       url,
-      response.status,
+      { status: response.status },
     );
   }
   if (text.length === 0) {
@@ -57,7 +60,7 @@ export async function requestJson<T>(url: string, options: RequestOptions = {}):
   try {
     return JSON.parse(text) as T;
   } catch (error) {
-    throw new HttpError(`invalid JSON from ${url}`, url, response.status, { cause: error });
+    throw new HttpError(`invalid JSON from ${url}`, url, { status: response.status, cause: error });
   }
 }
 
@@ -69,7 +72,7 @@ export async function requestOk(url: string, options: RequestOptions = {}): Prom
     throw new HttpError(
       `${options.method ?? "GET"} ${url} returned ${String(response.status)}: ${text.slice(0, 300)}`,
       url,
-      response.status,
+      { status: response.status },
     );
   }
   await response.body?.cancel();
