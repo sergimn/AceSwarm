@@ -41,6 +41,7 @@ function feeds(): {
       publish: () => Promise.resolve(),
       retire: () => undefined,
       moved: () => undefined,
+      restart: () => undefined,
       keyFramesBack: () => {
         backs.count += 1;
       },

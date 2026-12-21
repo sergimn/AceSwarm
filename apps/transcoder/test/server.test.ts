@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,15 +7,17 @@ import { createLogger } from "@aceswarm/shared/logger";
 import { createService, type Service } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { PipelineSettings } from "../src/pipeline.ts";
-import { PipelineManager, registerRoutes } from "../src/server.ts";
+import { registerRoutes } from "../src/routes.ts";
+import { PipelineManager } from "../src/server.ts";
 import type { RunFfmpeg } from "../src/slate.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, layoutOf, type FakeSource } from "./fake-source.ts";
 
 const logger = createLogger("test", "silent");
 
 /** An ffmpeg process that runs until the test ends. */
 function fakeFfmpeg(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   Object.assign(child, {
     stdout: new PassThrough(),
     stderr: new PassThrough(),
@@ -67,7 +68,6 @@ describe("the transcoder's playlists", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,
@@ -480,5 +480,68 @@ describe("the transcoder's playlists", () => {
     await manager.prepareSlate(() => Promise.reject(new Error("spawn ffmpeg ENOENT")));
     expect((await get("/hls/stream1/external/index.m3u8")).json()).toEqual({ error: "no segments yet" });
     expect((await get("/hls/stream1/slate/seg_000.ts")).statusCode).toBe(404);
+  });
+});
+
+describe("the transcoder's API for whether a stream runs in full", () => {
+  let hlsDir: string;
+  let service: Service;
+  let manager: PipelineManager;
+
+  beforeEach(async () => {
+    hlsDir = await mkdtemp(join(tmpdir(), "transcoder-in-full-test-"));
+    const settings: PipelineSettings = {
+      hlsDir,
+      ffmpegPath: "ffmpeg",
+      handoverTimeoutMs: 120_000,
+      plan: {
+        previewMode: "video",
+        previewHeight: 270,
+        previewFps: 15,
+        previewBitrateKbps: 400,
+        audioBitrateKbps: 128,
+        segmentSeconds: 2,
+        playlistSize: 6,
+        thumbnailIntervalSeconds: 10,
+        inputTimeoutSeconds: 60,
+      },
+    };
+    service = createService({ name: "test", logger });
+    manager = new PipelineManager(service, settings, logger, {
+      spawner: fakeFfmpeg,
+      openSource: fakeSources().open,
+    });
+    registerRoutes(service, manager);
+  });
+
+  afterEach(async () => {
+    await manager.stopAll();
+    await service.app.close();
+    await rm(hlsDir, { recursive: true, force: true });
+  });
+
+  const put = async (url: string, payload: object) => service.app.inject({ method: "PUT", url, payload });
+
+  test("a pipeline runs in full unless its start says otherwise, and the flag can change at any time", async () => {
+    expect((await put("/pipelines/stream1?handover=false", { source: "http://e1/play" })).json()).toMatchObject({
+      inFull: true,
+    });
+    expect((await put("/pipelines/stream1/in-full", { inFull: false })).statusCode).toBe(204);
+    expect(manager.get("stream1")?.status().inFull).toBe(false);
+
+    expect(
+      (await put("/pipelines/stream2?handover=false", { source: "http://e2/play", inFull: false })).json(),
+    ).toMatchObject({ inFull: false });
+    // A handover's start says it again.
+    expect(
+      (await put("/pipelines/stream2?handover=true", { source: "http://e3/play", inFull: true })).json(),
+    ).toMatchObject({ inFull: true });
+  });
+
+  test("refuses a stream without a pipeline, and a body without the flag", async () => {
+    expect((await put("/pipelines/stream1/in-full", { inFull: true })).statusCode).toBe(404);
+    await put("/pipelines/stream1?handover=false", { source: "http://e1/play" });
+    expect((await put("/pipelines/stream1/in-full", {})).statusCode).toBe(400);
+    expect((await put("/pipelines/stream1/in-full", { inFull: "yes" })).statusCode).toBe(400);
   });
 });

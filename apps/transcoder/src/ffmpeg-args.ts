@@ -12,7 +12,6 @@ export interface FfmpegPlan {
   previewHeight: number;
   previewFps: number;
   previewBitrateKbps: number;
-  fullTranscodeMaxHeight: number;
   audioBitrateKbps: number;
   segmentSeconds: number;
   playlistSize: number;
@@ -248,8 +247,7 @@ export function buildFfmpegArgs(plan: FfmpegPlan): string[] {
     plan.fullMode === "copy"
       ? ["-c:v", "copy"]
       : [
-          "-vf",
-          `scale=-2:'min(${String(plan.fullTranscodeMaxHeight)},ih)'`,
+          // At the broadcast's own size: it is the full-quality output.
           "-c:v",
           "libx264",
           "-preset",

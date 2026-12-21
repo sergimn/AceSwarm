@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveEdge } from "../src/live-edge.ts";
 import { KEY_FRAMES_PATIENCE_MS } from "../src/key-frames.ts";
 import { Pipeline, type PipelineSettings } from "../src/pipeline.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, type FakeSource } from "./fake-source.ts";
 
 const H264 = "  Stream #0:0[0x100]: Video: h264 (High), yuv420p(progressive), 1280x720, 25 fps\n";
@@ -17,7 +17,7 @@ const MPEG2 = "  Stream #0:0[0x100]: Video: mpeg2video (Main), yuv420p(tv), 720x
 
 /** An ffmpeg process that runs until the test ends it. */
 function fakeFfmpeg(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   Object.assign(child, {
     stdout: new PassThrough(),
     stderr: new PassThrough(),
@@ -96,7 +96,6 @@ describe("Pipeline decoding key frames only", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,

@@ -361,6 +361,13 @@ export interface PipelineRequest {
    * publishes video while the broadcast's newest data keeps moving (see `LiveEdgeView`).
    */
   stat?: string | undefined;
+  /**
+   * Whether the stream runs in full: someone watches it, or every stream does in Hyperactive (see
+   * `ActivityMode`). Only then is a broadcast in another codec than H.264 re-encoded for browsers;
+   * otherwise its full output copies it as it is, and the page's playlist waits for video. Missing
+   * means true. `PUT /pipelines/:id/in-full` changes it for a stream that has a pipeline.
+   */
+  inFull?: boolean;
 }
 
 /**
@@ -460,11 +467,20 @@ export interface PipelineStatus {
   /**
    * Whether the stream's ffmpeg also writes the broadcast's own video and audio tracks as they
    * are, next to the full output that re-encodes the video for browsers: players outside the page
-   * get them from the stream's `original` playlist (see `StreamView.hls`). False where the full
-   * output copies the video (it is the original then), and missing from a transcoder older than
-   * this field.
+   * get them from the stream's `original` playlist (see `StreamView.hls`). True too where the active
+   * run's full output copies video browsers can't play (while the stream doesn't run in full, or
+   * until a run in the other mode takes over), unless the original video is turned off
+   * (`ORIGINAL_VIDEO=false`): that copy is the original, and fills
+   * that playlist alone. False where the full output copies video
+   * browsers play (it is the original then), and missing from a transcoder older than this field.
    */
   original?: boolean;
+  /**
+   * Whether the stream runs in full as far as the transcoder was told (see `PipelineRequest.inFull`):
+   * only then is a broadcast in another codec than H.264 re-encoded for browsers. Missing from a
+   * transcoder older than this field, which always re-encodes it.
+   */
+  inFull?: boolean;
 }
 
 /** One standby session the transcoder reads to keep it pulling the stream (`PUT /standbys/:id`). */

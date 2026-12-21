@@ -129,13 +129,14 @@ const enginesNetwork = new EnginesNetworkCheck({
 });
 enginesNetwork.start();
 const wireguard = new WireguardStore(config.DATA_DIR);
+const viewers = new Viewers({ pingMs: config.VIEWER_PING_SECONDS * 1000 });
 const orchestrator: Orchestrator = new Orchestrator({
   store: new StreamStore(config.DATA_DIR),
   wireguard,
   policy: new NetworkPolicyStore(wireguard.directory),
   settingsStore: new SettingsStore(config.DATA_DIR),
   shared: sharedEngines,
-  viewers: new Viewers({ pingMs: config.VIEWER_PING_SECONDS * 1000 }),
+  viewers,
   engines,
   ace,
   transcoder,
@@ -203,6 +204,9 @@ await registerRoutes(service, orchestrator, {
   transcoderUrl: config.TRANSCODER_URL,
   ready: started,
   versions: () => versions.view(),
+  pagePlaylist: (stream) => {
+    viewers.pagePlaylist(stream);
+  },
 });
 // One sample at a time: with a slow Docker API, samples would pile up and an older one could
 // finish last, putting back an old engine count or clearing a fresh one.

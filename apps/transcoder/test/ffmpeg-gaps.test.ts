@@ -220,7 +220,6 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with gaps in the video's timestamp
       previewHeight: 270,
       previewFps: 15,
       previewBitrateKbps: 400,
-      fullTranscodeMaxHeight: 1080,
       audioBitrateKbps: 128,
       segmentSeconds: 2,
       playlistSize: 6,

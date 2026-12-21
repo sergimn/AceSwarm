@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { existsSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,11 +9,12 @@ import { createLogger } from "@aceswarm/shared/logger";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LiveEdge } from "../src/live-edge.ts";
 import { Pipeline, type PipelineSettings } from "../src/pipeline.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, type FakeSource } from "./fake-source.ts";
 
 /** An ffmpeg process that never delivers anything, as with an engine still looking for peers. */
 function silentProcess(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   Object.assign(child, {
     stdout: new PassThrough(),
     stderr: new PassThrough(),
@@ -76,7 +76,6 @@ describe("Pipeline", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,
@@ -455,7 +454,6 @@ describe("Pipeline with a source's live edge", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,

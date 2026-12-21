@@ -11,7 +11,7 @@ import {
 import { FollowBrake } from "./follow-brake.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS, LiveEdge, type LiveEdgeSettings, type WatchLiveEdge } from "./live-edge.ts";
 import { LastPcrs } from "./pcr.ts";
-import { answerOf, isTextAnswer } from "./source-reader.ts";
+import { answerOf, isTextAnswer } from "./engine-answers.ts";
 import { TsPackets } from "./ts-packets.ts";
 import { LayoutChanges } from "./ts-tables.ts";
 

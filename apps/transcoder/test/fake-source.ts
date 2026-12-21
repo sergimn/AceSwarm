@@ -28,6 +28,12 @@ export interface FakeSource {
   cutPoint: (pts: number | undefined, point?: Exclude<CutPoint, "none">) => boolean;
   /** Ends the source, as when the engine closes the stream. */
   end: (reason: string) => void;
+  /** The hand over the owner asked for and the reader has not made yet (see `SourceReader.handOver`). */
+  asked: (() => Sink | undefined) | undefined;
+  /** The codec the owner said the video has, with the hand over it asked for last. */
+  askedCodec: string | undefined;
+  /** Makes the hand over that was asked for, as the reader does at the next key frame. Returns whether the owner handed over another sink. */
+  handOver: () => boolean;
 }
 
 /** Stands in for `readSource`, and keeps every source opened, in order. */
@@ -72,11 +78,27 @@ export function fakeSources(): { open: OpenSource; opened: FakeSource[] } {
         end: (reason) => {
           request.onEnd({ reason });
         },
+        asked: undefined,
+        askedCodec: undefined,
+        handOver: () => {
+          const next = source.asked?.();
+          source.asked = undefined;
+          if (next === undefined || next === source.sink) {
+            return false;
+          }
+          source.sink.end();
+          source.sink = next;
+          return true;
+        },
       };
       opened.push(source);
       return {
         stop: () => {
           source.stopped = true;
+        },
+        handOver: (next, codec) => {
+          source.asked = next;
+          source.askedCodec = codec;
         },
       };
     },

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { buildFfmpegArgs, type FfmpegPlan } from "./ffmpeg-args.ts";
+import { buildFfmpegArgs, type FfmpegPlan, type FullMode } from "./ffmpeg-args.ts";
 import { attachFfmpeg } from "./ffmpeg-process.ts";
 import { Generation, modifiedAt, statusWithoutRun, VARIANTS, type GenerationPlan, type Variant } from "./generation.ts";
 import { KeyFrames, REOPENS_AFTER_FALLBACK, type Decoding } from "./key-frames.ts";
@@ -26,6 +26,9 @@ import { DEFAULT_STUCK_LIMITS, StuckRuns } from "./stuck-runs.ts";
 import { describeLayout, videoCodecOfLayout } from "./ts-tables.ts";
 
 export { VARIANTS, type Variant } from "./generation.ts";
+
+/** What a new run needs to know of the source it reads. */
+type RunSource = Pick<GenerationPlan, "source" | "inputTimeoutSeconds" | "stat">;
 export type { PipelineEvents, PipelineOptions, PipelineSettings, PlanSettings, Spawner } from "./pipeline-settings.ts";
 
 /** ffmpeg gets the stream on its standard input, from the source's reader. */
@@ -126,6 +129,9 @@ export class Pipeline {
         }
       },
       keyFramesBack: this.keyFrames.back,
+      restart: (run: Generation, mode: FullMode, reason: string) => {
+        this.reopenMidStream(run, mode, reason);
+      },
       started: (source: string, start: SourceStart) => this.events.sourceStarted?.(id, source, start),
       refused: (source: string, how: SourceRefusal) => this.events.sourceRefused?.(id, source, how),
     };
@@ -135,9 +141,16 @@ export class Pipeline {
     this.feeds = new SourceFeeds(host, openSource, this.logger, this.now, cutTimes);
     this.stuck = new StuckRuns(stuck, settings.plan.thumbnailIntervalSeconds, options);
     this.root = join(settings.hlsDir, id);
-    this.published = new Published(settings.plan.playlistSize, events, this.now, this.logger, (run) => {
-      this.changes.shown(run);
-    });
+    this.published = new Published(
+      settings.plan.playlistSize,
+      events,
+      this.now,
+      this.logger,
+      (run) => {
+        this.changes.shown(run);
+      },
+      (run) => this.feeds.fullPlays(run),
+    );
     this.syncTimer = setInterval(() => {
       void this.sync();
     }, 1000);
@@ -194,13 +207,30 @@ export class Pipeline {
     }
   }
 
+  /**
+   * The stream runs in full from now on, or no longer does (see `SourceFeeds.setInFull`). `how` is
+   * for a run about to start (see `PipelineManager.start`): with `record`, the current runs go on
+   * as they are, as a restart replaces them; with `hand-over`, the active run's reader hands over
+   * to a run in the other mode, but none opens its source again (see `FeedHost.restart`), as the
+   * new source's run takes its place soon.
+   */
+  setInFull(inFull: boolean, how: "follow" | "hand-over" | "record" = "follow"): void {
+    if (this.stopped || inFull === this.feeds.runsInFull) {
+      return;
+    }
+    this.logger.info({ inFull }, inFull ? "the stream runs in full" : "the stream no longer runs in full");
+    const runs = how === "record" ? [] : [this.active, this.pending];
+    this.feeds.setInFull(inFull, runs, how === "follow");
+  }
+
   status(): PipelineStatus {
+    const inFull = this.feeds.runsInFull;
     const generation = this.active;
     const pendingSource = this.pending?.source ?? null;
     const layoutChangedAt = this.layoutChangedAt === undefined ? null : new Date(this.layoutChangedAt).toISOString();
     const restartedAt = this.restartedAt === undefined ? null : new Date(this.restartedAt).toISOString();
     if (generation === undefined) {
-      return statusWithoutRun(this.id, this.now(), { layoutChangedAt, pendingSource, restartedAt });
+      return statusWithoutRun(this.id, this.now(), { layoutChangedAt, pendingSource, restartedAt, inFull });
     }
     const { layout } = generation;
     const tableCodec = layout === undefined ? undefined : videoCodecOfLayout(layout);
@@ -224,7 +254,9 @@ export class Pipeline {
       pendingSource,
       liveEdge: generation.watch?.edge.view() ?? null,
       restartedAt,
-      original: generation.original,
+      // A copy browsers can't play goes to the original playlist alone (see `Published`).
+      original: generation.original || (this.settings.originalVideo !== false && !this.feeds.fullPlays(generation)),
+      inFull,
     };
   }
 
@@ -356,8 +388,7 @@ export class Pipeline {
     this.feeds.originalFails ||= stuck.reason === "original-output-stalled";
     this.keyFrames.allFrames ||= stuck.reason === "full-output-stalled";
     this.restartedAt = this.now();
-    const { source, inputTimeoutSeconds, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, REOPENS_AFTER_FALLBACK, stat), stuck.reason);
+    this.swap(generation, this.prepare(generation, REOPENS_AFTER_FALLBACK), stuck.reason);
     return true;
   }
 
@@ -407,12 +438,7 @@ export class Pipeline {
 
   /** Starts ffmpeg again on the source of a run that failed before any video (see `start`). */
   private reopen(generation: Generation): void {
-    const next = this.prepare(
-      generation.source,
-      generation.inputTimeoutSeconds,
-      generation.reopens - 1,
-      generation.stat,
-    );
+    const next = this.prepare(generation, generation.reopens - 1);
     this.logger.info(
       { generation: generation.number, stderr: generation.stderrTail.slice(-5), reopensLeft: next.reopens },
       "ffmpeg failed before any video; opening the source again",
@@ -446,8 +472,7 @@ export class Pipeline {
       return false;
     }
     this.logger.warn({ generation: generation.number }, "key frames only decoding gave no frame; decoding every frame");
-    const { source, inputTimeoutSeconds, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, REOPENS_AFTER_FALLBACK, stat), "all-frames");
+    this.swap(generation, this.prepare(generation, REOPENS_AFTER_FALLBACK), "all-frames");
     return true;
   }
 
@@ -479,14 +504,15 @@ export class Pipeline {
     reopens = 0,
     stat?: string,
   ): Promise<Generation> {
-    const generation = this.prepare(source, inputTimeoutSeconds, reopens, stat);
+    const generation = this.prepare({ source, inputTimeoutSeconds, stat }, reopens);
     await this.run(generation, reason);
     return generation;
   }
 
-  /** A new generation for the source, not running yet. */
-  private prepare(source: string, inputTimeoutSeconds: number, reopens: number, stat: string | undefined): Generation {
-    const generation = this.create({ source, stat, inputTimeoutSeconds, mode: this.feeds.startMode() });
+  /** A new generation for the source `from` names (a run of it, say), not running yet. */
+  private prepare(from: RunSource, reopens: number, mode = this.feeds.startMode()): Generation {
+    const { source, inputTimeoutSeconds, stat } = from;
+    const generation = this.create({ source, stat, inputTimeoutSeconds, mode });
     generation.reopens = reopens;
     if (stat !== undefined) {
       generation.watch = this.watchLiveEdge(stat, new LiveEdge(this.liveEdge, this.now, this.newestEdge()));
@@ -595,7 +621,11 @@ export class Pipeline {
         this.changes.waited(ms);
       },
       onExit: (code, signal) => {
-        this.logger.info({ generation: number, code, signal, error: generation.error }, "ffmpeg exited");
+        // What ffmpeg said last tells why a run failed before any video, which its error line alone
+        // often doesn't. Not for a run that was stopped: another took its place, or none is needed.
+        const failed = code !== 0 && signal === null && generation.frames === 0 && !generation.retired;
+        const stderr = failed ? generation.stderrTail.slice(-8) : undefined;
+        this.logger.info({ generation: number, code, signal, error: generation.error, stderr }, "ffmpeg exited");
       },
     });
   }
@@ -616,8 +646,27 @@ export class Pipeline {
     }
     const what = mode === "transcode" ? "source is not H.264; re-encoding" : "source is H.264; copying";
     this.logger.info({ generation: generation.number, codec }, `${what} the full stream`);
-    const { source, inputTimeoutSeconds, reopens, stat } = generation;
-    this.swap(generation, this.prepare(source, inputTimeoutSeconds, reopens, stat), mode);
+    this.swap(generation, this.prepare(generation, generation.reopens), mode);
+  }
+
+  /**
+   * Starts a run in `mode` in place of `generation`, mid-stream, that opens its source again (see
+   * `FeedHost.restart`), unless it is no longer one of the stream's. As when a stuck run is started
+   * again, the new connection may be turned away for a moment after the old one left, so it gets
+   * `REOPENS_AFTER_FALLBACK` tries, and the controller gives it time to start (see
+   * `PipelineStatus.restartedAt`).
+   */
+  private reopenMidStream(generation: Generation, mode: FullMode, reason: string): void {
+    const current = generation === this.active || generation === this.pending;
+    if (!current || generation.retired || this.stopped) {
+      return;
+    }
+    // It describes the active run: a pending one that starts over is none of the controller's concern.
+    if (generation === this.active) {
+      this.restartedAt = this.now();
+    }
+    const tries = Math.max(generation.reopens, REOPENS_AFTER_FALLBACK);
+    this.swap(generation, this.prepare(generation, tries, mode), reason);
   }
 
   /**

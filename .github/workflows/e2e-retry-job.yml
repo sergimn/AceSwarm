@@ -1,0 +1,165 @@
+# The job of E2E retry (e2e-retry.yml): re-runs a finished E2E run if one of its runners failed at its
+# NAT, and waits when GitHub says that the API's rate limit is used up. It is a workflow of its own so
+# that e2e-retry.yml can run it twice, first on the runner that starts at once and then, if the wait
+# is too long for that one, on a runner that can wait for the whole hour that the limit lasts.
+#
+# The limit is the one of the workflow token, 1000 requests an hour for the whole repository, and
+# every job of every running E2E run shares it (`mesh.sh` asks for the run's artifacts while it
+# waits for the other runners). A run that stops at its NAT while the limit is used up would
+# otherwise never be re-run, because this is the only moment that it is looked at.
+name: E2E retry job
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: The label of the runner that runs the job.
+        type: string
+        required: true
+      wait-seconds:
+        description: How long the job may wait in all for the rate limit to reset.
+        type: number
+        required: true
+      timeout-minutes:
+        description: The time limit of the job, which has to be longer than wait-seconds.
+        type: number
+        required: true
+      last-resort:
+        description: Whether the job fails, instead of handing over, if it can't wait that long.
+        type: boolean
+        default: false
+    outputs:
+      rate-limited:
+        description: "true if the rate limit was used up for longer than wait-seconds, so the run was not re-run."
+        value: ${{ jobs.retry.outputs.rate-limited }}
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Re-run E2E after a failed NAT step
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      # To read the run's jobs and to re-run it.
+      actions: write
+    outputs:
+      rate-limited: ${{ steps.rerun.outputs.rate-limited }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WAIT_SECONDS: ${{ inputs.wait-seconds }}
+      LAST_RESORT: ${{ inputs.last-resort }}
+      # The name of the step in e2e.yml.
+      STEP: Find this runner's public UDP address
+      # Attempts per run, the first one included. A new commit starts a new run, which counts from
+      # one again. It can't go higher: GitHub allows 50 re-runs of a run, by people and by this
+      # workflow together, and this leaves the last one to a person.
+      MAX_ATTEMPTS: 50
+    steps:
+      - name: Re-run all jobs if a runner failed at its NAT
+        id: rerun
+        shell: bash
+        run: |
+          errors="$(mktemp)"
+          waited=0
+          pause=60
+
+          # Runs gh. Returns 75 if GitHub says that a rate limit is used up, so that the caller can
+          # wait and start over; any other failure is returned as it is.
+          call() {
+            if gh "$@" 2>"$errors"; then
+              return 0
+            fi
+            cat "$errors" >&2
+            if grep -qiE 'rate limit|abuse detection|HTTP 429' "$errors"; then
+              return 75
+            fi
+            return 1
+          }
+
+          # Waits until the rate limit is lifted. Asking for the limit costs no request. The hourly
+          # limit lifts at the time it names. Another kind of limit (too many requests at once)
+          # names none, and a minute is what GitHub asks for then, so it goes on from there, with
+          # longer waits each time. Returns 1 without waiting if that would be more than WAIT_SECONDS in all.
+          wait_for_limit() {
+            local remaining="" reset="" wait now reset_at
+            read -r remaining reset < <(gh api rate_limit \
+              --jq '.resources.core | "\(.remaining) \(.reset)"' 2>/dev/null) || true
+            now="$(date +%s)"
+            if [[ "$remaining" == 0 && "$reset" =~ ^[0-9]+$ ]]; then
+              wait=$((reset - now + 5))
+              if ((wait < 5)); then wait=5; fi
+              if ((waited + wait > WAIT_SECONDS)); then return 1; fi
+              reset_at="$(date -u -d "@$reset" +%H:%M:%S)"
+              echo "::notice::The API rate limit is used up until $reset_at UTC: waiting $wait s."
+            else
+              wait=$pause
+              pause=$((pause < 150 ? pause * 2 : 300))
+              if ((waited + wait > WAIT_SECONDS)); then return 1; fi
+              echo "::notice::GitHub is limiting requests: trying again in $wait s."
+            fi
+            sleep "$wait"
+            waited=$((waited + wait))
+          }
+
+          # Decides whether to re-run the run, and does. Returns 0 when it is decided (re-run or not),
+          # 75 when the rate limit stopped it, and 1 for anything else.
+          rerun_after_nat() {
+            local jobs failed newest newest_id newest_attempt
+            jobs="$(call api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100")" || return
+            failed="$(jq -r --arg step "$STEP" '[.jobs[] | select(any(.steps[]?;
+              .name == $step and .conclusion == "failure")) | .name] | join(", ")' <<<"$jobs")" || return
+            if [[ -z "$failed" ]]; then
+              echo "::notice::Attempt $ATTEMPT of run $RUN_ID did not fail at \"$STEP\": not re-running it."
+              return 0
+            fi
+            # Re-running a run that a newer one for its branch has replaced would cancel the newer one.
+            # A run of any event counts: a push and a manual run on a branch share a concurrency group.
+            # The same goes for a run that somebody re-ran while this job waited.
+            newest="$(call run list --workflow e2e.yml --branch "$BRANCH" --limit 1 --json databaseId,attempt \
+              --jq '.[0] | "\(.databaseId) \(.attempt)"')" || return
+            read -r newest_id newest_attempt <<<"$newest"
+            if [[ "$newest_id" != "$RUN_ID" ]]; then
+              echo "::notice::Run $newest_id has replaced run $RUN_ID: not re-running it."
+              return 0
+            fi
+            if [[ "$newest_attempt" != "$ATTEMPT" ]]; then
+              echo "::notice::Attempt $newest_attempt of run $RUN_ID has already started:" \
+                "not re-running attempt $ATTEMPT."
+              return 0
+            fi
+            if ((ATTEMPT >= MAX_ATTEMPTS)); then
+              echo "::warning::Attempt $ATTEMPT of run $RUN_ID failed at \"$STEP\":" \
+                "giving up at $MAX_ATTEMPTS attempts."
+              return 0
+            fi
+            echo "::notice::\"$STEP\" failed in: $failed. Starting attempt $((ATTEMPT + 1)) of $MAX_ATTEMPTS."
+            call run rerun "$RUN_ID"
+          }
+
+          while true; do
+            status=0
+            rerun_after_nat || status=$?
+            if ((status == 0)); then
+              exit 0
+            fi
+            if ((status != 75)); then
+              exit "$status"
+            fi
+            # Start over after each wait: the run may have been replaced or re-run in the meantime.
+            if wait_for_limit; then
+              continue
+            fi
+            if [[ "$LAST_RESORT" == true ]]; then
+              echo "::error::Run $RUN_ID was not re-run: the API rate limit was used up for more than $WAIT_SECONDS s."
+              exit 1
+            fi
+            echo "::notice::The API rate limit is used up for more than $WAIT_SECONDS s:" \
+              "handing over to a job that can wait longer."
+            echo "rate-limited=true" >>"$GITHUB_OUTPUT"
+            exit 0
+          done

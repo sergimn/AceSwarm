@@ -55,7 +55,7 @@ async function setup(policy: string | undefined, reconcile: () => Promise<void> 
   const gateway = new Gateway({
     tunnels,
     router,
-    peers: {} as PeerTracker,
+    peers: {} as unknown as PeerTracker,
     firewall,
     prober,
     interfaces: { engines: "eth1", egress: "eth0" },

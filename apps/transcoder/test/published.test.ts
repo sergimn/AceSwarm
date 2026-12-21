@@ -112,6 +112,58 @@ describe("Published", () => {
     });
   });
 
+  it("lists nothing for the page of a run whose full output browsers can't play, and counts its video all the same", async () => {
+    const copied = run(1, "copy");
+    const unplayable = new Set([copied]);
+    published = new Published(
+      6,
+      {
+        fullSegment: (_run, segment) => {
+          told.full.push(segment.uri);
+        },
+        originalSegment: (_run, segment) => {
+          told.original.push(segment.uri);
+        },
+      },
+      Date.now,
+      createLogger("test", "silent"),
+      (shownRun) => {
+        shown.push(shownRun.number);
+      },
+      (of) => !unplayable.has(of),
+    );
+    await published.openGate(copied);
+    await wrote(copied, "full", 2);
+    await wrote(copied, "preview", 2);
+    await published.publish(copied, () => true);
+    expect(told).toEqual({ full: [], original: ["../g1/full/seg_000000.ts", "../g1/full/seg_000001.ts"] });
+    expect(listed()).toEqual([]);
+    expect(copied.published).toBe(true);
+    expect(shown).toEqual([1]);
+    // The previews are made for the page and play as they always do.
+    expect(published.playlists.preview.render()).toContain("../g1/preview/seg_000001.ts");
+
+    // The run that re-encodes it once the stream runs in full is listed as any other.
+    const reencoded = run(2, "transcode", true);
+    await published.openGate(reencoded);
+    await wrote(reencoded, "full", 1);
+    await wrote(reencoded, "original", 1);
+    await published.publish(reencoded, () => true);
+    expect(listed()).toEqual(["../g2/full/seg_000000.ts"]);
+    expect(told.original.at(-1)).toBe("../g2/original/seg_000000.ts");
+
+    // Copied again once it no longer does: a player that opens it now must not start on what the
+    // re-encoding left, so the page's playlist lists nothing at all.
+    const again = run(3, "copy");
+    unplayable.add(again);
+    await published.openGate(again);
+    await wrote(again, "full", 1);
+    await published.publish(again, () => true);
+    expect(listed()).toEqual([]);
+    expect(again.published).toBe(true);
+    expect(shown).toEqual([1, 2, 3]);
+  });
+
   it("holds back what each output wrote before the run's live edge was seen to move", async () => {
     const hevc = run(1, "transcode", true);
     let moves = false;

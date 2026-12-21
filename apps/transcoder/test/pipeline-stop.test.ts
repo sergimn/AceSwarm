@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { existsSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -12,6 +11,7 @@ import { createService } from "@aceswarm/shared/service";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Pipeline, type PipelineOptions, type PipelineSettings } from "../src/pipeline.ts";
 import { PipelineManager } from "../src/server.ts";
+import { fakeChildProcess } from "./fake-child.ts";
 import { fakeSources, layoutOf, type FakeSource } from "./fake-source.ts";
 
 /**
@@ -60,7 +60,7 @@ const events = {
 
 /** An ffmpeg process that takes its input and says nothing. */
 function quietProcess(): ChildProcess {
-  const child = new EventEmitter() as ChildProcess;
+  const child = fakeChildProcess();
   const stdin = new PassThrough();
   stdin.resume();
   Object.assign(child, {
@@ -115,7 +115,6 @@ describe("stopping a stream, and starting it again", () => {
         previewHeight: 270,
         previewFps: 15,
         previewBitrateKbps: 400,
-        fullTranscodeMaxHeight: 1080,
         audioBitrateKbps: 128,
         segmentSeconds: 2,
         playlistSize: 6,

@@ -8,7 +8,6 @@ const PLAN: FfmpegPlan = {
   previewHeight: 270,
   previewFps: 15,
   previewBitrateKbps: 400,
-  fullTranscodeMaxHeight: 1080,
   audioBitrateKbps: 128,
   segmentSeconds: 2,
   playlistSize: 6,
@@ -161,7 +160,9 @@ describe("buildFfmpegArgs", () => {
     expect(valueAfter(buildFfmpegArgs(PLAN), "-c:v")).toBe("copy");
     const transcode = buildFfmpegArgs({ ...PLAN, fullMode: "transcode" });
     expect(valueAfter(transcode, "-c:v")).toBe("libx264");
-    expect(valueAfter(transcode, "-vf")).toBe("scale=-2:'min(1080,ih)'");
+    // At the broadcast's own size: nothing filters the full output's video.
+    const full = transcode.slice(transcode.indexOf("-i"), transcode.indexOf(`${PLAN.directory}/full/index.m3u8`));
+    expect(full).not.toContain("-vf");
   });
 
   it("decodes only key frames in keyframes mode", () => {

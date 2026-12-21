@@ -30,8 +30,6 @@ const schema = z.object({
   PREVIEW_HEIGHT: envInt(360),
   PREVIEW_FPS: envInt(15),
   PREVIEW_BITRATE_KBPS: envInt(600),
-  /** Height used when the source codec is not H.264 and the full stream has to be re-encoded. */
-  FULL_TRANSCODE_MAX_HEIGHT: envInt(1080),
   AUDIO_BITRATE_KBPS: envInt(160),
   /**
    * The full stream also carries every audio track of the broadcast as it is (surround sound, other
