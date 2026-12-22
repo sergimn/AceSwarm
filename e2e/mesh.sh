@@ -12,7 +12,7 @@
 #                                  PEER written as NAME? is optional: it is added as soon as it shows
 #                                  up (for up to 10 minutes), and left out if it never does or never
 #                                  answers.
-#   mesh.sh leave                  leaves the tailnet, which then forgets this runner at once
+#   mesh.sh leave                  removes this runner from the tailnet, and any that an earlier run left
 #   mesh.sh status                 prints how this runner reaches each peer (directly or relayed)
 #   mesh.sh ip ROLE                prints a role's mesh address
 #   mesh.sh share FILE [NAME]      serves FILE to the other runners at http://<mesh ip>:18999/NAME
@@ -27,8 +27,9 @@
 # on rootless Podman) and stack-arm64 (the same on Docker on an arm64 runner). The stacks share the
 # other two.
 #
-# `prepare` needs sudo, docker, jq, TS_CLIENT_ID and TS_AUDIENCE (the tailnet's federated identity for
-# this repository) and a job with `id-token: write`. This repository's logs are public, so nothing here
+# `prepare` and `leave` need sudo, jq, TS_CLIENT_ID and TS_AUDIENCE (the tailnet's federated identity for
+# this repository, which may add and remove devices) and a job with `id-token: write`; `prepare` also needs
+# docker. This repository's logs are public, so nothing here
 # prints an address or a name of the tailnet.
 set -euo pipefail
 
@@ -84,7 +85,7 @@ node_name() {
 # Takes accounts, addresses, names and links of the tailnet out of what Tailscale says.
 redact() {
   sed -E 's#https?://[^ "]*#<link>#g
-    s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<account>/g
+    s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<account>/g
     s/\b100\.[0-9]+\.[0-9]+\.[0-9]+/<address>/g
     s/\bfd7a:[0-9a-f:]+/<address>/g
     s/[A-Za-z0-9.-]+\.ts\.net/<name>/g'
@@ -106,15 +107,26 @@ install_tailscale() {
     sudo install -m 0755 "$MESH_DIR/bin/tailscale" "$MESH_DIR/bin/tailscaled" /usr/local/bin/
 }
 
-# Joins the tailnet as an ephemeral node, with the identity GitHub gives this job.
+has_identity() {
+  [[ -z "${TS_CLIENT_ID:-}" || -z "${TS_AUDIENCE:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || return 0
+  log "no Tailscale identity: GitHub gives none to pull requests from forks, so run those from a branch here"
+  return 1
+}
+
+# Prints the identity token that GitHub gives this job.
+identity_token() {
+  curl -sSf -m 20 --retry 2 -G --data-urlencode "audience=$TS_AUDIENCE" \
+    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value
+}
+
+# Joins the tailnet as a regular device, which stays there until `leave` removes it. An ephemeral one would
+# go by itself, but Tailscale's plans allow those only so many minutes a month.
 login() {
   local role="$1" token
-  token="$(curl -sSf -m 20 -G --data-urlencode "audience=$TS_AUDIENCE" \
-    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)" ||
-    return 1
+  token="$(identity_token)" || return 1
   echo "::add-mask::$token"
   # Nothing of the tailnet's own set-up may reach the runner: no DNS, no routes to other networks.
-  sudo tailscale up --timeout=60s --client-id="$TS_CLIENT_ID?ephemeral=true&preauthorized=true" --id-token="$token" \
+  sudo tailscale up --timeout=60s --client-id="$TS_CLIENT_ID?ephemeral=false&preauthorized=true" --id-token="$token" \
     --advertise-tags="$MESH_TAG" --hostname="$(node_name "$role")" --accept-dns=false --accept-routes=false \
     2>&1 | redact >&2
 }
@@ -122,15 +134,13 @@ login() {
 prepare() {
   local role="$1" ip
   ip="$(mesh_ip "$role")"
-  if [[ -z "${TS_CLIENT_ID:-}" || -z "${TS_AUDIENCE:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
-    log "no Tailscale identity: GitHub gives none to pull requests from forks, so run those from a branch here"
-    return 1
-  fi
+  has_identity
   mkdir -p "$MESH_DIR/share"
   retry install_tailscale
   # Under sudo: `sudo -E` keeps no environment on Ubuntu 26.04. Its log names the tailnet, so it stays here.
+  # It keeps its state on disk, because with `--state=mem:` the device would be an ephemeral one.
   # shellcheck disable=SC2024
-  sudo TS_DEBUG_MTU="$TAILSCALE_MTU" nohup tailscaled --state=mem: >"$MESH_DIR/tailscaled.log" 2>&1 &
+  sudo TS_DEBUG_MTU="$TAILSCALE_MTU" nohup tailscaled >"$MESH_DIR/tailscaled.log" 2>&1 &
   local deadline=$((SECONDS + 30))
   until sudo tailscale status --json >/dev/null 2>&1; do
     ((SECONDS < deadline)) || {
@@ -225,9 +235,38 @@ status() {
   done <"$MESH_DIR/joined"
 }
 
-# Without this, the tailnet would keep the runner for up to an hour after its job.
+# Removes this runner from the tailnet, where it would stay otherwise, and Tailscale's plans have room for so
+# many devices. A runner that crashes never gets here, so every run also removes the ones that are older than
+# a job can be (85 minutes).
 leave() {
-  sudo timeout 20 tailscale logout 2>&1 | redact >&2
+  has_identity
+  if remove_devices; then
+    log "left the tailnet"
+  else
+    echo "::warning title=Still in the tailnet::$0 leave couldn't remove this runner: a later run tries again"
+    return 1
+  fi
+}
+
+remove_devices() {
+  local api=https://api.tailscale.com/api/v2 own token devices device
+  own="$(sudo tailscale status --json 2>/dev/null | jq -r '.Self.ID // empty')" || own=""
+  token="$(identity_token)" || return 1
+  echo "::add-mask::$token"
+  token="$(curl -sSf -m 20 --retry 2 --data-urlencode "client_id=$TS_CLIENT_ID" --data-urlencode "jwt=$token" \
+    "$api/oauth/token-exchange" | jq -er .access_token)" || return 1
+  echo "::add-mask::$token"
+  if [[ -n "$own" ]]; then
+    curl -sSf -m 20 --retry 2 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$own" || return 1
+  fi
+  devices="$(curl -sSf -m 20 --retry 2 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
+    jq -r --arg before "$(date -u -d '-2 hours' +%FT%TZ)" \
+      '.devices[] | select((.hostname | startswith("aceswarm-e2e-")) and .created < $before) | .nodeId')" || return 0
+  for device in $devices; do
+    log "removing a runner that an earlier run left in the tailnet"
+    # Another job may have been faster.
+    curl -sf -m 20 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$device" || true
+  done
 }
 
 share() {

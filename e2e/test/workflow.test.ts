@@ -158,15 +158,16 @@ describe("the jobs that make up the mesh", () => {
     .split(/^ {2}(?=\w+:$)/m)
     .slice(1);
 
-  it("can sign in to the tailnet, and give only the step that does so the two secrets", () => {
+  it("can sign in to the tailnet, and give the two secrets only to the steps that join and leave it", () => {
     expect(jobs).toHaveLength(3);
     expect(WORKFLOW.slice(0, WORKFLOW.indexOf("\njobs:\n"))).not.toContain("secrets.");
     for (const job of jobs) {
       expect(job).toMatch(/^ {6}id-token: write$/m);
-      const signIn = job.split(/^ {6}- /m).filter((step) => step.includes("secrets."));
-      expect(signIn).toHaveLength(1);
-      expect(signIn[0]).toMatch(/^name: Join the tailnet$/m);
-      expect(signIn[0]).toContain("mesh.sh prepare");
+      const [join, leave, ...others] = job.split(/^ {6}- /m).filter((step) => step.includes("secrets."));
+      expect(others).toEqual([]);
+      expect(join).toMatch(/^name: Join the tailnet$/m);
+      expect(join).toContain("mesh.sh prepare");
+      expect(leave).toMatch(/^name: Leave the tailnet$/m);
     }
   });
 

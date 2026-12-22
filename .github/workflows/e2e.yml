@@ -115,10 +115,13 @@ jobs:
           e2e/mesh.sh status || true
           e2e/vpn.sh logs
       - name: Leave the tailnet
-        # So that it forgets this runner now, not up to an hour after the job.
+        # Otherwise this runner would stay there as a device that is offline.
         if: always()
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: e2e/mesh.sh leave || true
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
 
   source:
     name: Dummy Acestream broadcast
@@ -180,10 +183,13 @@ jobs:
           e2e/mesh.sh status || true
           e2e/broadcast.sh logs
       - name: Leave the tailnet
-        # So that it forgets this runner now, not up to an hour after the job.
+        # Otherwise this runner would stay there as a device that is offline.
         if: always()
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: e2e/mesh.sh leave || true
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
 
   stack:
     name: AceSwarm with real engines${{ matrix.label }}
@@ -384,7 +390,10 @@ jobs:
         timeout-minutes: 2
         run: e2e/stack.sh leftovers
       - name: Leave the tailnet
-        # So that it forgets this runner now, not up to an hour after the job.
+        # Otherwise this runner would stay there as a device that is offline.
         if: always()
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: e2e/mesh.sh leave || true
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
