@@ -56,7 +56,12 @@ jobs:
           persist-credentials: false
       - name: Join
         timeout-minutes: 4
-        run: e2e/mesh.sh prepare "$ROLE"
+        # The source runner reaches nobody directly here, as if its NAT didn't allow it.
+        run: |
+          if [[ "$ROLE" == source ]]; then
+            sed -i 's/sudo TS_DEBUG_MTU/sudo TS_DEBUG_ALWAYS_USE_DERP=true TS_DEBUG_MTU/' e2e/mesh.sh
+          fi
+          e2e/mesh.sh prepare "$ROLE"
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}

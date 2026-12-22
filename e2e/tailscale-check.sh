@@ -34,15 +34,18 @@ credential() {
 overlay() {
   local role ip turn=0
   sudo apt-get -qq install -y iperf3 >/dev/null 2>&1 || { sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y iperf3 >/dev/null; }
-  nohup iperf3 -s >/dev/null 2>&1 &
+  local port
+  for port in 1 2 3 4 5; do nohup iperf3 -s -p "520$port" >/dev/null 2>&1 & done
   for role in "$@"; do
     ip="$(e2e/mesh.sh ip "$role")"
     echo "overlay to $role: full-size packets $(yes_no ping -M "do" -s 1342 -c 2 -W 2 "$ip")"
   done
   case "$ROLE" in stack-docker-1) turn=1 ;; stack-docker-2) turn=2 ;; stack-podman-1) turn=3 ;; stack-podman-2) turn=4 ;; stack-arm64) turn=5 ;; esac
   sleep $((15 + turn * 7))
-  ((turn == 0)) || echo "overlay from source, 5 s: $(iperf3 -c "$(e2e/mesh.sh ip source)" -R -t 5 -J | jq -r '(.end.sum_received.bits_per_second / 1e6 | floor | tostring) + " Mbit/s"' || true)"
-  sleep $((55 - turn * 7))
+  ((turn == 0)) || echo "overlay from source, alone, 5 s: $(iperf3 -c "$(e2e/mesh.sh ip source)" -p "520$turn" -R -t 5 -J | jq -r '(.end.sum_received.bits_per_second / 1e6 | floor | tostring) + " Mbit/s"' || true)"
+  sleep $((50 - turn * 7))
+  ((turn == 0)) || echo "overlay from source, all at once, 15 s: $(iperf3 -c "$(e2e/mesh.sh ip source)" -p "520$turn" -R -t 15 -J | jq -r '(.end.sum_received.bits_per_second / 1e6 | floor | tostring) + " Mbit/s"' || true)"
+  ((turn != 0)) || sleep 35
   e2e/mesh.sh status | sed 's/^/overlay path to /'
 }
 

@@ -70,7 +70,7 @@ jobs:
           persist-credentials: false
       - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: e2e/mesh.sh prepare wg
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -142,7 +142,7 @@ jobs:
           node-version-file: .node-version
       - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: e2e/mesh.sh prepare source
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
@@ -259,7 +259,7 @@ jobs:
           cache: npm
       - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 8
+        timeout-minutes: 10
         run: |
           e2e/mesh.sh prepare "$MESH_ROLE"
           echo "MESH_SELF_IP=$(e2e/mesh.sh ip "$MESH_ROLE")" >>"$GITHUB_ENV"
