@@ -139,7 +139,9 @@ prepare() {
   sudo ip link set "$MESH_IFACE" mtu "$MESH_MTU" up
   nohup python3 -m http.server "$SHARE_PORT" --bind "$ip" --directory "$MESH_DIR/share" \
     >"$MESH_DIR/share.log" 2>&1 &
-  log "joined the tailnet as $role"
+  # Such a NAT is what makes Tailscale relay: worth knowing when a runner's connections are slow.
+  log "joined the tailnet as $role (its NAT picks a port per destination: $(timeout 10 sudo tailscale netcheck --format json 2>/dev/null |
+    jq -r .MappingVariesByDestIP || echo "not known"))"
 }
 
 # Prints a peer's address in the tailnet, or nothing while it isn't there.

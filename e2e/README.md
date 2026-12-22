@@ -519,6 +519,7 @@ sequenceDiagram
 - **"login failed" in `mesh.sh prepare`** comes with what Tailscale answered. "Unauthorized" means that the tailnet didn't accept the job's identity: its page of the credential, under Trust credentials in Tailscale's admin console, says why.
 - **"the … runner never showed up" or "no connectivity to …" in `mesh.sh join`** means that the other runner didn't join the tailnet within ten minutes, or joined and didn't answer. Read that runner's job first. If it joined, check that the tailnet's access rules let `tag:ci` reach `tag:ci`.
 - **"the page was loaded again" in a job's log** (an annotation "page loaded again" in a spec's report) is not a failure: `openApp` found a request of the page load failed with `net::ERR_NETWORK_CHANGED`, or a stylesheet with no rules, and loaded the page again (see "Tests"). The line says which, and what was seen of a stylesheet that has no rules (an error, an HTTP status, or none). A spec that fails with "the page did not load whole in 3 tries" is real: the same was wrong on every try, so look at what it lists.
+- **"relayed" next to a peer in a job's log** is no failure: a NAT didn't let the two runners connect directly. A relay carries less, about 20 Mbit/s to a runner and less when several pull at once (measured in December 2026; a broadcast is about 1.3 Mbit/s), so bear it in mind when only one runner's streams stall.
 - **Tests time out waiting for playback** while the mesh is fine: check the tracker log in the source job. Each engine should announce and get its source as a peer.
 
 ## Files
