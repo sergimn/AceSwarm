@@ -17,7 +17,7 @@
 #
 # The x86_64 suite is cut in two halves of about 25 minutes (e2e/parts.ts), so each runtime runs the whole
 # suite on two runners. All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter
-# to the mesh and the Podman legs (see "The Podman stack runner" in e2e/README.md).
+# to the Podman legs (see "The Podman stack runner" in e2e/README.md).
 #
 # The runners can't accept connections from the internet, so they first join a Tailscale network (a
 # tailnet) and reach each other through it (e2e/mesh.sh). They sign in with the identity GitHub gives

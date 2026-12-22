@@ -513,7 +513,7 @@ sequenceDiagram
 
 ## Debugging a failed run
 
-- **Each job's last step prints its logs:** the mesh (`mesh.sh status`: which peers are reached directly and which through a relay, and how much went each way), the WireGuard server, or the broadcasts (tracker, ffmpeg and engine logs).
+- **Each job's "Logs" step prints its side:** the mesh (`mesh.sh status`: which peers are reached directly and which through a relay, and how much went each way), the WireGuard server, or the broadcasts (tracker, ffmpeg and engine logs).
 - **Each stack job also uploads** `e2e-results-<role>-<attempt>` (`stack-docker-1`, `stack-docker-2`, `stack-podman-1`, `stack-podman-2` or `stack-arm64`) on failure: the Playwright report, traces, videos and `e2e-stack.log` (every service and engine). When the arm64 leg's hot standby step failed, what it left is in `playwright-report-standby/`, `test-results-standby/` and `e2e-stack-standby.log`: the tests of the step after it write over the usual ones and start the controller again.
 - **"no Tailscale identity" in `mesh.sh prepare`** means that the job got no secrets or no identity token: a pull request from a fork, or a repository without the two secrets.
 - **"login failed" in `mesh.sh prepare`** comes with what Tailscale answered. "Unauthorized" means that the tailnet didn't accept the job's identity: its page of the credential, under Trust credentials in Tailscale's admin console, says why.
