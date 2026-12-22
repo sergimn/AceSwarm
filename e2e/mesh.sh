@@ -240,12 +240,9 @@ status() {
 # a job can be (85 minutes).
 leave() {
   has_identity
-  if remove_devices; then
-    log "left the tailnet"
-  else
-    echo "::warning title=Still in the tailnet::$0 leave couldn't remove this runner: a later run tries again"
-    return 1
-  fi
+  remove_devices && return 0
+  echo "::warning title=Still in the tailnet::mesh.sh leave couldn't remove this runner: a later run tries again"
+  return 1
 }
 
 remove_devices() {
@@ -258,6 +255,9 @@ remove_devices() {
   echo "::add-mask::$token"
   if [[ -n "$own" ]]; then
     curl -sSf -m 20 --retry 2 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$own" || return 1
+    log "left the tailnet"
+  else
+    log "this runner was not in the tailnet"
   fi
   devices="$(curl -sSf -m 20 --retry 2 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
     jq -r --arg before "$(date -u -d '-2 hours' +%FT%TZ)" \

@@ -221,6 +221,7 @@ describe("mesh.sh", () => {
       const result = run(["leave"], [], [], IDENTITY);
       expect(result.status).toBe(0);
       expect(deleted()).toEqual(["own", "crashed"]);
+      expect(result.output).toContain("left the tailnet");
       // The tokens are only there for GitHub to mask them.
       expect(result.output.replaceAll(/^::add-mask::.*$/gm, "")).not.toMatch(/token|laptop|crashed/);
     });
