@@ -115,10 +115,11 @@ jobs:
           e2e/mesh.sh status || true
           e2e/vpn.sh logs
       - name: Leave the tailnet
-        # Otherwise this runner would stay there as a device that is offline.
+        # Otherwise this runner would stay there as a device that is offline. If it does, a later run removes it.
         if: always()
+        continue-on-error: true
         timeout-minutes: 2
-        run: e2e/mesh.sh leave || true
+        run: e2e/mesh.sh leave
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
@@ -183,10 +184,11 @@ jobs:
           e2e/mesh.sh status || true
           e2e/broadcast.sh logs
       - name: Leave the tailnet
-        # Otherwise this runner would stay there as a device that is offline.
+        # Otherwise this runner would stay there as a device that is offline. If it does, a later run removes it.
         if: always()
+        continue-on-error: true
         timeout-minutes: 2
-        run: e2e/mesh.sh leave || true
+        run: e2e/mesh.sh leave
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
@@ -390,10 +392,11 @@ jobs:
         timeout-minutes: 2
         run: e2e/stack.sh leftovers
       - name: Leave the tailnet
-        # Otherwise this runner would stay there as a device that is offline.
+        # Otherwise this runner would stay there as a device that is offline. If it does, a later run removes it.
         if: always()
+        continue-on-error: true
         timeout-minutes: 2
-        run: e2e/mesh.sh leave || true
+        run: e2e/mesh.sh leave
         env:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
