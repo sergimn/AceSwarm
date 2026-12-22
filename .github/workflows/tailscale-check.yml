@@ -56,17 +56,15 @@ jobs:
         with:
           persist-credentials: false
       - name: Join
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        timeout-minutes: 4
+        run: e2e/tailscale-check.sh up
         env:
-          TS_DEBUG_MTU: "1420"
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          audience: ${{ secrets.TS_AUDIENCE }}
-          tags: tag:ci
-          hostname: ${{ env.PREFIX }}-${{ matrix.role }}
-          args: --accept-routes=false --accept-dns=false
-          use-cache: "false"
-          log-mode: quiet
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUD: ${{ secrets.TS_AUDIENCE }}
       - name: Check the connections
         timeout-minutes: 9
         run: e2e/tailscale-check.sh node
+      - name: Leave
+        if: always()
+        timeout-minutes: 1
+        run: sudo tailscale logout

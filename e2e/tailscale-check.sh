@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Temporary: see .github/workflows/tailscale-check.yml. Prints no address, name or id of the tailnet.
+# shellcheck disable=SC2024
 set -euo pipefail
 ROLE="${ROLE:-}"
 ROLES=(wg source stack-docker-1 stack-docker-2 stack-podman-1 stack-podman-2 stack-arm64)
@@ -31,19 +32,42 @@ credential() {
   done
 }
 
+up() {
+  local image=docker.io/tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+  local container jwt bin start=$SECONDS
+  docker pull -q "$image" >/dev/null
+  container="$(docker create "$image")"
+  for bin in tailscale tailscaled; do
+    docker cp -q "$container:/usr/local/bin/$bin" "$RUNNER_TEMP/$bin"
+    sudo install -m 0755 "$RUNNER_TEMP/$bin" "/usr/local/bin/$bin"
+  done
+  docker rm "$container" >/dev/null
+  echo "installed after $((SECONDS - start)) s"
+  sudo TS_DEBUG_MTU=1420 nohup tailscaled --state=mem: --no-logs-no-support >"$RUNNER_TEMP/tailscaled.log" 2>&1 &
+  until sudo tailscale status --json >/dev/null 2>&1; do sleep 0.5; done
+  jwt="$(curl -sSf -G --data-urlencode "audience=$TS_AUD" -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
+  echo "::add-mask::$jwt"
+  if ! sudo tailscale up --timeout=60s --client-id="$TS_CLIENT_ID?preauthorized=true&ephemeral=true" --id-token="$jwt" \
+    --advertise-tags=tag:ci --hostname="$PREFIX-$ROLE" --accept-dns=false --accept-routes=false >"$RUNNER_TEMP/up.log" 2>&1; then
+    redact <"$RUNNER_TEMP/up.log" | head -20
+    exit 1
+  fi
+  echo "joined after $((SECONDS - start)) s"
+}
+
 peer_ip() { jq -r --arg n "$PREFIX-$1" '.Peer[]? | select(.HostName == $n and .Online) | .TailscaleIPs[0]' "$RUNNER_TEMP/status.json"; }
 
 node() {
   local self role ip i missing
-  tailscale status --json >"$RUNNER_TEMP/status.json"
+  sudo tailscale status --json >"$RUNNER_TEMP/status.json"
   echo "state: $(jq -r .BackendState "$RUNNER_TEMP/status.json"), tags: $(jq -c .Self.Tags "$RUNNER_TEMP/status.json"), health: $(jq -c .Health "$RUNNER_TEMP/status.json" | redact)"
-  self="$(tailscale ip -4)"
-  echo "NAT picks a port per destination: $(tailscale netcheck --format json 2>/dev/null | jq -r .MappingVariesByDestIP), MTU of the interface: $(cat /sys/class/net/tailscale0/mtu)"
+  self="$(sudo tailscale ip -4)"
+  echo "NAT picks a port per destination: $(sudo tailscale netcheck --format json 2>/dev/null | jq -r .MappingVariesByDestIP), MTU of the interface: $(cat /sys/class/net/tailscale0/mtu)"
   sudo apt-get -qq install -y iperf3 >/dev/null 2>&1 || { sudo apt-get -qq update >/dev/null && sudo apt-get -qq install -y iperf3 >/dev/null; }
 
   local start=$SECONDS
   while true; do
-    tailscale status --json >"$RUNNER_TEMP/status.json"
+    sudo tailscale status --json >"$RUNNER_TEMP/status.json"
     missing=()
     for role in "${ROLES[@]}"; do [[ "$role" == "$ROLE" || -n "$(peer_ip "$role")" ]] || missing+=("$role"); done
     ((${#missing[@]})) || break
@@ -71,7 +95,7 @@ node() {
     [[ "$role" != "$ROLE" ]] || continue
     ip="${ts[$role]}"
     local out way big over
-    out="$(tailscale ping --c 8 "$ip" 2>&1 | grep pong | tail -1 || true)"
+    out="$(sudo tailscale ping --c 8 "$ip" 2>&1 | grep pong | tail -1 || true)"
     if [[ -z "$out" ]]; then way="NO ANSWER"; elif [[ "$out" == *DERP* ]]; then way=relayed; else way=direct; fi
     big="$(yes_no ping -M "do" -s 1392 -c 3 -W 2 "$ip")"
     over="$(yes_no ping -M "do" -s 1342 -c 3 -W 2 "${mesh[$role]}")"
