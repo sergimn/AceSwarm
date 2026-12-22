@@ -119,7 +119,7 @@ describe("the stack jobs of the E2E workflow", () => {
     expect(profiles).toContain('for client in "${clients[@]}"');
   });
 
-  it("are named after their label, which mesh.sh has in its table", () => {
+  it("are named after their label", () => {
     expect(WORKFLOW).toContain("name: AceSwarm with real engines${{ matrix.label }}");
   });
 
@@ -160,6 +160,7 @@ describe("the jobs that make up the mesh", () => {
 
   it("can sign in to the tailnet, and give only the step that does so the two secrets", () => {
     expect(jobs).toHaveLength(3);
+    expect(WORKFLOW.slice(0, WORKFLOW.indexOf("\njobs:\n"))).not.toContain("secrets.");
     for (const job of jobs) {
       expect(job).toMatch(/^ {6}id-token: write$/m);
       const signIn = job.split(/^ {6}- /m).filter((step) => step.includes("secrets."));

@@ -24,12 +24,24 @@ describe("mesh.sh", () => {
   beforeEach(() => {
     directory = mkdtempSync(join(tmpdir(), "mesh-"));
     mkdirSync(join(directory, "bin"));
-    // Stand-ins for what needs a real runner: the tailnet, the interface and the other runners.
+    // Stand-ins for what needs a real runner: the tailnet, the interface and the other runners. From its
+    // second look on, `tailscale status` shows the devices of later.json, if a test wrote one.
     const programs = {
-      sudo: 'exec "$@"',
-      tailscale: `cat "${directory}/status.json"`,
-      bridge: `echo "$*" >>"${directory}/bridge.log"`,
-      ping: `grep -qxF "\${!#}" "${directory}/answering"`,
+      sudo: 'exec env "$@"',
+      tailscale: `case "$1" in
+        status) cat status.json; [[ ! -e later.json ]] || mv later.json status.json ;;
+        ip) echo 100.64.0.7 ;;
+        netcheck) echo '{"MappingVariesByDestIP": true}' ;;
+        up | logout) echo "$TAILSCALE_SAYS"; [[ -z "$TAILSCALE_SAYS" ]] ;;
+      esac`,
+      ip: 'echo "$*" >>ip.log',
+      bridge: 'echo "$*" >>bridge.log',
+      ping: 'grep -qxF "${!#}" answering',
+      curl: `echo '{"value": "the-token"}'`,
+      docker: "",
+      install: "",
+      tailscaled: "",
+      python3: "",
     };
     for (const [name, script] of Object.entries(programs)) {
       const file = join(directory, "bin", name);
@@ -42,32 +54,35 @@ describe("mesh.sh", () => {
     rmSync(directory, { recursive: true, force: true });
   });
 
-  function run(args: string[], devices: Record<string, unknown>[], answering: string[]) {
+  function writeDevices(file: string, devices: Record<string, unknown>[]): void {
     const peers = Object.fromEntries(devices.map((peer, index) => [`key${String(index)}`, peer]));
-    writeFileSync(join(directory, "status.json"), JSON.stringify({ Peer: peers }));
+    writeFileSync(join(directory, file), JSON.stringify({ Peer: peers }));
+  }
+
+  function run(args: string[], devices: Record<string, unknown>[], answering: string[], env = {}) {
+    writeDevices("status.json", devices);
     writeFileSync(join(directory, "answering"), answering.map((ip) => `${ip}\n`).join(""));
     const result = spawnSync("bash", [MESH_SH, ...args], {
       encoding: "utf8",
+      cwd: directory,
       env: {
         PATH: `${join(directory, "bin")}:${process.env["PATH"] ?? ""}`,
         MESH_DIR: directory,
         GITHUB_RUN_ID: "77",
         GITHUB_RUN_ATTEMPT: "2",
-        // Looks for its peers once, and pings each one once or twice.
+        MESH_TRIES: "1",
+        // Looks for its peers once, and pings each one once.
         MESH_WAIT_SECONDS: "0",
         MESH_HANDSHAKE_SECONDS: "-1",
+        ...env,
       },
     });
     return { status: result.status, output: `${result.stdout}${result.stderr}` };
   }
 
-  /** The tailnet addresses that the VXLAN sends to. */
-  function added(): string[] {
-    const log = readFileSync(join(directory, "bridge.log"), "utf8");
-    return log
-      .matchAll(/dst (\S+)/g)
-      .map((match) => match[1]!)
-      .toArray();
+  /** What the VXLAN was told, line by line: which hardware address is behind which address of the tailnet. */
+  function entries(): string[] {
+    return readFileSync(join(directory, "bridge.log"), "utf8").trim().split("\n");
   }
 
   const WG = device("aceswarm-e2e-77-2-wg", "100.64.0.1");
@@ -77,7 +92,13 @@ describe("mesh.sh", () => {
     const others = [device("aceswarm-e2e-77-1-wg", "100.64.0.8"), device("laptop", "100.64.0.9")];
     const result = run(["join", "stack-docker-1", "wg", "source"], [...others, WG, SOURCE], ["192.0.2.1", "192.0.2.2"]);
     expect(result.status).toBe(0);
-    expect(added()).toEqual(["100.64.0.1", "100.64.0.2"]);
+    // Each peer's own hardware address, and the one that stands for everybody.
+    expect(entries()).toEqual([
+      "fdb append 02:00:c0:00:02:01 dev e2e-mesh dst 100.64.0.1",
+      "fdb append 00:00:00:00:00:00 dev e2e-mesh dst 100.64.0.1",
+      "fdb append 02:00:c0:00:02:02 dev e2e-mesh dst 100.64.0.2",
+      "fdb append 00:00:00:00:00:00 dev e2e-mesh dst 100.64.0.2",
+    ]);
     expect(readFileSync(join(directory, "joined"), "utf8")).toBe("wg\nsource\n");
     expect(result.output).toContain("wg: relayed, 5 MB received, 0 MB sent");
     expect(result.output).not.toMatch(/100\.64\.|fd7a:|laptop/);
@@ -92,6 +113,15 @@ describe("mesh.sh", () => {
     expect(silent.output).toContain("no connectivity to source (192.0.2.2)");
   });
 
+  it("waits for a runner that shows up later", () => {
+    writeDevices("later.json", [WG, SOURCE]);
+    const result = run(["join", "stack-docker-1", "wg", "source"], [SOURCE], ["192.0.2.1", "192.0.2.2"], {
+      MESH_WAIT_SECONDS: "60",
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(join(directory, "joined"), "utf8")).toBe("source\nwg\n");
+  });
+
   it("leaves out an optional runner that is not there or doesn't answer", () => {
     const silent = device("aceswarm-e2e-77-2-stack-docker-2", "100.64.0.6");
     const offline = device("aceswarm-e2e-77-2-stack-arm64", "100.64.0.5", false);
@@ -104,7 +134,38 @@ describe("mesh.sh", () => {
     expect(readFileSync(join(directory, "joined"), "utf8")).toBe("source\n");
     expect(result.output).toContain("the stack-docker-1 runner never showed up");
     expect(result.output).toContain("leaving out stack-docker-2");
+    // The one that doesn't answer is taken out again, so it can't join later unnoticed.
+    expect(entries().slice(-2)).toEqual([
+      "fdb del 02:00:c0:00:02:06 dev e2e-mesh dst 100.64.0.6",
+      "fdb del 00:00:00:00:00:00 dev e2e-mesh dst 100.64.0.6",
+    ]);
     expect(result.output).toContain("the stack-arm64 runner never showed up");
+  });
+
+  const IDENTITY = {
+    TS_CLIENT_ID: "client",
+    TS_AUDIENCE: "audience",
+    ACTIONS_ID_TOKEN_REQUEST_URL: "https://token.invalid",
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: "request",
+    TAILSCALE_SAYS: "",
+  };
+
+  it("sets up an interface that answers nobody until `join` adds them", () => {
+    const result = run(["prepare", "source"], [], [], IDENTITY);
+    expect(result.status).toBe(0);
+    expect(result.output).toContain("joined the tailnet as source (its NAT picks a port per destination: true)");
+    const interfaceLog = readFileSync(join(directory, "ip.log"), "utf8");
+    expect(interfaceLog).toMatch(/^link add e2e-mesh address 02:00:c0:00:02:02 type vxlan .* nolearning$/m);
+    expect(interfaceLog).toContain("address add 192.0.2.2/24 dev e2e-mesh");
+  });
+
+  it.each(["prepare", "leave"])("takes what names the tailnet out of what Tailscale says to %s", (command) => {
+    const says =
+      "sorry owner@example.com, see https://login.tailscale.com/a/123 (laptop.tail1234.ts.net, 100.64.0.9, fd7a:115c:a1e0::9)";
+    const result = run([command, "wg"], [], [], { ...IDENTITY, TAILSCALE_SAYS: says });
+    expect(result.status).toBe(1);
+    expect(result.output).toContain("sorry <account>, see <link> (<name>, <address>, <address>)");
+    expect(result.output).not.toMatch(/owner|login\.tailscale|laptop|100\.64\.|fd7a:/);
   });
 
   it("says why it can't join the tailnet without an identity", () => {

@@ -66,14 +66,28 @@ mesh_ip() {
   esac
 }
 
+# A role's hardware address on the mesh, which comes from its mesh address. The one that Linux would pick by
+# itself comes from the machine's ID, which is the same on every runner of an image, and two runners with
+# the same one don't hear each other.
+mesh_mac() {
+  local ip octets
+  ip="$(mesh_ip "$1")"
+  IFS=. read -ra octets <<<"$ip"
+  printf '02:00:%02x:%02x:%02x:%02x' "${octets[@]}"
+}
+
 # This run attempt's name for a role's runner in the tailnet, which other runs and attempts use too.
 node_name() {
   echo "aceswarm-e2e-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-$1"
 }
 
-# Takes addresses, names and links of the tailnet out of what Tailscale says.
+# Takes accounts, addresses, names and links of the tailnet out of what Tailscale says.
 redact() {
-  sed -E 's#https?://[^ "]*#<link>#g; s/\b100\.[0-9]+\.[0-9]+\.[0-9]+/<address>/g; s/\bfd7a:[0-9a-f:]+/<address>/g; s/[A-Za-z0-9.-]+\.ts\.net/<name>/g'
+  sed -E 's#https?://[^ "]*#<link>#g
+    s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<account>/g
+    s/\b100\.[0-9]+\.[0-9]+\.[0-9]+/<address>/g
+    s/\bfd7a:[0-9a-f:]+/<address>/g
+    s/[A-Za-z0-9.-]+\.ts\.net/<name>/g'
 }
 
 # Runs a command up to MESH_TRIES times.
@@ -106,9 +120,8 @@ login() {
 }
 
 prepare() {
-  local role="$1" ip octets
+  local role="$1" ip
   ip="$(mesh_ip "$role")"
-  IFS=. read -ra octets <<<"$ip"
   if [[ -z "${TS_CLIENT_ID:-}" || -z "${TS_AUDIENCE:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
     log "no Tailscale identity: GitHub gives none to pull requests from forks, so run those from a branch here"
     return 1
@@ -131,10 +144,10 @@ prepare() {
   # The address exists from the start, so services can bind to it and announce it before the peers
   # are known.
   sudo ip link del "$MESH_IFACE" 2>/dev/null || true
-  # The hardware address comes from the mesh address: the one that Linux would pick by itself comes from the
-  # machine's ID, which is the same on every runner of an image, and then they don't hear each other.
-  sudo ip link add "$MESH_IFACE" address "$(printf '02:00:%02x:%02x:%02x:%02x' "${octets[@]}")" \
-    type vxlan id 1 local "$(sudo tailscale ip -4)" dstport "$MESH_PORT"
+  # Without learning, this runner answers only the peers that `join` took in. With it, a stack that comes
+  # after the others gave up on it would still join, and lose its VPN and broadcasts when they finish.
+  sudo ip link add "$MESH_IFACE" address "$(mesh_mac "$role")" \
+    type vxlan id 1 local "$(sudo tailscale ip -4)" dstport "$MESH_PORT" nolearning
   sudo ip address add "$ip/24" dev "$MESH_IFACE"
   sudo ip link set "$MESH_IFACE" mtu "$MESH_MTU" up
   nohup python3 -m http.server "$SHARE_PORT" --bind "$ip" --directory "$MESH_DIR/share" \
@@ -144,66 +157,71 @@ prepare() {
     jq -r .MappingVariesByDestIP || echo "not known"))"
 }
 
-# Prints a peer's address in the tailnet, or nothing while it isn't there.
-tailnet_address() {
-  sudo tailscale status --json |
-    jq -r --arg name "$(node_name "$1")" '.Peer[]? | select(.HostName == $name and .Online) | .TailscaleIPs[0]'
-}
-
-# Waits until the peer answers pings through the mesh; returns 1 if it never does.
-await_peer() {
-  local peer="$1" ip start=$SECONDS
-  ip="$(mesh_ip "$peer")"
-  until ping -c 1 -W 1 "$ip" >/dev/null 2>&1; do
-    if ((SECONDS - start > ${MESH_HANDSHAKE_SECONDS:-180})); then
-      log "no connectivity to $peer ($ip)"
-      return 1
-    fi
+# Starts or stops sending to a peer: its own traffic, and the broadcasts (ARP) that go to every peer.
+connect() { # append|del PEER ADDRESS
+  local mac
+  for mac in "$(mesh_mac "$2")" 00:00:00:00:00:00; do
+    sudo bridge fdb "$1" "$mac" dev "$MESH_IFACE" dst "$3"
   done
-  log "$peer answers at $ip after $((SECONDS - start)) s"
-  echo "$peer" >>"$MESH_DIR/joined"
 }
 
 join() {
   shift # its own role, which prepare used
-  local peer address pending=("$@") deadline=$((SECONDS + ${MESH_WAIT_SECONDS:-600}))
+  local pending=("$@") still peer name devices failed=0 deadline=$((SECONDS + ${MESH_WAIT_SECONDS:-600}))
+  local -A address=() since=()
   : >"$MESH_DIR/joined"
-  # Each peer goes in as soon as it shows up, so an optional one that is late or never comes holds
-  # nobody up.
-  while true; do
-    local still=()
+  # Every look goes over all the peers and waits for none of them. A peer answers only once it has added this
+  # runner too, so runners that waited for one peer at a time could wait for each other in a circle, and an
+  # optional peer that is late or never comes would hold the others up.
+  while ((${#pending[@]} > 0 && failed == 0)); do
+    devices="$(sudo tailscale status --json)" || log "Tailscale didn't say who is there"
+    still=()
     for peer in "${pending[@]}"; do
-      address="$(tailnet_address "${peer%\?}")"
-      if [[ -z "$address" ]]; then
+      name="${peer%\?}"
+      if [[ -z "${address[$name]:-}" ]]; then
+        address[$name]="$(jq -r --arg name "$(node_name "$name")" \
+          '[.Peer[]? | select(.HostName == $name and .Online)][0].TailscaleIPs[0] // empty' <<<"$devices")"
+        if [[ -n "${address[$name]}" ]]; then
+          connect append "$name" "${address[$name]}"
+          since[$name]=$SECONDS
+        fi
+      fi
+      if [[ -z "${address[$name]}" ]]; then
+        if ((SECONDS < deadline)); then
+          still+=("$peer")
+          continue
+        fi
+        log "the $name runner never showed up"
+      elif ping -c 1 -W 1 "$(mesh_ip "$name")" >/dev/null 2>&1; then
+        log "$name answers at $(mesh_ip "$name") after $((SECONDS - since[$name])) s"
+        echo "$name" >>"$MESH_DIR/joined"
+        continue
+      elif ((SECONDS - since[$name] <= ${MESH_HANDSHAKE_SECONDS:-180})); then
         still+=("$peer")
         continue
+      else
+        log "no connectivity to $name ($(mesh_ip "$name"))"
+        connect del "$name" "${address[$name]}"
       fi
-      # Broadcasts (ARP) go to every peer listed here, and the VXLAN learns the rest from the answers.
-      sudo bridge fdb append 00:00:00:00:00:00 dev "$MESH_IFACE" dst "$address"
-      if ! await_peer "${peer%\?}"; then
-        [[ "$peer" == *\? ]] || return 1
-        log "leaving out ${peer%\?}"
-      fi
+      if [[ "$peer" == *\? ]]; then log "leaving out $name"; else failed=1; fi
     done
     pending=("${still[@]}")
-    ((${#pending[@]} > 0 && SECONDS < deadline)) || break
-    sleep 3
+    ((${#pending[@]} == 0)) || sleep 1
   done
-  local missing=0
-  for peer in "${pending[@]}"; do
-    log "the ${peer%\?} runner never showed up"
-    [[ "$peer" == *\? ]] || missing=1
-  done
-  status
-  return "$missing"
+  status || true
+  return "$failed"
 }
 
 # How the runner reaches each peer, for the logs.
 status() {
-  local role
+  local role devices
+  devices="$(sudo tailscale status --json)"
   while read -r role; do
-    sudo tailscale status --json | jq -r --arg role "$role" --arg name "$(node_name "$role")" \
-      '[.Peer[]? | select(.HostName == $name)][0] // empty | "\($role): \(if .CurAddr != "" then "direct" else "relayed" end), \(.RxBytes / 1e6 | floor) MB received, \(.TxBytes / 1e6 | floor) MB sent"'
+    jq -r --arg role "$role" --arg name "$(node_name "$role")" '
+      [.Peer[]? | select(.HostName == $name)][0]
+      | if . == null then "\($role): has left"
+        else "\($role): \(if .CurAddr != "" then "direct" else "relayed" end), \(.RxBytes / 1e6 | floor) MB received, \(.TxBytes / 1e6 | floor) MB sent"
+        end' <<<"$devices"
   done <"$MESH_DIR/joined"
 }
 

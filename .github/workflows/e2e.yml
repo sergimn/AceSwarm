@@ -78,7 +78,7 @@ jobs:
       - name: Reach the other runners
         # A stack runner that is late or never starts must not take the others' VPN down with
         # it. One that fails before joining cancels the run from its own job.
-        # Usually seconds; up to 10 minutes per peer for a runner that starts late.
+        # Usually seconds; up to 10 minutes for runners that start late, and 3 more for one that doesn't answer.
         timeout-minutes: 20
         run: |
           read -ra stacks <<<"$STACK_ROLES"
@@ -148,7 +148,7 @@ jobs:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
       - name: Reach the other runners
-        # Usually seconds; up to 10 minutes per peer for a runner that starts late.
+        # Usually seconds; up to 10 minutes for runners that start late, and 3 more for one that doesn't answer.
         timeout-minutes: 20
         run: |
           read -ra stacks <<<"$STACK_ROLES"
@@ -267,7 +267,7 @@ jobs:
           TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
           TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
       - name: Reach the other runners
-        # Usually seconds; up to 10 minutes per peer for a runner that starts late.
+        # Usually seconds; up to 10 minutes for runners that start late, and 3 more for one that doesn't answer.
         timeout-minutes: 20
         run: e2e/mesh.sh join "$MESH_ROLE" wg source
       - name: Cancel the run if this runner couldn't join the mesh
