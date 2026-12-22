@@ -1,23 +1,19 @@
 #!/usr/bin/env bash
-# Joins the GitHub-hosted runners of one workflow run into a private WireGuard network (the
-# "mesh"), so the end-to-end test jobs can reach each other. See e2e/README.md for diagrams.
+# Joins the GitHub-hosted runners of one workflow run into a private network (the "mesh"), so the
+# end-to-end test jobs can reach each other. See e2e/README.md for diagrams.
 #
-# Runners can't accept connections from the internet: they sit behind a NAT that only lets packets
-# in from an address the runner has sent to. That NAT usually keeps one public port per local port
-# whatever the destination (prepare fails when STUN shows it doesn't), so each runner learns its public UDP address with STUN, publishes it with its
-# WireGuard public key as a workflow artifact, and configures the others as peers. Both sides then
-# send WireGuard handshakes, and each side's first packets open its own NAT for the other side.
+# Runners can't accept connections from the internet, so Tailscale connects them: directly where their
+# NATs allow it, through Tailscale's relays where they don't. On top of it goes a VXLAN with fixed
+# addresses (192.0.2.0/24), because AceSwarm's gateway takes Tailscale's own (100.64.0.0/10) for private
+# ones, and engines can't reach those.
 #
-#   mesh.sh prepare ROLE           keys, mesh address, STUN; writes $MESH_DIR/publish/ROLE.json
-#                                  (the workflow uploads it as the artifact ${MESH_ARTIFACT_PREFIX}ROLE).
-#                                  Fails if the STUN servers saw different public addresses.
-#   mesh.sh join ROLE PEER...      downloads the peers' artifacts and waits until they answer. A
-#                                  download that fails right after the upload is tried again for up
-#                                  to a minute. A PEER written as NAME? is optional: it is added as
-#                                  soon as its artifact shows up (for up to 10 minutes), and left
-#                                  out if it never does or never answers. Stops waiting for any
-#                                  peer whose job ended without publishing its address (fails for a
-#                                  required one, leaves an optional one out).
+#   mesh.sh prepare ROLE           installs Tailscale, joins the tailnet and sets up the mesh address
+#   mesh.sh join ROLE PEER...      waits until the peers are in the tailnet and answer on the mesh. A
+#                                  PEER written as NAME? is optional: it is added as soon as it shows
+#                                  up (for up to 10 minutes), and left out if it never does or never
+#                                  answers.
+#   mesh.sh leave                  removes this runner from the tailnet, and any that an earlier run left
+#   mesh.sh status                 prints how this runner reaches each peer (directly or relayed)
 #   mesh.sh ip ROLE                prints a role's mesh address
 #   mesh.sh share FILE [NAME]      serves FILE to the other runners at http://<mesh ip>:18999/NAME
 #   mesh.sh wait-file ROLE NAME    waits until ROLE serves NAME (or stops answering) and prints it
@@ -30,41 +26,28 @@
 # and the tests, each running one half of the suite on Docker), stack-podman-1 and stack-podman-2 (the same
 # on rootless Podman) and stack-arm64 (the same on Docker on an arm64 runner). The stacks share the
 # other two.
-# Needs sudo, wireguard-tools, jq, node (for stun.ts) and gh with GH_TOKEN (actions: read).
+#
+# `prepare` and `leave` need sudo, jq, TS_CLIENT_ID and TS_AUDIENCE (the tailnet's federated identity for
+# this repository, which may add and remove devices) and a job with `id-token: write`; `prepare` also needs
+# docker. This repository's logs are public, so nothing here
+# prints an address or a name of the tailnet.
 set -euo pipefail
 
 MESH_DIR="${MESH_DIR:-${RUNNER_TEMP:-/tmp}/mesh}"
-MESH_PORT="${MESH_PORT:-51000}"
-MESH_ARTIFACT_PREFIX="${MESH_ARTIFACT_PREFIX:-mesh-}"
-# `prepare` tries installing wireguard-tools and STUN this many times. An install try gets
-# MESH_APT_SECONDS, a STUN try 20 s; both usually take a few seconds.
+# `prepare` tries fetching Tailscale and joining the tailnet this many times. Both usually take seconds.
 MESH_TRIES="${MESH_TRIES:-3}"
-MESH_APT_SECONDS="${MESH_APT_SECONDS:-60}"
-MESH_IFACE=wg-mesh
-MESH_KEY=/etc/wireguard/wg-mesh.key
-# Leaves room for a WireGuard tunnel inside the mesh: each layer adds up to 80 bytes.
-MESH_MTU=1380
+MESH_TAG=tag:ci
+MESH_IFACE=e2e-mesh
+MESH_PORT=51000
+# Tailscale's interface has an MTU of 1280 unless told otherwise. The WireGuard server's clients need
+# 1280 inside their own tunnel (AceSwarm takes no less), which adds 60 bytes, and the VXLAN adds 50.
+# The runners' network carries 1500, of which Tailscale's own WireGuard takes up to 80.
+TAILSCALE_MTU=1420
+MESH_MTU=1370
 SHARE_PORT=18999
 here="$(cd "$(dirname "$0")" && pwd)"
 
 log() { printf '[mesh %s] %s\n' "$(date +%T)" "$*" >&2; }
-
-# The job names in .github/workflows/e2e.yml, to tell when a peer's job has ended.
-job_name() {
-  case "$1" in
-    wg) echo "WireGuard server" ;;
-    source) echo "Dummy Acestream broadcast" ;;
-    stack-docker-1) echo "AceSwarm with real engines (Docker, part 1)" ;;
-    stack-docker-2) echo "AceSwarm with real engines (Docker, part 2)" ;;
-    stack-podman-1) echo "AceSwarm with real engines (Podman, part 1)" ;;
-    stack-podman-2) echo "AceSwarm with real engines (Podman, part 2)" ;;
-    stack-arm64) echo "AceSwarm with real engines (arm64)" ;;
-    *)
-      log "unknown role $1"
-      exit 2
-      ;;
-  esac
-}
 
 # TEST-NET-1 addresses: nothing on the runners uses them, and the gateway counts them as internet
 # peers (it skips private ranges like 192.168.0.0/16 in its peer statistics).
@@ -84,269 +67,206 @@ mesh_ip() {
   esac
 }
 
-# Installs wireguard-tools if it's missing. apt usually takes a few seconds on a runner, but a
-# package mirror that stops answering can hold it forever (once for a whole one-hour job), so each
-# try has a time limit. timeout runs under sudo so that it can stop apt's own child processes too.
-install_wireguard_tools() {
-  command -v wg >/dev/null && return 0
+# A role's hardware address on the mesh, which comes from its mesh address. The one that Linux would pick by
+# itself comes from the machine's ID, which is the same on every runner of an image, and two runners with
+# the same one don't hear each other.
+mesh_mac() {
+  local ip octets
+  ip="$(mesh_ip "$1")"
+  IFS=. read -ra octets <<<"$ip"
+  printf '02:00:%02x:%02x:%02x:%02x' "${octets[@]}"
+}
+
+# This run attempt's name for a role's runner in the tailnet, which other runs and attempts use too.
+node_name() {
+  echo "aceswarm-e2e-${GITHUB_RUN_ID:-0}-${GITHUB_RUN_ATTEMPT:-1}-$1"
+}
+
+# Takes accounts, addresses, names and links of the tailnet out of what Tailscale says.
+redact() {
+  sed -E 's#https?://[^ "]*#<link>#g
+    s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<account>/g
+    s/\b100\.[0-9]+\.[0-9]+\.[0-9]+/<address>/g
+    s/\bfd7a:[0-9a-f:]+/<address>/g
+    s/[A-Za-z0-9.-]+\.ts\.net/<name>/g'
+}
+
+# Runs a command up to MESH_TRIES times.
+retry() {
   local try
   for try in $(seq 1 "$MESH_TRIES"); do
-    if sudo timeout -k 5 "$MESH_APT_SECONDS" env DEBIAN_FRONTEND=noninteractive sh -c \
-      'apt-get -qq -o DPkg::Lock::Timeout=20 -o Acquire::http::Timeout=15 update &&
-       apt-get -qq -o DPkg::Lock::Timeout=20 -o Acquire::http::Timeout=15 install -y wireguard-tools >/dev/null'; then
-      return 0
-    fi
-    log "installing wireguard-tools failed or took over $MESH_APT_SECONDS s (try $try of $MESH_TRIES)"
-    # A try stopped while dpkg was unpacking leaves it half done, which would fail the next one.
-    sudo timeout -k 5 60 dpkg --configure -a || true
-    # A try stopped after wg was unpacked (in a slow trigger, say) still did the job.
-    command -v wg >/dev/null && return 0
+    "$@" && return 0
+    log "$1 failed (try $try of $MESH_TRIES)"
     sleep 2
   done
-  log "could not install wireguard-tools"
   return 1
 }
 
-# Stops the STUN client and waits until its UDP port is free again.
-stop_stun() {
-  local pid
-  pid="$(cat "$MESH_DIR/stun.pid" 2>/dev/null)" || return 0
-  kill "$pid" 2>/dev/null || true
-  for _ in $(seq 1 50); do
-    kill -0 "$pid" 2>/dev/null || break
-    sleep 0.1
-  done
-  kill -9 "$pid" 2>/dev/null || true
-  rm -f "$MESH_DIR/stun.pid"
+install_tailscale() {
+  timeout -k 5 90 docker build -q --output "type=local,dest=$MESH_DIR/bin" "$here/tailscale" >/dev/null &&
+    sudo install -m 0755 "$MESH_DIR/bin/tailscale" "$MESH_DIR/bin/tailscaled" /usr/local/bin/
 }
 
-# Learns this runner's public UDP address. The client keeps running in the background and refreshes
-# the NAT mapping every 10 s until `join` hands the port to WireGuard.
-start_stun() {
-  local try pid
-  for try in $(seq 1 "$MESH_TRIES"); do
-    rm -f "$MESH_DIR/stun.json"
-    nohup node "$here/stun.ts" --port "$MESH_PORT" --out "$MESH_DIR/stun.json" --keepalive 10 \
-      >"$MESH_DIR/stun.log" 2>&1 &
-    pid=$!
-    echo "$pid" >"$MESH_DIR/stun.pid"
-    # Up to 20 s. The client gives up by itself after about 12 s without an answer.
-    for _ in $(seq 1 40); do
-      [[ -s "$MESH_DIR/stun.json" ]] && return 0
-      kill -0 "$pid" 2>/dev/null || break
-      sleep 0.5
-    done
-    [[ -s "$MESH_DIR/stun.json" ]] && return 0
-    stop_stun
-    cat "$MESH_DIR/stun.log" >&2
-    log "STUN failed (try $try of $MESH_TRIES)"
-    sleep 2
-  done
-  log "STUN failed: no public UDP address"
+has_identity() {
+  [[ -z "${TS_CLIENT_ID:-}" || -z "${TS_AUDIENCE:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]] || return 0
+  log "no Tailscale identity: GitHub gives none to pull requests from forks, so run those from a branch here"
   return 1
+}
+
+# Prints the identity token that GitHub gives this job.
+identity_token() {
+  curl -sSf -m 20 --retry 2 -G --data-urlencode "audience=$TS_AUDIENCE" \
+    -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value
+}
+
+# Joins the tailnet as a regular device, which stays there until `leave` removes it. An ephemeral one would
+# go by itself, but Tailscale's plans allow those only so many minutes a month.
+login() {
+  local role="$1" token
+  token="$(identity_token)" || return 1
+  echo "::add-mask::$token"
+  # Nothing of the tailnet's own set-up may reach the runner: no DNS, no routes to other networks.
+  sudo tailscale up --timeout=60s --client-id="$TS_CLIENT_ID?ephemeral=false&preauthorized=true" --id-token="$token" \
+    --advertise-tags="$MESH_TAG" --hostname="$(node_name "$role")" --accept-dns=false --accept-routes=false \
+    2>&1 | redact >&2
 }
 
 prepare() {
-  local role="$1"
-  mkdir -p "$MESH_DIR/publish" "$MESH_DIR/peers" "$MESH_DIR/share"
-  install_wireguard_tools
-  sudo timeout 30 modprobe wireguard
-  # The private key lives in /etc/wireguard: on Ubuntu 26.04, AppArmor's profile for wg lets it
-  # read files there only. Otherwise wg only gets pipes here.
-  sudo install -d -m 0700 /etc/wireguard
-  wg genkey | sudo sh -c "umask 077 && cat >$MESH_KEY"
-  local public
-  public="$(sudo cat "$MESH_KEY" | wg pubkey)"
-  echo "$public" >"$MESH_DIR/public.key"
-  start_stun
+  local role="$1" ip
+  ip="$(mesh_ip "$role")"
+  has_identity
+  mkdir -p "$MESH_DIR/share"
+  retry install_tailscale
+  # Under sudo: `sudo -E` keeps no environment on Ubuntu 26.04. Its log names the tailnet, so it stays here.
+  # It keeps its state on disk, because with `--state=mem:` the device would be an ephemeral one.
+  # shellcheck disable=SC2024
+  sudo TS_DEBUG_MTU="$TAILSCALE_MTU" nohup tailscaled >"$MESH_DIR/tailscaled.log" 2>&1 &
+  local deadline=$((SECONDS + 30))
+  until sudo tailscale status --json >/dev/null 2>&1; do
+    ((SECONDS < deadline)) || {
+      log "tailscaled did not start"
+      return 1
+    }
+    sleep 0.5
+  done
+  retry login "$role"
 
   # The address exists from the start, so services can bind to it and announce it before the peers
-  # are known. WireGuard gets the STUN port in `join`.
+  # are known.
   sudo ip link del "$MESH_IFACE" 2>/dev/null || true
-  sudo ip link add "$MESH_IFACE" type wireguard
-  sudo wg set "$MESH_IFACE" private-key "$MESH_KEY"
-  sudo ip address add "$(mesh_ip "$role")/24" dev "$MESH_IFACE"
+  # Without learning, this runner answers only the peers that `join` took in. With it, a stack that comes
+  # after the others gave up on it would still join, and lose its VPN and broadcasts when they finish.
+  sudo ip link add "$MESH_IFACE" address "$(mesh_mac "$role")" \
+    type vxlan id 1 local "$(sudo tailscale ip -4)" dstport "$MESH_PORT" nolearning
+  sudo ip address add "$ip/24" dev "$MESH_IFACE"
   sudo ip link set "$MESH_IFACE" mtu "$MESH_MTU" up
-  nohup python3 -m http.server "$SHARE_PORT" --bind "$(mesh_ip "$role")" --directory "$MESH_DIR/share" \
+  nohup python3 -m http.server "$SHARE_PORT" --bind "$ip" --directory "$MESH_DIR/share" \
     >"$MESH_DIR/share.log" 2>&1 &
-
-  log "public UDP address: $(cat "$MESH_DIR/stun.json")"
-  # The others reach this runner at the address STUN saw. If the servers saw different ones, the
-  # NAT picks a port per destination and hole punching can't work, so fail before publishing anything
-  # (the workflow then cancels the run).
-  if [[ "$(jq -r .endpointIndependent "$MESH_DIR/stun.json")" != true ]]; then
-    log "STUN servers saw different public addresses, so hole punching can't work"
-    return 1
-  fi
-  jq -n --arg role "$role" --arg ip "$(mesh_ip "$role")" --arg key "$(cat "$MESH_DIR/public.key")" \
-    --slurpfile stun "$MESH_DIR/stun.json" \
-    '{role: $role, meshIp: $ip, publicKey: $key, endpoint: "\($stun[0].ip):\($stun[0].port)", stun: $stun[0]}' \
-    >"$MESH_DIR/publish/$role.json"
+  # Such a NAT is what makes Tailscale relay: worth knowing when a runner's connections are slow.
+  log "joined the tailnet as $role (its NAT picks a port per destination: $(timeout 10 sudo tailscale netcheck --format json 2>/dev/null |
+    jq -r .MappingVariesByDestIP || echo "not known"))"
 }
 
-# Prints the names of the artifacts that this run has so far, one per line, or nothing if the API
-# doesn't answer. Each call is one of the 1000 requests an hour that all the jobs of the repository
-# share, and the runners ask every few seconds, so ask once for all the peers, not once for each.
-artifact_names() {
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
-    --jq '.artifacts[].name' 2>/dev/null || true
-}
-
-has_artifact() {
-  artifact_names | grep -x "${MESH_ARTIFACT_PREFIX}$1" >/dev/null
-}
-
-# Prints the status of a peer's job in this run attempt (queued, in_progress, completed...), or
-# nothing if the API doesn't answer or has no job by that name.
-job_status() {
-  gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-    2>/dev/null | jq -r --arg name "$(job_name "$1")" '.jobs[] | select(.name == $name) | .status' 2>/dev/null |
-    head -1 || true
-}
-
-# Whether the peer's job has ended without publishing its address, so it never will. The artifact
-# list is checked once more after the job's status, in case the artifact came just before.
-peer_gone() {
-  [[ "$(job_status "$1")" == completed ]] && ! has_artifact "$1"
-}
-
-# Downloads a peer's artifact (it must exist) to $MESH_DIR/peers/PEER.json.
-download_peer() {
-  local peer="$1"
-  rm -rf "$MESH_DIR/download-$peer"
-  gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" -n "${MESH_ARTIFACT_PREFIX}$peer" \
-    -D "$MESH_DIR/download-$peer" >/dev/null || return 1
-  cp "$MESH_DIR/download-$peer/$peer.json" "$MESH_DIR/peers/$peer.json" || return 1
-  log "$peer: $(jq -c '{meshIp, endpoint}' "$MESH_DIR/peers/$peer.json")"
-}
-
-# Downloads a peer's artifact that the run lists, trying again for up to MESH_DOWNLOAD_SECONDS if
-# that fails. GitHub lists a new artifact before it can be downloaded: shortly after the upload,
-# `gh run download` has answered "no artifact matches any of the names or patterns provided" and
-# "HTTP 404" for one that the list showed. The peer's job is still running and the artifact does
-# exist, so waiting a few seconds fixes it, and a download that never works still fails the join.
-download_peer_retrying() {
-  local peer="$1" deadline=$((SECONDS + ${MESH_DOWNLOAD_SECONDS:-60})) tries=1
-  until download_peer "$peer"; do
-    if ((SECONDS >= deadline)); then
-      log "could not download the $peer runner's artifact ${MESH_ARTIFACT_PREFIX}$peer ($tries tries)"
-      return 1
-    fi
-    log "downloading the $peer runner's artifact failed (try $tries), trying again in 3 s"
-    ((++tries))
-    sleep 3
-  done
-}
-
-# Waits until the workflow run has the peer's artifact and downloads it.
-fetch_peer() {
-  local peer="$1" deadline=$((SECONDS + ${MESH_WAIT_SECONDS:-600})) polls=0
-  until has_artifact "$peer"; do
-    if ((SECONDS > deadline)); then
-      log "timed out waiting for the $peer runner (artifact ${MESH_ARTIFACT_PREFIX}$peer)"
-      exit 1
-    fi
-    # Every 15 s or so, rather than waiting out the whole time limit for a runner that is gone.
-    if ((++polls % 5 == 0)) && peer_gone "$peer"; then
-      log "the $peer runner's job ended without publishing its address"
-      exit 1
-    fi
-    sleep 3
-  done
-  download_peer_retrying "$peer" || exit 1
-}
-
-add_peer() {
-  local file="$MESH_DIR/peers/$1.json"
-  sudo wg set "$MESH_IFACE" peer "$(jq -r .publicKey "$file")" \
-    endpoint "$(jq -r .endpoint "$file")" \
-    allowed-ips "$(jq -r .meshIp "$file")/32" \
-    persistent-keepalive 5
-}
-
-# Waits until the peer answers pings through the mesh; returns 1 if it never does.
-await_peer() {
-  local peer="$1" ip start=$SECONDS
-  ip="$(mesh_ip "$peer")"
-  until ping -c 1 -W 1 "$ip" >/dev/null 2>&1; do
-    if ((SECONDS - start > ${MESH_HANDSHAKE_SECONDS:-180})); then
-      sudo wg show "$MESH_IFACE" >&2
-      log "no connectivity to $peer ($ip)"
-      return 1
-    fi
-  done
-  log "$peer answers at $ip after $((SECONDS - start)) s"
-  echo "$peer" >>"$MESH_DIR/joined"
-}
-
-# Adds each optional peer whose artifact exists now and prints the ones still missing. The artifacts
-# are listed once for all of them: the WireGuard and broadcast runners wait for five stacks.
-add_ready() {
-  local peer names
-  names="$(artifact_names)"
-  for peer in "$@"; do
-    if grep -qx "${MESH_ARTIFACT_PREFIX}$peer" <<<"$names" && download_peer "$peer"; then
-      add_peer "$peer"
-      echo "+$peer"
-    else
-      echo "$peer"
-    fi
+# Starts or stops sending to a peer: its own traffic, and the broadcasts (ARP) that go to every peer.
+connect() { # append|del PEER ADDRESS
+  local mac
+  for mac in "$(mesh_mac "$2")" 00:00:00:00:00:00; do
+    sudo bridge fdb "$1" "$mac" dev "$MESH_IFACE" dst "$3"
   done
 }
 
 join() {
-  local role="$1"
-  shift
-  local peer required=() optional=()
-  for peer in "$@"; do
-    if [[ "$peer" == *\? ]]; then optional+=("${peer%\?}"); else required+=("$peer"); fi
-  done
-  for peer in "${required[@]}"; do
-    fetch_peer "$peer"
-  done
-  # The NAT keeps an idle mapping for well over the second this takes.
-  stop_stun
-  sudo wg set "$MESH_IFACE" listen-port "$MESH_PORT"
+  shift # its own role, which prepare used
+  local pending=("$@") still peer name devices failed=0 deadline=$((SECONDS + ${MESH_WAIT_SECONDS:-600}))
+  local -A address=() since=()
   : >"$MESH_DIR/joined"
-  for peer in "${required[@]}"; do
-    add_peer "$peer"
-  done
-
-  # Optional peers go in as soon as their artifact shows up, so one that is late or never comes
-  # holds nobody up: a peer that is already waiting for this runner gets its handshakes answered.
-  local pending=() added=() line deadline=$((SECONDS + ${MESH_WAIT_SECONDS:-600})) polls=0
-  while read -r line; do
-    if [[ "$line" == +* ]]; then added+=("${line#+}"); else pending+=("$line"); fi
-  done < <(add_ready "${optional[@]}")
-  for peer in "${required[@]}"; do
-    await_peer "$peer" || exit 1
-  done
-  while ((${#added[@]} > 0 || (${#pending[@]} > 0 && SECONDS < deadline))); do
-    for peer in "${added[@]}"; do
-      await_peer "$peer" || log "leaving out $peer"
-    done
-    added=()
-    ((${#pending[@]} > 0)) || break
-    sleep 3
-    local still=()
-    while read -r line; do
-      if [[ "$line" == +* ]]; then added+=("${line#+}"); else still+=("$line"); fi
-    done < <(add_ready "${pending[@]}")
-    pending=()
-    for peer in "${still[@]}"; do
-      # Every 15 s or so: one whose job ended without an artifact will never come.
-      if ((polls % 5 == 4)) && peer_gone "$peer"; then
-        log "the $peer runner's job ended without publishing its address; leaving it out"
-      else
-        pending+=("$peer")
+  # Every look goes over all the peers and waits for none of them. A peer answers only once it has added this
+  # runner too, so runners that waited for one peer at a time could wait for each other in a circle, and an
+  # optional peer that is late or never comes would hold the others up.
+  while ((${#pending[@]} > 0 && failed == 0)); do
+    devices="$(sudo tailscale status --json)" || log "Tailscale didn't say who is there"
+    still=()
+    for peer in "${pending[@]}"; do
+      name="${peer%\?}"
+      if [[ -z "${address[$name]:-}" ]]; then
+        address[$name]="$(jq -r --arg name "$(node_name "$name")" \
+          '[.Peer[]? | select(.HostName == $name and .Online)][0].TailscaleIPs[0] // empty' <<<"$devices")"
+        if [[ -n "${address[$name]}" ]]; then
+          connect append "$name" "${address[$name]}"
+          since[$name]=$SECONDS
+        fi
       fi
+      if [[ -z "${address[$name]}" ]]; then
+        if ((SECONDS < deadline)); then
+          still+=("$peer")
+          continue
+        fi
+        log "the $name runner never showed up"
+      elif ping -c 1 -W 1 "$(mesh_ip "$name")" >/dev/null 2>&1; then
+        log "$name answers at $(mesh_ip "$name") after $((SECONDS - since[$name])) s"
+        echo "$name" >>"$MESH_DIR/joined"
+        continue
+      elif ((SECONDS - since[$name] <= ${MESH_HANDSHAKE_SECONDS:-180})); then
+        still+=("$peer")
+        continue
+      else
+        log "no connectivity to $name ($(mesh_ip "$name"))"
+        connect del "$name" "${address[$name]}"
+      fi
+      if [[ "$peer" == *\? ]]; then log "leaving out $name"; else failed=1; fi
     done
-    ((++polls))
+    pending=("${still[@]}")
+    ((${#pending[@]} == 0)) || sleep 1
   done
-  for peer in "${pending[@]}"; do
-    log "$peer never showed up; leaving it out"
+  status || true
+  return "$failed"
+}
+
+# How the runner reaches each peer, for the logs.
+status() {
+  local role devices
+  devices="$(sudo tailscale status --json)"
+  while read -r role; do
+    jq -r --arg role "$role" --arg name "$(node_name "$role")" '
+      [.Peer[]? | select(.HostName == $name)][0]
+      | if . == null then "\($role): has left"
+        else "\($role): \(if .CurAddr != "" then "direct" else "relayed" end), \(.RxBytes / 1e6 | floor) MB received, \(.TxBytes / 1e6 | floor) MB sent"
+        end' <<<"$devices"
+  done <"$MESH_DIR/joined"
+}
+
+# Removes this runner from the tailnet, where it would stay otherwise, and Tailscale's plans have room for so
+# many devices. A runner that crashes never gets here, so every run also removes the ones that are older than
+# a job can be (85 minutes).
+leave() {
+  has_identity
+  remove_devices && return 0
+  echo "::warning title=Still in the tailnet::mesh.sh leave couldn't remove this runner: a later run tries again"
+  return 1
+}
+
+remove_devices() {
+  local api=https://api.tailscale.com/api/v2 own token devices device
+  own="$(sudo tailscale status --json 2>/dev/null | jq -r '.Self.ID // empty')" || own=""
+  token="$(identity_token)" || return 1
+  echo "::add-mask::$token"
+  token="$(curl -sSf -m 20 --retry 2 --data-urlencode "client_id=$TS_CLIENT_ID" --data-urlencode "jwt=$token" \
+    "$api/oauth/token-exchange" | jq -er .access_token)" || return 1
+  echo "::add-mask::$token"
+  if [[ -n "$own" ]]; then
+    curl -sSf -m 20 --retry 2 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$own" || return 1
+    log "left the tailnet"
+  else
+    log "this runner was not in the tailnet"
+  fi
+  devices="$(curl -sSf -m 20 --retry 2 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
+    jq -r --arg before "$(date -u -d '-2 hours' +%FT%TZ)" \
+      '.devices[] | select((.hostname | startswith("aceswarm-e2e-")) and .created < $before) | .nodeId')" || return 0
+  for device in $devices; do
+    log "removing a runner that an earlier run left in the tailnet"
+    # Another job may have been faster.
+    curl -sf -m 20 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$device" || true
   done
-  sudo wg show "$MESH_IFACE"
 }
 
 share() {
@@ -444,13 +364,15 @@ wait_fetched() {
 case "${1:-}" in
   prepare) prepare "$2" ;;
   join) join "${@:2}" ;;
+  leave) leave ;;
+  status) status ;;
   ip) mesh_ip "$2" ;;
   share) share "${@:2}" ;;
   wait-file) wait_file "$2" "$3" ;;
   wait-all) wait_all "${@:2}" ;;
   wait-fetched) wait_fetched "${@:2}" ;;
   *)
-    sed -n '2,30p' "$0" >&2
+    sed -n '2,32p' "$0" >&2
     exit 2
     ;;
 esac

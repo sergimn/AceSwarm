@@ -15,7 +15,7 @@ set -euo pipefail
 VPN_DIR="${VPN_DIR:-${RUNNER_TEMP:-/tmp}/vpn}"
 IMAGE=aceswarm-wg-server:e2e
 NAME=aceswarm-vpn
-# The tunnel runs inside the mesh (MTU 1380), and WireGuard adds up to 80 bytes.
+# The tunnel runs inside the mesh (MTU 1370, see e2e/mesh.sh), and WireGuard adds 60 bytes over IPv4.
 CLIENT_MTU=1280
 here="$(cd "$(dirname "$0")" && pwd)"
 

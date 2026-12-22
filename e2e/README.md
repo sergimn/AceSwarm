@@ -15,7 +15,7 @@ The runners use the `ubuntu-26.04` image, with its AppArmor profiles for `wg` an
 
 ## Architecture
 
-Each runner plays one part. They reach each other over a private WireGuard network, the **mesh**, on TEST-NET-1 addresses (`192.0.2.0/24`). Nothing on the runners uses that range, and the gateway counts it as internet peers (its peer statistics skip private ranges, and its engine firewall only blocks private ranges).
+Each runner plays one part. They reach each other over a private network, the **mesh**, on TEST-NET-1 addresses (`192.0.2.0/24`). Nothing on the runners uses that range, and the gateway counts it as internet peers (its peer statistics skip private ranges, and its engine firewall only blocks private ranges).
 
 ```mermaid
 flowchart TB
@@ -48,15 +48,15 @@ flowchart TB
 - **The tracker tells the paths apart.** An engine's announces come from its stack runner's address (`192.0.2.3` to `192.0.2.7`) on the direct path and from `192.0.2.1` (the WireGuard server's runner, after NAT) on the VPN path. `GET /stats` on the tracker lists them. All stack runners' VPN traffic leaves from `192.0.2.1`, which is why each one plays its own broadcasts, also the two halves of one runtime: with a broadcast in common, one runner's announce from `192.0.2.1` would pass for the other's, and their engines would find each other in the swarm.
 - **Fixed countries.** `GEOIP_STATIC` places the broadcast runner in Spain (`ES`) and the WireGuard runner in Sweden (`SE`).
 
-| Address                          | Port              | What                                       |
-| -------------------------------- | ----------------- | ------------------------------------------ |
-| every runner                     | UDP 51000         | mesh WireGuard (`wg-mesh`)                 |
-| every runner                     | TCP 18999         | files shared on the mesh (`mesh.sh share`) |
-| `192.0.2.1`                      | UDP 51820         | WireGuard server under test                |
-| `192.0.2.2`                      | TCP+UDP 7764-7777 | broadcast sources (P2P)                    |
-| `192.0.2.2`                      | TCP 7700          | tracker (`/announce`, `/stats`, `/inputs`) |
-| `127.0.0.1` on the source runner | TCP 18001-18014   | ffmpeg's HTTP MPEG-TS inputs               |
-| `127.0.0.1` on a stack runner    | TCP 18080         | AceSwarm UI and API                        |
+| Address                          | Port              | What                                        |
+| -------------------------------- | ----------------- | ------------------------------------------- |
+| every runner                     | UDP 51000         | the mesh (VXLAN `e2e-mesh`, in the tailnet) |
+| every runner                     | TCP 18999         | files shared on the mesh (`mesh.sh share`)  |
+| `192.0.2.1`                      | UDP 51820         | WireGuard server under test                 |
+| `192.0.2.2`                      | TCP+UDP 7764-7777 | broadcast sources (P2P)                     |
+| `192.0.2.2`                      | TCP 7700          | tracker (`/announce`, `/stats`, `/inputs`)  |
+| `127.0.0.1` on the source runner | TCP 18001-18014   | ffmpeg's HTTP MPEG-TS inputs                |
+| `127.0.0.1` on a stack runner    | TCP 18080         | AceSwarm UI and API                         |
 
 ### Real failures instead of mocks
 
@@ -87,43 +87,35 @@ The lookup block is the other way round: the direct path keeps its peers and los
 
 ## Why a mesh, and how it forms
 
-GitHub-hosted runners can't accept connections from the internet. Each one sits behind Azure's NAT, which only lets a packet in from an address and port the runner has already sent to. The runners have no IPv6 either. When hole punching works, the NAT keeps one public port per local port, whatever the destination (endpoint-independent mapping). So if two runners know each other's public address and port, and both send at the same time, each one's first packets open its own NAT for the other. This is UDP hole punching.
+GitHub-hosted runners can't accept connections from the internet. Each one sits behind Azure's NAT, which only lets a packet in from an address and port the runner has already sent to, and many of these NATs pick a new public port for each destination, so two runners can't always find a way to each other by themselves. The runners have no IPv6 either. [Tailscale](https://tailscale.com) connects them: each runner joins a private Tailscale network (a **tailnet**), and Tailscale takes a pair of runners through a direct connection where their NATs allow it and through its relays where they don't.
 
-The only missing piece is the public port, which the NAT picks at random. A runner can't see it locally. It learns it by sending a packet from that exact port to a STUN server, which answers with the address and port the packet came from. `e2e/stun.ts` asks two public servers (Google and Cloudflare, no account needed). When they agree, that confirms the endpoint-independent mapping. But many runners now get a NAT that picks a new port per destination instead, and then the two servers see different addresses (usually a different port). No other runner can guess that port, so hole punching can't work: `mesh.sh prepare` fails and the run is cancelled.
+- **Signing in needs no stored key.** GitHub gives each job of the workflow a signed identity token (`id-token: write`), which says that it is a run of this repository. The tailnet trusts those tokens (Tailscale's [workload identity federation](https://tailscale.com/docs/features/workload-identity-federation)) and lets their holder add devices tagged `tag:ci` and remove devices, nothing else (the credential's scopes `auth_keys` and `devices:core`). Any workflow of this repository could remove any device of that tailnet, so it should hold nothing but these runners. The repository secrets `TS_OAUTH_CLIENT_ID` and `TS_AUDIENCE` only say which tailnet to ask. GitHub gives neither the token nor the secrets to a pull request from a fork, so its E2E run fails at "Join the tailnet": push the branch to this repository to test it.
+- **Each run adds its runners to the tailnet and removes them again.** Each one joins under the name of its run, attempt and role, by which the others find it, so a re-run never picks up the runners of an earlier attempt. It takes no DNS settings and no routes from the tailnet. Its job's last step removes it (`mesh.sh leave`), also in a run that fails or is cancelled. A runner that crashes stays behind as an offline device, so `leave` also removes the ones that are more than two hours old, longer than any job runs. They are regular devices, not Tailscale's ephemeral ones, which go by themselves: a plan has a number of minutes a month for those (1,000 on the free one in December 2026, and a run takes about 170), while a regular device counts only as long as it is there.
+- **The mesh is a VXLAN on top**, with the fixed addresses `192.0.2.1` to `192.0.2.7`. Tailscale gives its devices addresses in `100.64.0.0/10`, which AceSwarm's gateway takes for a private range: engines can't reach those, and the peer statistics leave them out. The VXLAN doesn't learn who is there from the packets it gets (`nolearning`), so two runners reach each other only once `mesh.sh join` has added each on the other.
+- **Room for the VPN under test.** The WireGuard profiles that AceSwarm accepts have an MTU of 1280 or more. With WireGuard's 60 bytes that makes 1340, so the mesh has 1370 and Tailscale's interface 1420 (its default is 1280).
+- **Nothing in the logs names the tailnet.** The logs of a public repository are public. `mesh.sh` prints roles, mesh addresses and whether a peer is reached directly or relayed, and takes accounts, addresses, names and links out of Tailscale's own messages.
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant A as wg runner
-  participant B as source runner
   participant C as stack runner
-  participant S as STUN servers
-  participant GH as GitHub (run artifacts)
+  participant GH as GitHub
+  participant T as Tailscale
   par every runner
-    A->>S: Binding request from UDP 51000
-    S-->>A: your public address is ip:port
-    A->>GH: upload mesh-N-wg (mesh IP, public key, ip:port)
+    A->>GH: identity token, please
+    GH-->>A: signed token (repository, branch)
+    A->>T: join as tag:ci with this token
+    T-->>A: address in the tailnet, and the other devices
   and
-    B->>S: Binding request from UDP 51000
-    S-->>B: your public address is ip:port
-    B->>GH: upload mesh-N-source
-  and
-    C->>S: Binding request from UDP 51000
-    S-->>C: your public address is ip:port
-    C->>GH: upload mesh-N-stack-docker-1
+    C->>GH: identity token, please
+    GH-->>C: signed token
+    C->>T: join as tag:ci with this token
+    T-->>C: address in the tailnet, and the other devices
   end
-  Note over A,C: STUN keeps refreshing the mapping every 10 s until WireGuard takes the port over
-  A->>GH: poll the run's artifacts, download the other two
-  B->>GH: same
-  C->>GH: same
-  A->>C: WireGuard handshake (opens A's NAT for C)
-  C->>A: WireGuard handshake (opens C's NAT for A, and passes A's)
-  Note over A,C: every pair does the same, and keepalives every 5 s hold the mappings open
-  C->>A: ping 192.0.2.1
-  C->>B: ping 192.0.2.2
+  Note over A,C: each waits until the runners it needs show up by name, and adds them to its VXLAN
+  C->>A: ping 192.0.2.1, directly or through a relay
 ```
-
-Artifact names include the run attempt (`mesh-N-…` above), so a re-run never picks up the addresses of runners from an earlier attempt.
 
 The runners can't ping the internet either: Azure drops ICMP to and from outside addresses. The gateway's path probes ping `1.1.1.1` and `9.9.9.9` by default, so on a runner every path would stay down and, with the gateway failing closed, engines would reach nothing. `e2e/compose.e2e.yaml` points `PROBE_TARGETS` at the WireGuard server's runner (`192.0.2.1`) instead, which answers both directly over the mesh and through the tunnel.
 
@@ -135,15 +127,15 @@ The jobs start together and have no `needs`, so they run side by side. Once the 
 flowchart TB
   subgraph wgjob["job: wg"]
     direction TB
-    a1[mesh.sh prepare wg] --> a2[upload artifact] --> a3[mesh.sh join] --> a4["vpn.sh build + start<br/>share client-ROLE.conf"] --> a5["wait for 'done'<br/>from all stacks"] --> a6[logs]
+    a1[mesh.sh prepare wg] --> a3[mesh.sh join] --> a4["vpn.sh build + start<br/>share client-ROLE.conf"] --> a5["wait for 'done'<br/>from all stacks"] --> a6["logs, mesh.sh leave"]
   end
   subgraph sourcejob["job: source"]
     direction TB
-    b1[mesh.sh prepare source] --> b2[upload artifact] --> b3[mesh.sh join] --> b4["broadcast.sh start + wait<br/>share broadcasts.json"] --> b5["wait for 'done'<br/>from all stacks"] --> b6[logs]
+    b1[mesh.sh prepare source] --> b3[mesh.sh join] --> b4["broadcast.sh start + wait<br/>share broadcasts.json"] --> b5["wait for 'done'<br/>from all stacks"] --> b6["logs, mesh.sh leave"]
   end
   subgraph stackjob["job: a stack runner"]
     direction TB
-    c1[mesh.sh prepare ROLE] --> c2[upload artifact] --> c3[mesh.sh join] --> c4["npm ci, Playwright,<br/>stack.sh build + up"] --> c5["wait for client-ROLE.conf<br/>and broadcasts.json"] --> c6["npm run e2e<br/>(its half)"] --> c7["share 'done', wait until<br/>both runners fetched it"] --> c8["logs, artifacts on failure,<br/>stack.sh down + leftovers"]
+    c1[mesh.sh prepare ROLE] --> c3[mesh.sh join] --> c4["npm ci, Playwright,<br/>stack.sh build + up"] --> c5["wait for client-ROLE.conf<br/>and broadcasts.json"] --> c6["npm run e2e<br/>(its half)"] --> c7["share 'done', wait until<br/>both runners fetched it"] --> c8["logs, artifacts on failure,<br/>stack.sh down + leftovers,<br/>mesh.sh leave"]
   end
   a4 -. "client-ROLE.conf over the mesh" .-> c5
   b4 -. "broadcasts.json over the mesh" .-> c5
@@ -152,14 +144,11 @@ flowchart TB
 
 - **Sharing files.** Each runner serves `$RUNNER_TEMP/mesh/share` on its mesh address, port 18999. `mesh.sh share` publishes a file, and `mesh.sh wait-file` polls a peer for one.
 - **Finishing.** Each stack job shares `done` even when it fails. The WireGuard and broadcast jobs wait for it from every stack runner that joined (`mesh.sh wait-all`), so one stack finishing early never takes the VPN or the broadcasts away from the others. A stack job keeps serving `done` until both have fetched it (`mesh.sh wait-fetched`, at most two minutes), because its file server stops with the job. It only waits for the runners that answered during its `mesh.sh join`, and doesn't share `done` at all in a cancelled run, since the other jobs are being cancelled too. A stack job that hits its own time limit counts as cancelled as well, so then the WireGuard and broadcast jobs wait about five minutes for it to stop answering, and fail. If a stack runner disappears (cancelled or crashed), they stop waiting for it after it hasn't answered pings for about five minutes.
-- **A stack runner that is late or never shows up** holds nobody up: the WireGuard and broadcast jobs join the stacks as optional peers (`ROLE?` in `mesh.sh join`, for every role in `STACK_ROLES` of the workflow) and add each one as soon as its artifact appears, while the other stacks' handshakes already get answers. A stack that hasn't appeared after ten minutes, or whose job ended without publishing its address and without cancelling the run (a crashed runner or a fork pull request), is left out, and until then the shared runners don't start their servers, so its absence delays the other stacks by up to ten minutes but doesn't fail them. A run has seven jobs, which GitHub starts as runners are free, so with other workflow runs going at the same time a stack job can start late; one that starts more than ten minutes after the others is left out in the same way, then fails its own join ("no connectivity") and cancels the run, which **E2E retry** leaves alone: re-run all jobs by hand. This is for a runner that is late or never starts: one that starts and fails before it joins cancels the whole run (below).
-- **Time limits.** Every setup and test step has a limit of a few times its usual length, so a step that hangs fails within minutes instead of at the job's limit (75 minutes for a stack job, 85 for the two that serve them, which wait for all five stacks, for up to 4900 seconds in `mesh.sh`). Each x86_64 stack runner runs half of the suite (`e2e/parts.ts`), which takes 23 to 25 minutes (23.1 and 24.5 on Docker, 24.0 and 25.2 on Podman in the first run of the split, PR #149); in CI Playwright stops it at 60 minutes (`globalTimeout`), before the step's 65-minute limit, so the report still gets uploaded. The arm64 leg's hot standby cases, about five minutes, get 15 from Playwright (`--global-timeout`) within their step's 18. Before the split, the whole suite ran on one runner per runtime and took 44 to 50 minutes (46 on Docker and 50 on Podman in PR #146), with Playwright's stop only about 10 minutes above it. The same rule holds for each half: when the longest half reaches about 50 minutes, split the suite over another runner instead of raising the limits again. A longer limit only delays the stop of a run that is stuck. Before that, keep the halves level: when one runs more than about 5 minutes longer than the other, move a spec file over (the minutes in `e2e/parts.ts` are what it was last balanced on). Another split costs two more runners (one for Docker and one for Podman), each with its own broadcasts and one more NAT that may fail to hole punch, but it keeps every run short.
-- **Slow setup.** `mesh.sh prepare` usually takes 10-15 s, but apt once hung for a whole one-hour job while installing wireguard-tools. Installing now gets three tries of at most a minute each (`MESH_TRIES`, `MESH_APT_SECONDS`), and STUN gets three tries of at most 20 s.
-- **A runner that fails early.** While `mesh.sh join` waits for a peer's artifact, it also checks every 15 s or so whether that peer's job has ended. If it has, a required peer fails the join at once and an optional one is left out, instead of waiting out ten minutes for a runner that will never publish its address. Usually the failed runner has already cancelled the run by then; this covers the cases where it didn't, such as a crashed runner or a pull request from a fork, whose token can't cancel runs. A stack job whose join failed only waits for the runners it reached before then to fetch its `done`.
-- **A new artifact can take a few seconds to become downloadable.** GitHub lists an artifact slightly before `gh run download` can fetch it. Two runs failed `mesh.sh join` that way, once with "no artifact matches any of the names or patterns provided" and once with "error downloading mesh-N-wg: HTTP 404", although the peer was healthy and had just uploaded it. Now a download that fails is tried again every 3 s for up to a minute (`MESH_DOWNLOAD_SECONDS`), and each failed try is logged. An optional peer needs nothing extra: `mesh.sh join` already checks its artifact again every few seconds.
-- **A runner that can't join the mesh cancels the run.** If any step up to and including `mesh.sh join` fails on any of the runners (most often hole punching: "no connectivity to …", or "STUN servers saw different public addresses" while finding the public UDP address), that job cancels the whole run (`gh run cancel`). Without `wg` or `source` nothing can run. Without a stack the other stacks could still run their tests, but a run with a stack missing can't validate a change, so it is cancelled too, for a faster red result at the cost of the other stacks' test results. All seven jobs then usually show as cancelled, the one that cancelled included: look for the jobs with a failed step (a red ✗ on "Join the mesh" or earlier). Between `wg` and `source` a failed hole punch fails on both ends, so there can be more than one: start with the one whose step failed first. Failures after the mesh is up don't cancel anything, so one stack's failing tests never stop the other's.
+- **A stack runner that is late or never shows up** holds nobody up: the WireGuard and broadcast jobs join the stacks as optional peers (`ROLE?` in `mesh.sh join`, for every role in `STACK_ROLES` of the workflow) and add each one as soon as it shows up in the tailnet. A stack that hasn't appeared after ten minutes (a crashed runner, for example) is left out, and until then the shared runners don't start their servers, so its absence delays the other stacks by up to ten minutes but doesn't fail them. A run has seven jobs, which GitHub starts as runners are free, so with other workflow runs going at the same time a stack job can start late; one that starts more than ten minutes after the others is left out in the same way, then fails its own join ("no connectivity", because the shared runners don't answer a runner they left out) and cancels the run: re-run all jobs. This is for a runner that is late or never starts: one that starts and fails before it joins cancels the whole run (below).
+- **Time limits.** Every setup and test step has a limit of a few times its usual length, so a step that hangs fails within minutes instead of at the job's limit (75 minutes for a stack job, 85 for the two that serve them, which wait for all five stacks, for up to 4900 seconds in `mesh.sh`). Each x86_64 stack runner runs half of the suite (`e2e/parts.ts`), which takes 23 to 25 minutes (23.1 and 24.5 on Docker, 24.0 and 25.2 on Podman in the first run of the split, PR #149); in CI Playwright stops it at 60 minutes (`globalTimeout`), before the step's 65-minute limit, so the report still gets uploaded. The arm64 leg's hot standby cases, about five minutes, get 15 from Playwright (`--global-timeout`) within their step's 18. Before the split, the whole suite ran on one runner per runtime and took 44 to 50 minutes (46 on Docker and 50 on Podman in PR #146), with Playwright's stop only about 10 minutes above it. The same rule holds for each half: when the longest half reaches about 50 minutes, split the suite over another runner instead of raising the limits again. A longer limit only delays the stop of a run that is stuck. Before that, keep the halves level: when one runs more than about 5 minutes longer than the other, move a spec file over (the minutes in `e2e/parts.ts` are what it was last balanced on). Another split costs two more runners (one for Docker and one for Podman), each with its own broadcasts, but it keeps every run short.
+- **Slow setup.** `mesh.sh prepare` usually takes 10-15 s. Fetching Tailscale (its official image, pinned in `e2e/tailscale/Dockerfile`) and signing in get three tries each (`MESH_TRIES`), with a limit of a minute or so per try.
+- **A runner that can't join the mesh cancels the run.** If any step up to and including `mesh.sh join` fails on any of the runners (signing in to the tailnet, or "no connectivity to …"), that job cancels the whole run (`gh run cancel`). Without `wg` or `source` nothing can run. Without a stack the other stacks could still run their tests, but a run with a stack missing can't validate a change, so it is cancelled too, for a faster red result at the cost of the other stacks' test results. All seven jobs then usually show as cancelled, the one that cancelled included: look for the jobs with a failed step (a red ✗ on "Reach the other runners" or earlier). When `wg` and `source` can't reach each other it fails on both ends, so there can be more than one: start with the one whose step failed first. Failures after the mesh is up don't cancel anything, so one stack's failing tests never stop the other's.
 - **Re-runs.** Use "Re-run all jobs". Re-running a single job can't work, because it would wait for runners that are gone.
-- **A run that stops at a runner's NAT re-runs by itself.** When a finished run has a job whose "Find this runner's public UDP address" step failed, the workflow **E2E retry** (`.github/workflows/e2e-retry.yml`) re-runs all its jobs, usually within a minute, and again after each attempt that stops there, up to 50 attempts per run. Which runners get a NAT that can't hole punch is a matter of luck, so a run often needs several attempts. It leaves every other failure alone (a build, a test, or "Join the mesh"), and also a run that a newer one for the same branch has replaced, because re-running that would cancel the newer one. Each of its own runs says what it decided, in a notice on its summary page. All the jobs of every E2E run share one hourly limit on GitHub's API (1000 requests for the workflow token, for the whole repository), and `mesh.sh` uses it while it waits for the other runners' artifacts. When it is used up, the retry job waits until the limit resets and then goes on (its notice says until when, and a rate limit that lifts within ten minutes is waited for on the same fast runner). If the reset is further away, a second job (`retry-patient`) waits on a runner that has no 15-minute limit, up to 65 minutes, and fails only if the limit is still used up after that. The job's script is in `.github/workflows/e2e-retry-job.yml`, which the two jobs of `e2e-retry.yml` run. A run that is re-run by hand while the job waits is left alone.
 
 ## The broadcasts
 
@@ -524,13 +513,14 @@ sequenceDiagram
 
 ## Debugging a failed run
 
-- **Each job's last step prints its logs:** the mesh (`wg show`), the WireGuard server, or the broadcasts (tracker, ffmpeg and engine logs).
+- **Each job's "Logs" step prints its side:** the mesh (`mesh.sh status`: which peers are reached directly and which through a relay, and how much went each way, or "has left" for one that finished before), the WireGuard server, or the broadcasts (tracker, ffmpeg and engine logs).
 - **Each stack job also uploads** `e2e-results-<role>-<attempt>` (`stack-docker-1`, `stack-docker-2`, `stack-podman-1`, `stack-podman-2` or `stack-arm64`) on failure: the Playwright report, traces, videos and `e2e-stack.log` (every service and engine). When the arm64 leg's hot standby step failed, what it left is in `playwright-report-standby/`, `test-results-standby/` and `e2e-stack-standby.log`: the tests of the step after it write over the usual ones and start the controller again.
-- **"STUN servers saw different public addresses" in `mesh.sh prepare`** means that runner's NAT picks a port per destination, so it can't hole punch, and the run was cancelled. Recent runs often get at least one such runner. The **E2E retry** workflow re-runs the run by itself, up to 50 attempts (see "Workflow" above). GitHub allows 50 re-runs of a run, so after that one re-run by hand is left; a new commit starts a new run.
-- **"downloading the … runner's artifact failed (try …)" in `mesh.sh join`** is the retry for the race described under "Workflow" above ("A new artifact can take a few seconds to become downloadable"): the join goes on once the artifact can be downloaded. If it ends with "could not download the … runner's artifact", the artifact stayed undownloadable for a minute: read the peer job's `upload-artifact` step and the error that `gh` printed on the line before.
-- **"API rate limit exceeded" in a job's log** means the workflow token's 1000 requests an hour were used up, which several E2E runs at once can do (each runner asks for its peers' artifacts every few seconds while it joins). In **E2E retry** the job waits for the reset, as described under "Workflow". In `mesh.sh join` the question is asked quietly, so the join ends with "timed out waiting for the … runner" or "could not download the … runner's artifact" (the line before it has the error that `gh` printed). E2E retry leaves that failure alone: re-run all jobs by hand once the limit has reset, within the hour.
-- **"no connectivity to …" in `mesh.sh join`** means hole punching failed although STUN looked fine. Check that both STUN servers answered (two entries in `mappings` in each runner's "public UDP address" line): with one answer the check can't see a mismatch.
+- **"no Tailscale identity" in `mesh.sh prepare`** means that the job got no secrets or no identity token: a pull request from a fork, or a repository without the two secrets.
+- **The warning "Still in the tailnet"** means that `mesh.sh leave` couldn't remove its runner: Tailscale's API didn't answer, or the credential lacks the `devices:core` scope. A later run removes the runner. If every run says so, the devices pile up until the plan's limit.
+- **"login failed" in `mesh.sh prepare`** comes with what Tailscale answered. "Unauthorized" means that the tailnet didn't accept the job's identity: its page of the credential, under Trust credentials in Tailscale's admin console, says why.
+- **"the … runner never showed up" or "no connectivity to …" in `mesh.sh join`** means that the other runner didn't join the tailnet within ten minutes, or joined and didn't answer. Read that runner's job first. If it joined, check that the tailnet's access rules let `tag:ci` reach `tag:ci`.
 - **"the page was loaded again" in a job's log** (an annotation "page loaded again" in a spec's report) is not a failure: `openApp` found a request of the page load failed with `net::ERR_NETWORK_CHANGED`, or a stylesheet with no rules, and loaded the page again (see "Tests"). The line says which, and what was seen of a stylesheet that has no rules (an error, an HTTP status, or none). A spec that fails with "the page did not load whole in 3 tries" is real: the same was wrong on every try, so look at what it lists.
+- **"relayed" next to a peer in a job's log** is no failure: a NAT didn't let the two runners connect directly. A relay carries less, about 20 Mbit/s to a runner and less when several pull at once (measured in December 2026; a broadcast is about 1.3 Mbit/s), so bear it in mind when only one runner's streams stall.
 - **Tests time out waiting for playback** while the mesh is fine: check the tracker log in the source job. Each engine should announce and get its source as a peer.
 
 ## Files
@@ -538,10 +528,8 @@ sequenceDiagram
 | File                                     | Role                                                                                                   |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `.github/workflows/e2e.yml`              | the jobs                                                                                               |
-| `.github/workflows/e2e-retry.yml`        | re-runs a run that stopped at a runner's NAT                                                           |
-| `.github/workflows/e2e-retry-job.yml`    | the job that E2E retry runs: decides, waits for the API's rate limit, re-runs                          |
-| `e2e/mesh.sh`                            | STUN, artifacts, the WireGuard mesh, file sharing                                                      |
-| `e2e/stun.ts`                            | minimal STUN client with keepalive                                                                     |
+| `e2e/mesh.sh`                            | the tailnet, the mesh on top of it, file sharing                                                       |
+| `e2e/tailscale/`                         | where the runners take Tailscale from, pinned                                                          |
 | `e2e/vpn.sh`, `e2e/wg-server/`           | the WireGuard server under test                                                                        |
 | `e2e/broadcast.sh`                       | ffmpeg, the broadcast sources and the tracker                                                          |
 | `e2e/tracker.ts`                         | minimal BitTorrent HTTP tracker with `/stats` and the input controls                                   |
@@ -549,11 +537,11 @@ sequenceDiagram
 | `e2e/podman.sh`                          | rootless Podman on the `stack-podman-1` and `stack-podman-2` runners                                   |
 | `e2e/playwright.config.ts`, `e2e/tests/` | the specs, their helpers (`helpers.ts`) and mesh helpers (`mesh.ts`)                                   |
 | `e2e/parts.ts`                           | which spec files each half of the suite runs                                                           |
-| `e2e/test/`                              | unit tests for the STUN client, the tracker, the halves and the workflow's runners (run by `npm test`) |
+| `e2e/test/`                              | unit tests for the tracker, the mesh script, the halves and the workflow's runners (run by `npm test`) |
 
 ## The Podman stack runner
 
 The `stack-podman-1` and `stack-podman-2` runners (`ubuntu-26.04`) run AceSwarm like a host that starts it with `docker compose up` on rootless Podman. `e2e/podman.sh setup` installs `podman`, `podman-docker` and `docker-compose-v2` from the distribution, so `docker` runs Podman and `docker compose` runs `podman compose` with Docker Compose as its provider. It starts a systemd user instance (linger) for Podman's cgroups, healthchecks and API socket, and sets `DOCKER_SOCKET` to that socket and `ACESWARM_ENGINES_INTERNAL=true`, as `.env.example` describes for Podman.
 
 - **Faults go into Podman's network namespace.** Rootless containers reach the outside through rootless Podman's own network namespace, not the host's forwarding path, so the host's `DOCKER-USER` chain never sees their traffic. With `E2E_RUNTIME=podman`, the specs add their `DROP` rules to that namespace's `FORWARD` chain instead (`e2e/podman.sh iptables`), which also sees container traffic only.
-- **AppArmor on Ubuntu 26.04.** Its AppArmor ships a profile for `/usr/bin/wg` that only lets `wg` read `/etc/wireguard`. That is why the mesh keeps its private key there. The gateway image installs `wg` as `/usr/local/sbin/wg` for the same reason: rootless containers have no AppArmor profile of their own, so the host's profile would apply to the container's `/usr/bin/wg` (see the netgw stage in `Dockerfile`).
+- **AppArmor on Ubuntu 26.04.** Its AppArmor ships a profile for `/usr/bin/wg` that only lets `wg` read `/etc/wireguard`. So the gateway image installs `wg` as `/usr/local/sbin/wg`: rootless containers have no AppArmor profile of their own, so the host's profile would apply to the container's `/usr/bin/wg` (see the netgw stage in `Dockerfile`).

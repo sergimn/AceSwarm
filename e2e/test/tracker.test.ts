@@ -1,46 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBindingResponse } from "../stun.ts";
 import { bencode, compactPeers, inputCommand, parseAnnounce, percentDecodeBytes, Swarm } from "../tracker.ts";
-
-const MAGIC_COOKIE = 0x21_12_a4_42;
-
-function bindingSuccess(transactionId: Buffer, attributeType: number, ip: string, port: number): Buffer {
-  const address = ip.split(".").reduce((value, part) => value * 256 + Number.parseInt(part, 10), 0);
-  const attribute = Buffer.alloc(12);
-  attribute.writeUInt16BE(attributeType, 0);
-  attribute.writeUInt16BE(8, 2);
-  attribute.writeUInt8(0, 4);
-  attribute.writeUInt8(0x01, 5);
-  const xor = attributeType === 0x00_20;
-  attribute.writeUInt16BE(xor ? port ^ (MAGIC_COOKIE >>> 16) : port, 6);
-  attribute.writeUInt32BE(xor ? (address ^ MAGIC_COOKIE) >>> 0 : address, 8);
-  const header = Buffer.alloc(20);
-  header.writeUInt16BE(0x01_01, 0);
-  header.writeUInt16BE(attribute.length, 2);
-  header.writeUInt32BE(MAGIC_COOKIE, 4);
-  transactionId.copy(header, 8);
-  return Buffer.concat([header, attribute]);
-}
-
-describe("STUN binding responses", () => {
-  const transactionId = Buffer.from("0123456789ab");
-
-  it("decodes XOR-MAPPED-ADDRESS", () => {
-    const message = bindingSuccess(transactionId, 0x00_20, "172.212.205.188", 33_906);
-    expect(parseBindingResponse(message, transactionId)).toEqual({ ip: "172.212.205.188", port: 33_906 });
-  });
-
-  it("falls back to MAPPED-ADDRESS", () => {
-    const message = bindingSuccess(transactionId, 0x00_01, "9.234.22.211", 17_456);
-    expect(parseBindingResponse(message, transactionId)).toEqual({ ip: "9.234.22.211", port: 17_456 });
-  });
-
-  it("ignores answers to other requests", () => {
-    const message = bindingSuccess(transactionId, 0x00_20, "9.234.22.211", 17_456);
-    expect(parseBindingResponse(message, Buffer.from("ba9876543210"))).toBeUndefined();
-    expect(parseBindingResponse(Buffer.alloc(8), transactionId)).toBeUndefined();
-  });
-});
 
 describe("tracker", () => {
   it("stops and starts a broadcast's input container, and nothing else", () => {
