@@ -19,15 +19,18 @@
 # suite on two runners. All but stack-arm64 run on ubuntu-26.04. Its AppArmor profiles for wg and pasta matter
 # to the mesh and the Podman legs (see "The Podman stack runner" in e2e/README.md).
 #
-# The runners can't accept connections from the internet, so they first join a WireGuard mesh by
-# hole punching, using STUN and this run's artifacts to find each other (e2e/mesh.sh). The
+# The runners can't accept connections from the internet, so they first join a Tailscale network (a
+# tailnet) and reach each other through it (e2e/mesh.sh). They sign in with the identity GitHub gives
+# each job, which is what `id-token: write` is for: the two secrets only say which tailnet to ask. The
 # WireGuard server and the broadcasts then start in parallel. e2e/README.md has diagrams.
 #
-# Re-run all jobs, never only the failed one: the runners only work together. e2e-retry.yml does that
-# by itself for a run that stopped at "Find this runner's public UDP address".
+# A pull request from a fork gets neither, so its run fails at "Join the tailnet": push the branch to
+# this repository to test it.
+#
+# Re-run all jobs, never only the failed one: the runners only work together.
 #
 # Every setup and test step has a time limit of a few times its usual length, so a step that hangs
-# fails within minutes rather than at the job's limit, and mesh.sh stops waiting for a runner whose job ended.
+# fails within minutes rather than at the job's limit.
 name: E2E
 
 on:
@@ -44,20 +47,18 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Per attempt, so a re-run never picks up the addresses of runners that are gone.
-  MESH_ARTIFACT_PREFIX: mesh-${{ github.run_attempt }}-
   # The roles of the stack job's matrix, which wg and source serve (e2e/test/workflow.test.ts checks
   # that they match).
   STACK_ROLES: stack-docker-1 stack-docker-2 stack-podman-1 stack-podman-2 stack-arm64
 
 jobs:
   wg:
-    # mesh.sh (job_name) looks for this job by name.
     name: WireGuard server
     permissions:
       contents: read
-      # The runners publish their mesh addresses as artifacts and read the others' through the
-      # API; write also lets a runner that can't join the mesh cancel the run.
+      # To sign in to the tailnet.
+      id-token: write
+      # Lets a runner that can't join the mesh cancel the run.
       actions: write
     runs-on: ubuntu-26.04
     # Serves until all stack jobs are done, which may start late, so it outlasts their limit.
@@ -67,23 +68,14 @@ jobs:
         timeout-minutes: 3
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        timeout-minutes: 5
-        with:
-          node-version-file: .node-version
-      # e2e-retry.yml looks for this step by name: it re-runs a run that fails here.
-      - name: Find this runner's public UDP address
+      - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: e2e/mesh.sh prepare wg
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 3
-        with:
-          name: ${{ env.MESH_ARTIFACT_PREFIX }}wg
-          path: ${{ runner.temp }}/mesh/publish/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Join the mesh
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+      - name: Reach the other runners
         # A stack runner that is late or never starts must not take the others' VPN down with
         # it. One that fails before joining cancels the run from its own job.
         # Usually seconds; up to 10 minutes per peer for a runner that starts late.
@@ -92,9 +84,6 @@ jobs:
           read -ra stacks <<<"$STACK_ROLES"
           # Each stack runner is an optional peer: "ROLE?".
           e2e/mesh.sh join wg source "${stacks[@]/%/?}"
-        env:
-          # Only this step reads the other runners' artifacts.
-          GH_TOKEN: ${{ github.token }}
       - name: Cancel the run if this runner couldn't join the mesh
         # wg and source need each other, and all stacks need both of them, so without this
         # runner the others would wait minutes and then fail too. Only a failure up to here
@@ -123,16 +112,21 @@ jobs:
         if: always()
         timeout-minutes: 5
         run: |
-          sudo wg show wg-mesh || true
+          e2e/mesh.sh status || true
           e2e/vpn.sh logs
+      - name: Leave the tailnet
+        # So that it forgets this runner now, not up to an hour after the job.
+        if: always()
+        timeout-minutes: 1
+        run: e2e/mesh.sh leave || true
 
   source:
-    # mesh.sh (job_name) looks for this job by name.
     name: Dummy Acestream broadcast
     permissions:
       contents: read
-      # The runners publish their mesh addresses as artifacts and read the others' through the
-      # API; write also lets a runner that can't join the mesh cancel the run.
+      # To sign in to the tailnet.
+      id-token: write
+      # Lets a runner that can't join the mesh cancel the run.
       actions: write
     runs-on: ubuntu-26.04
     # Serves until all stack jobs are done, which may start late, so it outlasts their limit.
@@ -146,28 +140,20 @@ jobs:
         timeout-minutes: 5
         with:
           node-version-file: .node-version
-      # e2e-retry.yml looks for this step by name: it re-runs a run that fails here.
-      - name: Find this runner's public UDP address
+      - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: e2e/mesh.sh prepare source
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 3
-        with:
-          name: ${{ env.MESH_ARTIFACT_PREFIX }}source
-          path: ${{ runner.temp }}/mesh/publish/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Join the mesh
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+      - name: Reach the other runners
         # Usually seconds; up to 10 minutes per peer for a runner that starts late.
         timeout-minutes: 20
         run: |
           read -ra stacks <<<"$STACK_ROLES"
           # Each stack runner is an optional peer: "ROLE?".
           e2e/mesh.sh join source wg "${stacks[@]/%/?}"
-        env:
-          # Only this step reads the other runners' artifacts.
-          GH_TOKEN: ${{ github.token }}
       - name: Cancel the run if this runner couldn't join the mesh
         # wg and source need each other, and all stacks need both of them, so without this
         # runner the others would wait minutes and then fail too. Only a failure up to here
@@ -191,16 +177,21 @@ jobs:
         if: always()
         timeout-minutes: 5
         run: |
-          sudo wg show wg-mesh || true
+          e2e/mesh.sh status || true
           e2e/broadcast.sh logs
+      - name: Leave the tailnet
+        # So that it forgets this runner now, not up to an hour after the job.
+        if: always()
+        timeout-minutes: 1
+        run: e2e/mesh.sh leave || true
 
   stack:
-    # mesh.sh (job_name) looks for these jobs by name.
     name: AceSwarm with real engines${{ matrix.label }}
     permissions:
       contents: read
-      # The runners publish their mesh addresses as artifacts and read the others' through the
-      # API; write also lets a runner that can't join the mesh cancel the run.
+      # To sign in to the tailnet.
+      id-token: write
+      # Lets a runner that can't join the mesh cancel the run.
       actions: write
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -266,27 +257,19 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      # e2e-retry.yml looks for this step by name: it re-runs a run that fails here.
-      - name: Find this runner's public UDP address
+      - name: Join the tailnet
         # Usually 10-15 s. mesh.sh retries its slow parts, each with a time limit of its own.
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           e2e/mesh.sh prepare "$MESH_ROLE"
           echo "MESH_SELF_IP=$(e2e/mesh.sh ip "$MESH_ROLE")" >>"$GITHUB_ENV"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 3
-        with:
-          name: ${{ env.MESH_ARTIFACT_PREFIX }}${{ matrix.role }}
-          path: ${{ runner.temp }}/mesh/publish/
-          if-no-files-found: error
-          retention-days: 1
-      - name: Join the mesh
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
+      - name: Reach the other runners
         # Usually seconds; up to 10 minutes per peer for a runner that starts late.
         timeout-minutes: 20
         run: e2e/mesh.sh join "$MESH_ROLE" wg source
-        env:
-          # Only this step reads the other runners' artifacts.
-          GH_TOKEN: ${{ github.token }}
       - name: Cancel the run if this runner couldn't join the mesh
         # The other stacks could still run without this one (wg and source take the stacks as
         # optional peers), but a run with a stack missing can't validate a change, so cancel it
@@ -371,7 +354,7 @@ jobs:
         if: always()
         timeout-minutes: 5
         run: |
-          sudo wg show wg-mesh || true
+          e2e/mesh.sh status || true
           e2e/stack.sh logs > e2e-stack.log 2>&1 || true
           tail -n 200 e2e-stack.log
       - if: failure()
@@ -400,3 +383,8 @@ jobs:
         if: always()
         timeout-minutes: 2
         run: e2e/stack.sh leftovers
+      - name: Leave the tailnet
+        # So that it forgets this runner now, not up to an hour after the job.
+        if: always()
+        timeout-minutes: 1
+        run: e2e/mesh.sh leave || true

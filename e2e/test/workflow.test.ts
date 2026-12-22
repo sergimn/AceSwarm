@@ -6,14 +6,12 @@ import { PARTS } from "../parts.ts";
 
 const E2E_DIR = join(import.meta.dirname, "..");
 const WORKFLOW = readFileSync(join(E2E_DIR, "../.github/workflows/e2e.yml"), "utf8");
-const MESH_SH = readFileSync(join(E2E_DIR, "mesh.sh"), "utf8");
 
 interface Runner {
   runtime: string;
   role: string;
   arch: string;
   part: string | undefined;
-  label: string;
   broadcasts: string[];
 }
 
@@ -46,7 +44,6 @@ function runners(): Runner[] {
     role: entry["role"]!,
     arch: entry["arch"]!,
     part: entry["part"],
-    label: entry["label"]!,
     broadcasts: entry["broadcasts"]!.split(","),
   }));
 }
@@ -59,11 +56,6 @@ function steps(): string[] {
 /** What `mesh.sh ip ROLE` prints. */
 function meshIp(role: string): string {
   return execFileSync("bash", [join(E2E_DIR, "mesh.sh"), "ip", role], { encoding: "utf8" }).trim();
-}
-
-/** The job name `mesh.sh` has for a role (its job_name function), which it looks the peer's job up by. */
-function meshJobName(role: string): string | undefined {
-  return new RegExp(String.raw`^\s+${role}\) echo "([^"]+)" ;;$`, "m").exec(MESH_SH)?.[1];
 }
 
 /** How many broadcasts the source job starts (`broadcast.sh start HOST COUNT`). */
@@ -143,14 +135,11 @@ describe("the stack jobs of the E2E workflow", () => {
     }
   });
 
-  it("have a mesh address of their own, and a job name that mesh.sh finds them by", () => {
+  it("have a mesh address of their own", () => {
     const addresses = stacks.map(({ role }) => meshIp(role));
     expect(new Set(addresses).size).toBe(stacks.length);
     for (const address of addresses) {
       expect(address).toMatch(/^192\.0\.2\.\d+$/);
-    }
-    for (const { role, label } of stacks) {
-      expect(meshJobName(role), `the job name of ${role} in mesh.sh`).toBe(`AceSwarm with real engines${label}`);
     }
   });
 
@@ -160,5 +149,31 @@ describe("the stack jobs of the E2E workflow", () => {
     expect(new Set(played).size).toBe(played.length);
     const made = Array.from({ length: broadcastCount() }, (_, index) => `bc${String(index + 1)}`);
     expect(played.toSorted((a, b) => a.localeCompare(b, "en", { numeric: true }))).toEqual(made);
+  });
+});
+
+describe("the jobs that make up the mesh", () => {
+  // Each job of e2e.yml as its own text.
+  const jobs = WORKFLOW.slice(WORKFLOW.indexOf("\njobs:\n"))
+    .split(/^ {2}(?=\w+:$)/m)
+    .slice(1);
+
+  it("can sign in to the tailnet, and give only the step that does so the two secrets", () => {
+    expect(jobs).toHaveLength(3);
+    for (const job of jobs) {
+      expect(job).toMatch(/^ {6}id-token: write$/m);
+      const signIn = job.split(/^ {6}- /m).filter((step) => step.includes("secrets."));
+      expect(signIn).toHaveLength(1);
+      expect(signIn[0]).toMatch(/^name: Join the tailnet$/m);
+      expect(signIn[0]).toContain("mesh.sh prepare");
+    }
+  });
+
+  it("leave the tailnet in their last step, whatever happened before", () => {
+    for (const job of jobs) {
+      const last = job.split(/^ {6}- /m).at(-1);
+      expect(last).toContain("mesh.sh leave");
+      expect(last).toContain("if: always()");
+    }
   });
 });
