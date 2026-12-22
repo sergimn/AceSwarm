@@ -1,0 +1,49 @@
+# Temporary: adds three devices that stay after the run, to see how the tailnet counts them. Not for main.
+name: Device count check
+
+on:
+  push:
+    branches: [claude/project-thread-in05gn]
+
+permissions: {}
+
+jobs:
+  devices:
+    name: Add three devices
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-26.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Add three devices
+        run: |
+          redact() {
+            sed -E -e 's#https?://[^ "]*#<link>#g' -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/<account>/g' \
+              -e 's/\b100\.[0-9.]+/<address>/g' -e 's/\bfd7a:[0-9a-f:]+/<address>/g' \
+              -e 's/[A-Za-z0-9.-]+\.ts\.net/<name>/g'
+          }
+          bin="$RUNNER_TEMP/ts"
+          docker build -q --output "type=local,dest=$bin" e2e/tailscale >/dev/null
+          for n in 1 2 3; do
+            dir="$RUNNER_TEMP/device-$n"
+            mkdir -p "$dir"
+            "$bin/tailscaled" --tun=userspace-networking --statedir="$dir" --socket="$dir/sock" --port=0 \
+              >"$dir/log" 2>&1 &
+            until [[ -S "$dir/sock" ]]; do sleep 0.2; done
+            token="$(curl -sSf -m 20 -G --data-urlencode "audience=$TS_AUDIENCE" \
+              -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -r .value)"
+            echo "::add-mask::$token"
+            "$bin/tailscale" --socket="$dir/sock" up --timeout=60s \
+              --client-id="$TS_CLIENT_ID?ephemeral=false&preauthorized=true" --id-token="$token" \
+              --advertise-tags=tag:ci --hostname="count-test-$n" --accept-dns=false --accept-routes=false 2>&1 | redact
+            "$bin/tailscale" --socket="$dir/sock" status --json |
+              jq -c '{name: .Self.HostName, online: .Self.Online, tags: .Self.Tags}'
+          done
+        env:
+          TS_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_AUDIENCE: ${{ secrets.TS_AUDIENCE }}
