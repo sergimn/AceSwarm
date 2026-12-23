@@ -15,6 +15,12 @@ const services = {
   netgw: netgw.loadConfig,
 };
 
+/** Settings for the E2E stack alone, which tests faster with them or places its peers by them. */
+const forE2e: Partial<Record<string, string[]>> = {
+  controller: ["TICK_MS", "RECOVERY_BASE_DELAY_SECONDS"],
+  netgw: ["PROBE_INTERVAL_SECONDS", "PEERS_INTERVAL_SECONDS", "GEOIP_STATIC"],
+};
+
 /** What a compose file sets in a service's environment, as written there. */
 function environmentOf(file: string, service: string): Record<string, string> {
   const body = new RegExp(String.raw`^  ${service}:\n((?:(?: {4}.*)?\n)*)`, "m").exec(file)?.[1] ?? "";
@@ -39,14 +45,16 @@ describe("settings", () => {
     expect(loadConfig(passed)).toEqual(loadConfig({ ENGINE_IMAGE: engineImage }));
   });
 
-  it.each(Object.entries(services))(
-    "compose.yaml or the E2E stack passes every setting of the %s",
-    (service, loadConfig) => {
-      const files = [compose, read("e2e/compose.e2e.yaml")];
-      const passed = new Set(files.flatMap((file) => Object.keys(environmentOf(file, service))));
-      expect(Object.keys(loadConfig({})).filter((name) => !passed.has(name))).toEqual([]);
-    },
-  );
+  it.each(Object.entries(services))("compose.yaml passes every setting of the %s", (service, loadConfig) => {
+    const passed = new Set(Object.keys(environmentOf(compose, service)));
+    const notPassed = Object.keys(loadConfig({})).filter((name) => !passed.has(name));
+    expect(new Set(notPassed)).toEqual(new Set(forE2e[service]));
+  });
+
+  it.each(Object.entries(forE2e))("the E2E stack uses the settings of the %s that only it has", (service, names) => {
+    const passed = Object.keys(environmentOf(read("e2e/compose.e2e.yaml"), service));
+    expect(passed).toEqual(expect.arrayContaining(names ?? []));
+  });
 
   it("has every setting of compose.yaml in .env.example", () => {
     const names = new Set(compose.matchAll(/\$\{(\w+)/g).map(([, name = ""]) => name));

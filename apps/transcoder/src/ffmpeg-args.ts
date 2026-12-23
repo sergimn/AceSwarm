@@ -48,10 +48,10 @@ export interface FfmpegPlan {
 
 /**
  * Whether ffmpeg decodes key frames only (`-skip_frame nokey`), which previews the stream for a
- * fraction of the CPU: with `PREVIEW_MODE=keyframes` and `thumbnails`,
- * while the full stream is copied. It only affects decoding, so the copied full stream keeps every
- * frame. A re-encoded full stream needs every frame decoded, or it would be made of the key frames
- * alone: a picture every few seconds.
+ * fraction of the CPU: with `PREVIEW_MODE=keyframes` and `thumbnails`, while the full stream is
+ * copied. It only affects decoding, so the copied full stream keeps every frame. A re-encoded full
+ * stream needs every frame decoded, or it would be made of the key frames alone: a picture every
+ * few seconds.
  *
  * It needs the broadcast to have key frames that ffmpeg takes for one: IDR frames, or frames with
  * a recovery point (SEI). A broadcast without them (an open GOP whose I frames are no recovery

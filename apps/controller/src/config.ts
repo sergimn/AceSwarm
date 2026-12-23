@@ -159,7 +159,7 @@ const schema = z
      * Only the E2E stack sets it, to test faster.
      */
     RECOVERY_BASE_DELAY_SECONDS: envInt(5),
-    RECOVERY_MAX_DELAY_SECONDS: envInt(300),
+    RECOVERY_MAX_DELAY_SECONDS: z.coerce.number().int().min(1).default(300),
     /**
      * While a stream's broadcast sends nothing new (the transcoder found its live edge stale, see
      * STALE_SOURCE_SECONDS there), the first wait before the next new engine. It doubles
