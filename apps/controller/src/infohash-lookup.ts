@@ -121,11 +121,13 @@ export class InfohashLookup {
     // all due again when a path comes back, doesn't keep the others from their turn.
     const inTurn = pending.toSorted((a, b) => this.of(a.id).lastAt - this.of(b.id).lastAt);
     for (const stream of inTurn) {
-      if (this.running.size >= LOOKUPS_AT_ONCE) {
-        return;
-      }
       const lookup = this.of(stream.id);
-      const newPath = lookup.duplicate === undefined && !paths.isSubsetOf(lookup.tried);
+      const known = lookup.duplicate !== undefined;
+      // A duplicate asks no engine, so it leaves the list on time whatever the others do.
+      if (!known && this.running.size >= LOOKUPS_AT_ONCE) {
+        continue;
+      }
+      const newPath = !known && !paths.isSubsetOf(lookup.tried);
       if (!lookup.running && (lookup.at <= this.now() || newPath)) {
         this.start(stream, lookup);
       }
