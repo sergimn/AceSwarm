@@ -59,7 +59,7 @@ ENGINE_CACHE_DIR=/mnt/ssd/aceswarm-cache
 - With the cache on disk, `ENGINE_MEMORY_CACHE_MB` no longer matters and `ENGINE_MEMORY_MB` may go down to 256.
 - **The overview dashboard shows it.** "Engine disk cache" has what each engine that a stream plays from says its cache on disk holds, against its limit, and "Free space for the disk cache" the room left on the folder's disk.
 
-[`.env.example`](../.env.example) has the details, and [architecture.md](architecture.md#engine-image) says how it works.
+[`.env.example`](../.env.example) has the details, and [Engines](architecture/engines.md#engine-image) says how it works.
 
 ## Podman
 

@@ -26,7 +26,7 @@ import { broadcasts, setBroadcastBlocked, setDirectPathBlocked, type Broadcast }
  * stream an engine of its own. ALLOW_HYPERACTIVE_MODE=false turns it off and keeps it off, and
  * HYPERACTIVE_TIMEOUT ends it by itself. The other stream keeps its picture throughout. Then
  * NORMAL_TIMEOUT puts AceSwarm to sleep: every engine goes, the page shows the sleeping screen,
- * and its Wake up button or a player outside the page wakes it up. See e2e/README.md.
+ * and its Wake up button or a player outside the page wakes it up.
  */
 test.describe.configure({ mode: "serial" });
 

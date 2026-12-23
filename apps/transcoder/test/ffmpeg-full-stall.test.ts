@@ -3,7 +3,7 @@
  * steadily like a live engine, at four times its pace. ffmpeg's HLS muxer holds the segment it
  * writes in memory until it can start the next one, and a copied video can only start one at a key
  * frame as ffmpeg sees it, so the full output stops while the preview and ffmpeg's frame count go
- * on (see "A full output that stops" in docs/architecture.md). The pipeline has to notice that by
+ * on (see "A full output that stops" in docs/architecture/transcoder.md). The pipeline has to notice that by
  * itself (see `StuckRuns`).
  *
  * Like `ffmpeg-gaps.test.ts`, it only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the

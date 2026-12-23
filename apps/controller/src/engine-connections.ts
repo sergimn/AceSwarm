@@ -21,7 +21,7 @@ export interface ConnectionEngine {
  * engine is connected as soon as one opens. So the answer says whether the engine's path reaches
  * the web, not whether it reaches Acestream's lookup servers, and an engine that reaches none of
  * the four answers after about 8 s. The arm64 engine needs the name lookups of engine/arm64-shim.py
- * to look the four names up: its Android C library finds none (see docs/architecture.md).
+ * to look the four names up: its Android C library finds none (see "The arm64 shim" in docs/architecture/engines.md).
  */
 export class EngineConnections {
   private readonly ace: Pick<AcestreamClient, "connected">;

@@ -5,7 +5,7 @@ description: How AceSwarm's end-to-end tests run with real Acestream engines, an
 
 # Real-engine E2E
 
-`e2e/README.md` is the full reference, with diagrams of the runners, the mesh and most specs. This is the short version.
+`e2e/README.md` is the full reference, with diagrams of the runners and the broadcasts. This is the short version.
 
 ## 1. Rules
 
@@ -61,7 +61,7 @@ No other check is known to be flaky.
 - Start from `resetStack(request)` (`e2e/tests/helpers.ts`) in `beforeAll`, and remove every fault the spec adds.
 - Put a new spec file into one of the two halves in `e2e/parts.ts`, the shorter one (a unit test fails for a file in none or both); a spec stays in one file, since its cases depend on each other. Both x86_64 runtimes have to pass. The arm64 job runs its own specs (`arm64-disk-cache.spec.ts` and `engine-logs.spec.ts`) and the cases of `standby.spec.ts` tagged `{ tag: "@arm64" }`: tag a case only when it has to hold for the arm64 engine too, and keep it to that runner's two broadcasts. Use `docker` and `compose` from `helpers.ts` and the fault setters from `mesh.ts`, never iptables or the runtime directly: on Podman the rules go into another chain. Pause and unpause by container ID or name with `docker(...)`, because `compose unpause` finds nothing on Podman (see `paths.spec.ts`). Use `MESH.self`, not a literal address.
 - Real engines are slow to start: `waitForPlaying` allows 180 s. Don't shorten a timeout to make a spec faster.
-- Update the spec table and the order diagram in `e2e/README.md`.
+- Update the spec table in `e2e/README.md`.
 
 ## 6. Check a real stream by hand
 

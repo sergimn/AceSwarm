@@ -36,7 +36,7 @@ test.afterEach(async () => {
  * a few seconds even with the UI open, and the player rides out the moment the controller (which
  * proxies the HLS) is gone. A hot standby isn't taken over: the new run starts a new one. The
  * engines only go when the whole stack goes down: the cleanup service removes them once the
- * controller stopped. See e2e/README.md.
+ * controller stopped.
  */
 test.describe.configure({ mode: "serial" });
 

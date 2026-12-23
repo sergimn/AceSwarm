@@ -31,7 +31,6 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * without starting an engine or going through the recovery ladder. A stream that plays also moves
  * to the standby on the favourite path, once that one is stable. It runs in Hyperactive mode, where
  * every stream has standbys; Normal mode then takes them away from a stream that nobody watches.
- * See e2e/README.md.
  *
  * The engine fails by being paused: it stops answering, as one that hangs. Cutting the direct path
  * off would not stall the stream here: its engine keeps getting the broadcast from the standby,

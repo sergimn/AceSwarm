@@ -2,7 +2,7 @@
  * A broadcast that changes its layout mid-stream: its video moves to other PIDs, then to another
  * codec and back, under program tables whose version never changes. ffmpeg stays on the streams
  * it found at its start, so the transcoder follows the tables itself, on the engine session it
- * has (see docs/architecture.md). Streams that only moved are passed on to the same ffmpeg run
+ * has (see "Layout changes" in docs/architecture/transcoder.md). Streams that only moved are passed on to the same ffmpeg run
  * under the PIDs it knows; for another codec a new run starts right at the change. The full
  * output is copied while the video is H.264 and re-encoded while it is not, whatever it was before.
  */

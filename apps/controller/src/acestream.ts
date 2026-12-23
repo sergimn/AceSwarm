@@ -205,9 +205,9 @@ export class AcestreamClient {
   /**
    * Every session is opened for several readers at once (`allow_multiple_threads_reading`): by
    * default an engine serves one reader of a broadcast at a time and turns the next away, which
-   * leaves a gap each time the transcoder changes who reads a session (see "Hot standby" in
-   * docs/architecture.md). The engine keeps the rule of the last session opened for a content, so
-   * every open of every kind carries it.
+   * leaves a gap each time the transcoder changes who reads a session (see "What a move costs" in
+   * docs/architecture/standby.md). The engine keeps the rule of the last session opened for a
+   * content, so every open of every kind carries it.
    */
   private async getstream(baseUrl: string, parameter: string, value: string, playerId: string): Promise<EngineSession> {
     const query = new URLSearchParams({

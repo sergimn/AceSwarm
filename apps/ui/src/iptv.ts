@@ -1,5 +1,5 @@
 /**
- * The playlist of every enabled stream for IPTV apps (see "IPTV playlist" in `docs/architecture.md`):
+ * The playlist of every enabled stream for IPTV apps (see "IPTV playlist" in `docs/architecture/external-players.md`):
  * what the page says of it.
  */
 

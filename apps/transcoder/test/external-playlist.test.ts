@@ -253,7 +253,7 @@ const WAITS_AT_MOST = 10 + 2 * (2.5 + NOTICE_SLACK);
  * test, but for the first behind a discontinuity, which a player fetches at once: ffmpeg keeps a
  * run's newest twenty files, which a run that writes faster than in real time, or segments of 1.5
  * seconds, go through sooner. So it is in the tests of catch-ups at 1.25 to 1.45 times real time.
- * VLC 3.0.20 asked for a segment up to 19 seconds after it was listed (see the notes' limits).
+ * VLC 3.0.20 asked for a segment up to 19 seconds after it was listed.
  */
 const FILE_LIFE = 24;
 /**
@@ -283,8 +283,8 @@ const BEHIND_SEEDS = [1763, 2277];
  * And two more: they keep the slate over a segment that came in its own time, or leave one out,
  * where how far behind the stream is doesn't start over at another ffmpeg run's first segment
  * (`ExternalPlaylist.behind`). That rule trades one stream for these two: of the wider runs' 8000,
- * seed 874 leaves out a segment in its own time with it (see the notes' limits), and passes
- * without it.
+ * seed 874 leaves out a segment in its own time with it (see "Limits of the slate" in
+ * docs/architecture/external-players.md), and passes without it.
  */
 const NEW_RUN_SEEDS = [826, 6777];
 /**
@@ -808,7 +808,7 @@ class Watch {
       // What comes in its own time is never left out once the stream is back. Right behind the
       // slate it may be: the slate lasted that much longer, and the stream's video has no gap. And
       // a few seconds after the stream delivered faster than in real time, which used up what the
-      // count had to spare (see the notes' limits).
+      // count had to spare (see "Limits of the slate" in docs/architecture/external-players.md).
       const fast = leftOut.at - this.fastAt <= FAST_SPAN;
       if (!behindSlate && !fast && leftOut.regular) {
         expect.fail(`${where}: ${uriOf(leftOut)} left out`);
@@ -1460,7 +1460,7 @@ describe("ExternalPlaylist", () => {
         // The wait ends just before the stream made up for its pause, as it doesn't come in its
         // own time, and ffmpeg writes the last of what it missed fast: those files go sooner. But
         // for the first behind a discontinuity, which a player fetches at once, every file listed
-        // is there for 24 seconds (see the notes' limits).
+        // is there for 24 seconds (see `FILE_LIFE`).
         expect(shortestLife(writes, listedAt, behindBreaks), where).toBeGreaterThanOrEqual(FILE_LIFE);
         for (const index of [200, 201, 202]) {
           segment(401, 1, index);
