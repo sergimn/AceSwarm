@@ -326,6 +326,28 @@ test("looks up a long list a few at a time, and all of it", async () => {
   expect(store.list()).toHaveLength(ids.length);
 });
 
+test("streams nobody can find, all due again as a path comes back, don't keep the ones behind them waiting", async () => {
+  const { lookup, store, answers, asked, clock, settings } = await rig();
+  const ids = Array.from({ length: LOOKUPS_AT_ONCE * 2 }, (_, index) => index.toString(16).padStart(2, "0").repeat(20));
+  await store.addMany(ids.map((aceId) => ({ aceId, isInfohash: false })));
+  const answered = Promise.withResolvers<undefined>();
+  answers.set("direct", async () => answered.promise.then(refused));
+  lookup.tick();
+  await vi.waitFor(() => {
+    expect(asked).toHaveLength(LOOKUPS_AT_ONCE * 2);
+  });
+  // The path goes and comes back while the first ones are looked up.
+  clock.now += 1000;
+  const { paths } = settings;
+  settings.paths = [];
+  lookup.tick();
+  settings.paths = paths;
+  answered.resolve(undefined);
+  await lookup.idle();
+  const order = asked.filter((question) => question.includes("content_id")).map((question) => question.slice(-40));
+  expect(order).toEqual([...ids, ...ids.slice(0, LOOKUPS_AT_ONCE)]);
+});
+
 test("a stream removed while it is looked up is gone, and one that can't be saved is tried again", async () => {
   const { lookup, run, store, clock, settled } = await rig();
   await add(store);

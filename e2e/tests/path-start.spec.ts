@@ -562,7 +562,7 @@ test("a new stream added while the direct path can't start streams starts on the
   const stream = await addStream(request, run.broadcasts[2]!.infohash, "Added while the direct path fails");
   run.laterId = stream.id;
   // The direct path is the favourite, but it can't start streams: the stream goes to the VPN at
-  // once, rather than lose three minutes on two failed starts there.
+  // once, rather than lose a minute and a half on two failed starts there.
   const shown = await followUntilPlaying(request, stream.id, 180_000);
   note(`the stream added while the direct path fails:\n${timeline(shown)}`);
   const playing = await waitForPlaying(request, stream.id, 30_000);
