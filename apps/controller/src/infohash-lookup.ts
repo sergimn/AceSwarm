@@ -57,6 +57,8 @@ interface Lookup extends LookupView {
   /** When it is looked up next; a duplicate leaves the list then. */
   at: number;
   waitMs: number;
+  /** When it was looked up last; 0 when it never was, or someone asked for it. */
+  lastAt: number;
   /** The paths it was last looked up on that have been up ever since: any other is worth a try at once. */
   tried: Set<string>;
   /** What an engine found, once it turned out that another stream has that infohash. */
@@ -115,12 +117,17 @@ export class InfohashLookup {
     if (paths.size === 0) {
       return;
     }
-    for (const stream of pending) {
-      if (this.running.size >= LOOKUPS_AT_ONCE) {
-        return;
-      }
+    // The one looked up longest ago first, so that a long list of streams nobody can find, which are
+    // all due again when a path comes back, doesn't keep the others from their turn.
+    const inTurn = pending.toSorted((a, b) => this.of(a.id).lastAt - this.of(b.id).lastAt);
+    for (const stream of inTurn) {
       const lookup = this.of(stream.id);
-      const newPath = lookup.duplicate === undefined && !paths.isSubsetOf(lookup.tried);
+      const known = lookup.duplicate !== undefined;
+      // A duplicate asks no engine, so it leaves the list on time whatever the others do.
+      if (!known && this.running.size >= LOOKUPS_AT_ONCE) {
+        continue;
+      }
+      const newPath = !known && !paths.isSubsetOf(lookup.tried);
       if (!lookup.running && (lookup.at <= this.now() || newPath)) {
         this.start(stream, lookup);
       }
@@ -135,6 +142,7 @@ export class InfohashLookup {
     }
 
     lookup.at = 0;
+    lookup.lastAt = 0;
     lookup.waitMs = FIRST_RETRY_MS;
     this.say(lookup, false, LOOKING_UP);
     this.tick();
@@ -162,6 +170,7 @@ export class InfohashLookup {
       running: false,
       at: 0,
       waitMs: FIRST_RETRY_MS,
+      lastAt: 0,
       tried: new Set<string>(),
       failed: false,
       since: this.now(),
@@ -174,6 +183,7 @@ export class InfohashLookup {
 
   private start(stream: PendingStream, lookup: Lookup): void {
     lookup.running = true;
+    lookup.lastAt = this.now();
     const run = this.run(stream, lookup)
       .catch((error: unknown) => {
         this.logger.warn({ err: error, stream: stream.id }, "could not save what the lookup of a stream found");

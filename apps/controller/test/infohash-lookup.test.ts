@@ -295,6 +295,25 @@ test("a stream that is in the list already says so for a while, and then leaves 
   expect(settled).toEqual([]);
 });
 
+test("a duplicate leaves the list on time while the others keep the engines busy", async () => {
+  const { lookup, run, store, answers, users, clock } = await rig();
+  await store.add({ aceId: INFOHASH, isInfohash: true, name: "Sports" });
+  await add(store);
+  await run();
+  const lost = Array.from({ length: LOOKUPS_AT_ONCE + 1 }, (_, index) => `d${String(index)}`.repeat(20));
+  await store.addMany(lost.map((aceId) => ({ aceId, isInfohash: false })));
+  const answered = Promise.withResolvers<undefined>();
+  answers.set("direct", async () => answered.promise.then(refused));
+  clock.now += DUPLICATE_SHOWN_MS;
+  lookup.tick();
+  await vi.waitFor(() => {
+    expect(store.listAll().map(({ id }) => id)).not.toContain(ID);
+  });
+  expect(users.size).toBe(LOOKUPS_AT_ONCE);
+  answered.resolve(undefined);
+  await lookup.idle();
+});
+
 test("a duplicate takes the place of the stream it repeats when that one is removed meanwhile", async () => {
   const { run, store, clock, settled } = await rig();
   const first = await store.add({ aceId: INFOHASH, isInfohash: true, name: "Sports" });
@@ -324,6 +343,38 @@ test("looks up a long list a few at a time, and all of it", async () => {
   await lookup.idle();
   expect(settled).toHaveLength(ids.length);
   expect(store.list()).toHaveLength(ids.length);
+});
+
+test("streams nobody can find, all due again as a path comes back, don't keep the ones behind them waiting", async () => {
+  const { lookup, store, answers, asked, clock, settings } = await rig();
+  const ids = Array.from({ length: LOOKUPS_AT_ONCE * 2 }, (_, index) => index.toString(16).padStart(2, "0").repeat(20));
+  await store.addMany(ids.map((aceId) => ({ aceId, isInfohash: false })));
+  const answered = Promise.withResolvers<undefined>();
+  answers.set("direct", async () => answered.promise.then(refused));
+  lookup.tick();
+  await vi.waitFor(() => {
+    expect(asked).toHaveLength(LOOKUPS_AT_ONCE * 2);
+  });
+  // The path goes and comes back while the first ones are looked up.
+  clock.now += 1000;
+  const { paths } = settings;
+  settings.paths = [];
+  lookup.tick();
+  settings.paths = paths;
+  answered.resolve(undefined);
+  await lookup.idle();
+  const order = (): string[] =>
+    asked.filter((question) => question.includes("content_id")).map((question) => question.slice(-40));
+  expect(order()).toEqual([...ids, ...ids.slice(0, LOOKUPS_AT_ONCE)]);
+
+  // The one that someone asks for goes before all others.
+  asked.length = 0;
+  settings.paths = [];
+  lookup.tick();
+  settings.paths = paths;
+  lookup.retry(streamIdOf(ids.at(-1) ?? ""));
+  await lookup.idle();
+  expect(order()).toEqual([ids.at(-1), ...ids.slice(0, -1)]);
 });
 
 test("a stream removed while it is looked up is gone, and one that can't be saved is tried again", async () => {
