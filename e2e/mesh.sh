@@ -255,14 +255,15 @@ remove_devices() {
     --data-urlencode "jwt=$token" "$api/oauth/token-exchange" | jq -er .access_token)" || return 1
   echo "::add-mask::$token"
   devices="$(curl -sSf -m 20 --retry 2 --retry-max-time 30 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
-    jq -r --arg name "$name" --arg before "$(date -u -d '-2 hours' +%FT%TZ)" '.devices[]
-      | (.hostname != "" and .hostname == $name) as $own
-      | select($own or ((.hostname | startswith("aceswarm-e2e-")) and .created < $before))
-      | "\(.nodeId) \($own)"')" || return 1
+    jq -r --arg name "$name" --arg before "$(date -u -d '-2 hours' +%FT%TZ)" '
+      [.devices[] | {id: .nodeId, host: (.hostname // ""), created} | .own = (.host != "" and .host == $name)
+        | select(.own or ((.host | startswith("aceswarm-e2e-")) and .created < $before))]
+      | sort_by(.own | not)[] | "\(.id) \(.own)"')" || return 1
   [[ "$devices" == *" true"* ]] || log "this runner was not in the tailnet"
   while read -r id own; do
     [[ -n "$id" ]] || continue
-    if ! curl -sSf -m 20 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$id"; then
+    if ! curl -sSf -m 20 --retry 2 --retry-max-time 30 -o /dev/null -X DELETE -H "Authorization: Bearer $token" \
+      "$api/device/$id"; then
       # Another job may have been faster with an old one.
       [[ "$own" == false ]] || failed=1
     elif [[ "$own" == true ]]; then
