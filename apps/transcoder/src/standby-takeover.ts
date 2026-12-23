@@ -1,23 +1,14 @@
 import type { Logger } from "@aceswarm/shared/logger";
 import { Counter, Histogram, type Registry } from "@prometheus-io/client";
 import { pcrAhead } from "./pcr.ts";
-import type { SourceRefusal, SourceStart } from "./source-reader.ts";
+import type { SourceStart } from "./source-reader.ts";
 import type { LentReader, StandbyTrail } from "./standby-readers.ts";
-
-/**
- * How a standby's session changed readers. `overlap`: the standby's reader read on until the
- * pipeline's got the stream, which a session opened for several readers allows (see
- * `AcestreamClient.startSession`). `released`: the engine turned the pipeline away while the
- * standby's reader read, as a session that takes one reader does, so that reader let go first.
- */
-export type TakeoverHow = "overlap" | "released";
 
 /**
  * What it cost to change the reader of a standby's session: from the standby's own reader, which
  * throws the data away, to the pipeline's, which feeds ffmpeg.
  */
 export interface Takeover {
-  how: TakeoverHow;
   /**
    * How long no reader got anything of the session at the change, in ms: from the standby reader's
    * last bytes to the pipeline's first, and 0 when the standby's reader still read then. Null when
@@ -32,17 +23,6 @@ export interface Takeover {
    * they saw it on different PIDs, or when the two are further apart than `MAX_JUMP_MS`.
    */
   streamJumpMs: number | null;
-  /**
-   * How many times the engine answered the pipeline's reader with text in place of video before it
-   * served it (`SourceRefusal` `text`): the reader asked again each time.
-   */
-  textAnswers: number;
-  /**
-   * How many times a reader of the pipeline ended without a byte of the stream before one got it
-   * (`SourceRefusal` `failed`): each cost the ffmpeg run it was for, and the pipeline opened the
-   * source again.
-   */
-  failedOpens: number;
 }
 
 /**
@@ -52,7 +32,7 @@ export interface Takeover {
 const MAX_JUMP_MS = 60_000;
 
 /** What the change of reader cost in time and in broadcast, from what the standby's reader last got and how the pipeline's began. */
-export function measureTakeover(trail: StandbyTrail, start: SourceStart): Pick<Takeover, "gapMs" | "streamJumpMs"> {
+export function measureTakeover(trail: StandbyTrail, start: SourceStart): Takeover {
   const { lastBytesAt } = trail;
   const before = start.pcr === undefined ? undefined : trail.lastPcr(start.pcr.pid);
   const jump = start.pcr === undefined || before === undefined ? undefined : Math.round(pcrAhead(start.pcr.ms, before));
@@ -64,21 +44,14 @@ export function measureTakeover(trail: StandbyTrail, start: SourceStart): Pick<T
   };
 }
 
-/** From a change of reader that lost nothing to one that waited out several refusals and reopens. */
+/** From a change of reader that lost nothing to one whose standby had stopped reading long before. */
 const BUCKETS = [0.1, 0.25, 0.5, 1, 1.5, 2, 3, 5, 8, 13, 20, 30];
-/** Every way an engine turns a reader away (see `SourceRefusal`). */
-const REFUSALS = ["text", "failed"] as const satisfies readonly SourceRefusal[];
-const HOWS = ["overlap", "released"] as const satisfies readonly TakeoverHow[];
 
 /** A takeover that waits for the pipeline's reader to get the stream. */
 interface Pending {
   source: string;
-  /** The standby's reader, which reads on until then, unless the engine turns the pipeline away. */
+  /** The standby's reader, which reads on until then. */
   reader: LentReader;
-  /** It let go already (see `TakeoverHow`). */
-  released: boolean;
-  textAnswers: number;
-  failedOpens: number;
 }
 
 /**
@@ -87,16 +60,13 @@ interface Pending {
  * start from a standby is as quick as this lets it be.
  *
  * The standby's reader reads on while the pipeline's connects, so that the session is never
- * without a reader, and stops once the pipeline's has the stream. A session that takes one reader
- * (one opened before every session was opened for several, or an engine that doesn't know how)
- * turns the pipeline away meanwhile: the standby's reader then lets go at once, and the pipeline,
- * which opens a source again that turned it away, gets the stream on a later try.
+ * without a reader, and stops once the pipeline's has the stream. That takes a session opened for
+ * several readers, as the controller opens every one (see `AcestreamClient.startSession`).
  */
 export class StandbyTakeovers {
-  readonly count: Counter<"stream" | "how">;
+  readonly count: Counter<"stream">;
   readonly gaps: Histogram<"stream">;
   readonly lost: Histogram<"stream">;
-  readonly refusals: Counter<"stream" | "how">;
   /** The source each stream's pipeline is taking over from a standby's reader, until its stream comes. */
   private readonly pending = new Map<string, Pending>();
   /** The streams whose series began at 0 (see `track`). */
@@ -112,11 +82,8 @@ export class StandbyTakeovers {
       name: "aceswarm_pipeline_standby_takeovers_total",
       help:
         "Times the stream's pipeline took a hot standby's session over from the standby's reader (a failover, " +
-        "a move to that standby, or a start from it), by how the session changed readers (overlap: the " +
-        "standby's reader read on until the pipeline's had the stream, so the session was never without a " +
-        "reader; released: the engine turned the pipeline away while the standby's reader read, as a session " +
-        "that takes one reader does, so that reader let go first and the pipeline opened the session again)",
-      labelNames: ["stream", "how"],
+        "a move to that standby, or a start from it)",
+      labelNames: ["stream"],
       registers,
     });
     this.gaps = new Histogram({
@@ -139,18 +106,6 @@ export class StandbyTakeovers {
       buckets: BUCKETS,
       registers,
     });
-    this.refusals = new Counter({
-      name: "aceswarm_pipeline_standby_takeover_refusals_total",
-      help:
-        "Times an engine turned the stream's pipeline away as the reader of a hot standby's session that it " +
-        "was taking over from the standby's reader, as a session that takes one reader does while it counts " +
-        'another, by how (text: it answered with a short text in place of video, "failed to seek", and the ' +
-        "reader asked again a second later; failed: the reader ended without a byte of the stream, as when " +
-        "the engine's answer is one the HTTP client rejects, which cost an ffmpeg run before the pipeline " +
-        "opened the source again)",
-      labelNames: ["stream", "how"],
-      registers,
-    });
   }
 
   /**
@@ -166,59 +121,27 @@ export class StandbyTakeovers {
     this.tracked.add(stream);
     this.gaps.zero({ stream });
     this.lost.zero({ stream });
-    for (const how of REFUSALS) {
-      this.refusals.inc({ stream, how }, 0);
-    }
-    for (const how of HOWS) {
-      this.count.inc({ stream, how }, 0);
-    }
+    this.count.inc({ stream }, 0);
   }
 
   /**
    * The stream's pipeline opens `source` from now on. With `reader`, a standby's reader had it
-   * until now, and reads on for the takeover. Returns whether a takeover waits for the pipeline's
-   * reader: also one that began before, when the pipeline opens the same source once more.
+   * until now, and reads on for the takeover. One that began before goes on when the pipeline opens
+   * the same source once more.
    */
-  opening(stream: string, source: string, reader: LentReader | undefined): boolean {
+  opening(stream: string, source: string, reader: LentReader | undefined): void {
     if (reader === undefined && this.pending.get(stream)?.source === source) {
-      return true;
+      return;
     }
     this.forget(stream);
     if (reader !== undefined) {
-      this.pending.set(stream, { source, reader, released: false, textAnswers: 0, failedOpens: 0 });
+      this.pending.set(stream, { source, reader });
     }
-    return reader !== undefined;
   }
 
   /** The source the stream's pipeline is taking over, whose standby reader is no longer the standbys' own. */
   taking(stream: string): string | undefined {
     return this.pending.get(stream)?.source;
-  }
-
-  /**
-   * The engine turned a reader of the stream's pipeline away from `source`. It counts when a
-   * takeover waits for it, and the standby's reader lets go: the session may take one reader.
-   */
-  refused(stream: string, source: string, how: SourceRefusal): void {
-    const pending = this.pending.get(stream);
-    if (pending?.source !== source) {
-      return;
-    }
-    if (how === "text") {
-      pending.textAnswers += 1;
-    } else {
-      pending.failedOpens += 1;
-    }
-    this.refusals.inc({ stream, how });
-    if (pending.released) {
-      return;
-    }
-    pending.released = true;
-    void pending.reader.close();
-    this.logger.info(
-      { stream, how },
-      "the engine turned the pipeline away from a standby's session: its reader lets go",
-    );
   }
 
   /**
@@ -231,13 +154,10 @@ export class StandbyTakeovers {
       return undefined;
     }
     this.pending.delete(stream);
-    const { textAnswers, failedOpens } = pending;
-    const how: TakeoverHow = pending.released ? "released" : "overlap";
-    const measured = measureTakeover(pending.reader.trail(), start);
-    const takeover: Takeover = { how, ...measured, textAnswers, failedOpens };
+    const takeover = measureTakeover(pending.reader.trail(), start);
     void pending.reader.close();
     this.logger.info({ stream, ...takeover }, "took over a standby's session");
-    this.count.inc({ stream, how });
+    this.count.inc({ stream });
     if (takeover.gapMs !== null) {
       this.gaps.observe({ stream }, takeover.gapMs / 1000);
     }

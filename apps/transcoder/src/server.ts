@@ -19,12 +19,6 @@ import { makeSlate, slateFile, type RunFfmpeg } from "./slate.ts";
 import { DEFAULT_STUCK_LIMITS } from "./stuck-runs.ts";
 
 /**
- * How many times the pipeline opens a source again that it takes over from a standby's reader (see
- * `start`): a session that takes one reader turns it away while that reader reads, and for a
- * moment after it let go.
- */
-const REOPENS_AFTER_RELEASE = 5;
-/**
  * The playlists for players outside the page, such as VLC (see `ExternalPlaylist`). Their own
  * addresses also let the controller tell who asks for them. The stream's segments in them are its
  * ffmpeg runs' own files: a playlist names them relative to the stream.
@@ -313,9 +307,6 @@ export class PipelineManager {
           sourceStarted: (stream, from, start) => {
             this.takeovers.started(stream, from, start);
           },
-          sourceRefused: (stream, from, how) => {
-            this.takeovers.refused(stream, from, how);
-          },
           fullSegment: this.segmentsTo(playlists.external),
           originalSegment: this.segmentsTo(playlists.original),
         },
@@ -340,14 +331,12 @@ export class PipelineManager {
       this.slates.inc({ stream: id }, 0);
     }
     // A standby that becomes the source: the pipeline reads it from now on, for ffmpeg. The
-    // standby's reader reads on until the pipeline's has the stream, or until the engine turns the
-    // pipeline away because the session takes one reader (see `StandbyTakeovers`): the pipeline
-    // then opens the source again if its run fails before any video.
-    const takeover = this.takeovers.opening(id, source, this.standbys.get(id)?.lend(source));
+    // standby's reader reads on until the pipeline's has the stream (see `StandbyTakeovers`).
+    this.takeovers.opening(id, source, this.standbys.get(id)?.lend(source));
     // Before the new run is made, which then starts in the mode it needs.
     pipeline.setInFull(inFull, handover ? "hand-over" : "record");
     try {
-      await pipeline.start(source, handover, takeover ? REOPENS_AFTER_RELEASE : 0, stat);
+      await pipeline.start(source, handover, stat);
     } catch (error) {
       this.takeovers.forget(id, source);
       throw error;

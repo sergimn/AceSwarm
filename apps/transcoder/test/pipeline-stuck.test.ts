@@ -47,12 +47,6 @@ function fakeFfmpeg(pid: number, signals: string[]): ChildProcess {
   return child;
 }
 
-/** It fails before any video, as when the engine still lets go of the reader it replaces. */
-function exit(child: ChildProcess | undefined): void {
-  Object.assign(child ?? {}, { exitCode: 183 });
-  child?.emit("exit", 183, null);
-}
-
 /** How a run makes the full output's video: the first `-c:v` is that output's. */
 function fullCodec(args: string[] | undefined): string | undefined {
   return args?.[args.indexOf("-c:v") + 1];
@@ -261,32 +255,6 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     expect(runs).toHaveLength(2);
     expect(instance.status()).toMatchObject({ lastFrameAt: new Date(clock.now).toISOString(), restartedAt });
-  });
-
-  it("opens the source again when the run that replaced a stuck one fails before any video", async () => {
-    const instance = start();
-    await instance.start("http://engine-1/play", false);
-    (children[0]?.stderr as PassThrough).write(H264);
-    for (let at = 1; at <= 10; at += 1) {
-      await second(0, true, at * 25);
-    }
-    for (let at = 11; at <= 40; at += 1) {
-      await second(0, false, at * 25);
-    }
-    await eventually(() => {
-      expect(runs).toHaveLength(2);
-    });
-    exit(children[1]);
-    clock.now += 1000;
-    await instance.sync();
-    await eventually(() => {
-      expect(runs).toHaveLength(3);
-    });
-    expect(reasons).toEqual(["start", "full-output-stalled", "reopen"]);
-    // The stream's last frame is still the stalled run's: the controller still waits for the new one.
-    const { lastFrameAt, restartedAt } = instance.status();
-    expect(lastFrameAt).not.toBeNull();
-    expect(Date.parse(restartedAt ?? "") - Date.parse(lastFrameAt ?? "")).toBeLessThanOrEqual(1000);
   });
 
   it("re-encodes the full stream when the copy that replaced a stalled one gets no segment either", async () => {

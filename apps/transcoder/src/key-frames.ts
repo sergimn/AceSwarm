@@ -18,13 +18,6 @@ import type { ProgressBlock } from "./progress.ts";
 export const KEY_FRAMES_PATIENCE_MS = 45_000;
 
 /**
- * How many times the source is opened again when the run that decodes every frame fails before
- * any video: a session that takes one reader may still refuse a new one for a moment after the
- * run it replaces let go (see `StandbyTakeovers`).
- */
-export const REOPENS_AFTER_FALLBACK = 5;
-
-/**
  * How a stream's ffmpeg decodes its broadcast (see `KeyFrames.decoding`):
  * - `key-frames`: key frames only, and they gave a frame (in this run or an earlier one), so it stays so;
  * - `key-frames-waiting`: key frames only, with no frame of them yet, so it may still fall back;

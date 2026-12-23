@@ -4033,13 +4033,13 @@
     },
     {
       "type": "timeseries",
-      "title": "Moves to a standby per hour, by how the readers changed",
+      "title": "Moves to a standby per hour",
       "id": 92,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many times, in the hour before each point, a stream took a hot standby's session over (a failover, a move to that standby, or a start from it), by how the session changed readers (aceswarm_pipeline_standby_takeovers_total). overlap (green): the standby's reader read on until the stream's ffmpeg had the stream, as a session opened for several readers allows, so the session was never without a reader and no ffmpeg run was lost. released (orange): the engine turned ffmpeg away while the standby's reader read, as a session that takes one reader does, so that reader let go first and ffmpeg opened the session again: such a move waits for the engine, which the next panels show. AceSwarm opens every session for several readers, so released tells of a session opened before it did, or of an engine that doesn't follow that. Hover to tell the streams apart.",
+      "description": "How many times, in the hour before each point, a stream took a hot standby's session over (aceswarm_pipeline_standby_takeovers_total): a failover, a move to that standby, or a start from it.",
       "gridPos": {
         "h": 8,
         "w": 6,
@@ -4048,10 +4048,10 @@
       },
       "targets": [
         {
-          "expr": "sum by (stream, how) (increase(aceswarm_pipeline_standby_takeovers_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
+          "expr": "sum by (stream) (increase(aceswarm_pipeline_standby_takeovers_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
           "range": true,
           "instant": false,
-          "legendFormat": "{{name}} ({{how}})",
+          "legendFormat": "{{name}}",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -4073,38 +4073,7 @@
           "decimals": 0,
           "min": 0
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(overlap\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(released\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "options": {}
     },
@@ -4116,7 +4085,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "When a stream fails over to a hot standby, moves to one or starts from one, the transcoder, which read the standby's session only to keep it hot, starts to read it for the players. This is how long nothing of that session came at the change of reader (aceswarm_pipeline_standby_takeover_gap_seconds): from the last bytes the standby's reader got to the first bytes the stream's ffmpeg got, and 0 when the standby's reader still read then. That reader reads on until ffmpeg has the stream, so a move shows 0. One shows a wait when the engine turned ffmpeg away meanwhile (a released move in the panel to the left): the standby's reader then lets go first, and the wait is the time until the engine serves ffmpeg (it turns a new reader away for a moment after the last one left), with the second the stream waits before each new try. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point, and neither has a move right after the transcoder started again.",
+      "description": "When a stream fails over to a hot standby, moves to one or starts from one, the transcoder, which read the standby's session only to keep it hot, starts to read it for the players. This is how long nothing of that session came at the change of reader (aceswarm_pipeline_standby_takeover_gap_seconds): from the last bytes the standby's reader got to the first bytes the stream's ffmpeg got, and 0 when the standby's reader still read then. That reader reads on until ffmpeg has the stream, so a move shows 0. One shows a wait when the standby's reader had stopped by then, as when its connection to the engine broke. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point, and neither has a move right after the transcoder started again.",
       "gridPos": {
         "h": 8,
         "w": 6,
@@ -4168,7 +4137,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How much of the broadcast no reader of the standby's session got when a stream took that session over, by the broadcast's own clock (aceswarm_pipeline_standby_takeover_lost_seconds): from the last of it the standby's reader got to the first of it the stream's ffmpeg got. The standby's reader reads on until ffmpeg has the stream, and the engine sends both the same pieces, so nothing is skipped: such a move shows 0 when ffmpeg began with the piece the standby's reader had just got, and one step of the broadcast's clock (under 100 ms) when it began with the next one. A move in which the standby's reader let go first (a released move in the first panel) skips what the broadcast sent while ffmpeg waited for the engine. It is not what players missed: in a move of a stream that plays, the old source covers that time. It is known to the nearest clock reference of the broadcast, which come 40 to 100 ms apart. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point, and neither has a move right after the transcoder started again.",
+      "description": "How much of the broadcast no reader of the standby's session got when a stream took that session over, by the broadcast's own clock (aceswarm_pipeline_standby_takeover_lost_seconds): from the last of it the standby's reader got to the first of it the stream's ffmpeg got. The standby's reader reads on until ffmpeg has the stream, and the engine sends both the same pieces, so nothing is skipped: such a move shows 0 when ffmpeg began with the piece the standby's reader had just got, and one step of the broadcast's clock (under 100 ms) when it began with the next one. A move whose standby's reader had stopped by then skips what the broadcast sent in between. It is not what players missed: in a move of a stream that plays, the old source covers that time. It is known to the nearest clock reference of the broadcast, which come 40 to 100 ms apart. Moves within one step of the graph (a minute, more at longer ranges) share a point, their average. A stream that never moved to a standby has no point, and neither has a move right after the transcoder started again.",
       "gridPos": {
         "h": 8,
         "w": 6,
@@ -4214,83 +4183,6 @@
     },
     {
       "type": "timeseries",
-      "title": "Engine refusals at moves to a standby per hour",
-      "id": 91,
-      "datasource": {
-        "type": "prometheus",
-        "uid": "${datasource}"
-      },
-      "description": "How many times, in the hour before each point, an engine turned a stream's ffmpeg away as the reader of the hot standby's session it was taking over (aceswarm_pipeline_standby_takeover_refusals_total), as a session that takes one reader does while it counts the standby's reader, and for a moment after that one left, by how. text (orange): the engine answered with a short text in place of video (\"failed to seek\"), and the reader asked again a second later, so each adds about a second to the move. failed (red): the reader ended without a byte of the stream, as when the engine's answer is one the HTTP client rejects: each costs the ffmpeg run it was for, and the stream opens the source again with a new one. None while the engines serve several readers of a session, as AceSwarm asks of each session it opens. Hover to tell the streams apart.",
-      "gridPos": {
-        "h": 8,
-        "w": 6,
-        "x": 18,
-        "y": 258
-      },
-      "targets": [
-        {
-          "expr": "sum by (stream, how) (increase(aceswarm_pipeline_standby_takeover_refusals_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
-          "range": true,
-          "instant": false,
-          "legendFormat": "{{name}} ({{how}})",
-          "refId": "A",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "${datasource}"
-          }
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "short",
-          "custom": {
-            "drawStyle": "bars",
-            "fillOpacity": 60,
-            "stacking": {
-              "mode": "normal",
-              "group": "A"
-            }
-          },
-          "decimals": 0,
-          "min": 0
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(text\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(failed\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "red"
-                }
-              }
-            ]
-          }
-        ]
-      },
-      "options": {}
-    },
-    {
-      "type": "timeseries",
       "title": "Second sessions avoided per hour",
       "id": 93,
       "datasource": {
@@ -4300,9 +4192,9 @@
       "description": "Tries of a stream to move to a path's shared engine, in the hour before each point, that opened no second session of its content there, because the engine was the one the stream plays from already (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own would cut the stream as soon as either goes. A move that fails and is tried again counts again.",
       "gridPos": {
         "h": 8,
-        "w": 8,
-        "x": 0,
-        "y": 266
+        "w": 6,
+        "x": 18,
+        "y": 258
       },
       "targets": [
         {
@@ -4344,7 +4236,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 274
+        "y": 266
       },
       "panels": []
     },
@@ -4361,7 +4253,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 275
+        "y": 267
       },
       "targets": [
         {
@@ -4415,7 +4307,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 275
+        "y": 267
       },
       "targets": [
         {
@@ -4477,7 +4369,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 275
+        "y": 267
       },
       "targets": [
         {
@@ -4534,7 +4426,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 283
+        "y": 275
       },
       "targets": [
         {
@@ -4575,7 +4467,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 291
+        "y": 283
       },
       "panels": []
     },
@@ -4592,7 +4484,7 @@
         "h": 6,
         "w": 24,
         "x": 0,
-        "y": 292
+        "y": 284
       },
       "targets": [
         {
@@ -4656,7 +4548,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 298
+        "y": 290
       },
       "targets": [
         {
@@ -4761,7 +4653,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 298
+        "y": 290
       },
       "targets": [
         {
@@ -4826,7 +4718,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 298
+        "y": 290
       },
       "targets": [
         {
@@ -4883,7 +4775,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 306
+        "y": 298
       },
       "targets": [
         {
@@ -4931,7 +4823,7 @@
         "h": 8,
         "w": 8,
         "x": 12,
-        "y": 306
+        "y": 298
       },
       "targets": [
         {
@@ -4971,7 +4863,7 @@
         "h": 8,
         "w": 4,
         "x": 20,
-        "y": 306
+        "y": 298
       },
       "targets": [
         {
@@ -5036,7 +4928,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 314
+        "y": 306
       },
       "panels": []
     },
@@ -5052,7 +4944,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 315
+        "y": 307
       },
       "targets": [
         {
@@ -5088,7 +4980,7 @@
         "h": 8,
         "w": 9,
         "x": 0,
-        "y": 325
+        "y": 317
       },
       "targets": [
         {
@@ -5233,7 +5125,7 @@
         "h": 8,
         "w": 9,
         "x": 9,
-        "y": 325
+        "y": 317
       },
       "targets": [
         {
@@ -5376,7 +5268,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 325
+        "y": 317
       },
       "targets": [
         {
@@ -5471,7 +5363,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 333
+        "y": 325
       },
       "targets": [
         {
@@ -5506,7 +5398,7 @@
         "h": 12,
         "w": 24,
         "x": 0,
-        "y": 343
+        "y": 335
       },
       "targets": [
         {

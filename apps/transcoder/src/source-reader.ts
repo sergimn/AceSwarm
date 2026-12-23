@@ -73,15 +73,6 @@ export interface SourceStart {
   pcr?: PcrReading;
 }
 
-/**
- * How an engine turned a reader away before any of its stream came. `text`: it answered with text
- * in place of video, and the reader asks again. `failed`: the reader ended without a byte of the
- * stream (the connection failed, the HTTP client rejected the answer, or it gave up asking). An
- * engine that still counts another reader of the broadcast was seen to do the second: its answer
- * fails the request with "Response does not match the HTTP/1.1 protocol".
- */
-export type SourceRefusal = "text" | "failed";
-
 export interface SourceRequest {
   /** The engine's playback URL. */
   source: string;
@@ -105,8 +96,6 @@ export interface SourceRequest {
   cutPoints?: CutPoints;
   /** The engine's stream began to come (see `SourceStart`). Told once, also to the sink of a later run. */
   onStart?: (start: SourceStart) => void;
-  /** The engine turned the reader away before any of its stream came (see `SourceRefusal`), each time it did. */
-  onRefused?: (how: SourceRefusal) => void;
   /** The reader is done: the engine ended the stream, the connection failed, or nothing came for too long. */
   onEnd: (end: SourceEnd) => void;
 }
@@ -176,8 +165,7 @@ type Piece = { sink: Sink; bytes: Uint8Array } | { sink: Sink; end: true };
  *   ("failed to seek"), which ffmpeg takes for invalid data. The reader asks again every second
  *   for as long as it would wait for data, without an ffmpeg run failing each time.
  *
- * Anything that is not MPEG-TS is passed on as it comes. A session takes one reader, unless it was
- * opened for several (see `StandbyTakeovers`).
+ * Anything that is not MPEG-TS is passed on as it comes.
  */
 class EngineReader implements SourceReader {
   private readonly request: SourceRequest;
@@ -301,7 +289,6 @@ class EngineReader implements SourceReader {
         return { ready: true, reason: `the engine answered ${String(response.status)}` };
       }
       if (isTextAnswer(response)) {
-        this.request.onRefused?.("text");
         return { ready: false, reason: `the engine answered "${await answerOf(response)}" instead of video` };
       }
       for await (const chunk of response.body) {
@@ -327,14 +314,8 @@ class EngineReader implements SourceReader {
     }
   }
 
-  /**
-   * The reader is done with the engine: a stream that ended before it showed a PCR began all the
-   * same, and one that never brought a byte was turned away.
-   */
+  /** The reader is done with the engine: a stream that ended before it showed a PCR began all the same. */
   private began(): void {
-    if (this.start?.bytes === 0 && !this.stopped()) {
-      this.request.onRefused?.("failed");
-    }
     this.started(new Uint8Array(0), true);
   }
 
