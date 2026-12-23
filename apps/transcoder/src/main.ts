@@ -8,6 +8,7 @@ import {
   loadConfig,
   PLAYLIST_SIZE,
   PORT,
+  previewMode,
   SEGMENT_SECONDS,
   THUMBNAIL_INTERVAL_SECONDS,
 } from "./config.ts";
@@ -32,7 +33,7 @@ const manager = new PipelineManager(
     },
     originalVideo: config.ORIGINAL_VIDEO,
     plan: {
-      previewMode: config.PREVIEW_MODE,
+      previewMode: previewMode(config),
       previewHeight: config.PREVIEW_HEIGHT,
       previewFps: config.PREVIEW_FPS,
       previewBitrateKbps: config.PREVIEW_BITRATE_KBPS,
@@ -50,6 +51,6 @@ const manager = new PipelineManager(
 await manager.clean();
 registerRoutes(service, manager);
 await runService(service, PORT, logger, () => manager.stopAll());
-logger.info({ port: PORT, previewMode: config.PREVIEW_MODE }, "transcoder ready");
+logger.info({ port: PORT, previewMode: previewMode(config) }, "transcoder ready");
 // After the old output is gone, and without holding the start up: it takes ffmpeg a few seconds.
 await manager.prepareSlate();

@@ -676,8 +676,8 @@ test("shows thumbnails only while the admin allows nothing else, whatever the br
   page,
   request,
 }) => {
-  // The stack runs with PREVIEW_MODE=video, so browsers choose. Here the page gets the snapshots a
-  // controller sends with PREVIEW_MODE=thumbnails while `thumbnailsOnly` says so.
+  // The stack runs without LOW_CPU_PREVIEWS, so browsers choose. Here the page gets the
+  // snapshots a controller sends with it set while `thumbnailsOnly` says so.
   expect((await snapshot(request)).tilePreviews).toEqual({ thumbnailsOnly: false });
   let thumbnailsOnly = true;
   const current = async (): Promise<Snapshot> => ({

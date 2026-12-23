@@ -585,7 +585,7 @@ describe("Pipeline with a source's live edge", () => {
     expect(instance.status().liveEdge).toBeNull();
   });
 
-  it("publishes a source that makes no preview, as with PREVIEW_MODE=thumbnails, and has no preview to serve", async () => {
+  it("publishes a source that makes no preview, as with LOW_CPU_PREVIEWS, and has no preview to serve", async () => {
     const instance = start({ previewMode: "thumbnails" });
     await instance.start("http://e1/play", false);
     frames(25);

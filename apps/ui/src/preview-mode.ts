@@ -30,9 +30,9 @@ export function savePreviewChoice(mode: PreviewMode, storage: StorageSource = br
 }
 
 /**
- * What the tiles show. The admin's thumbnails only (PREVIEW_MODE=thumbnails, which every snapshot
- * tells) wins over the browser's choice. That choice stays kept: the browser goes back to it once
- * the admin lifts the restriction.
+ * What the tiles show. The admin's thumbnails only (LOW_CPU_PREVIEWS, which every snapshot
+ * carries) wins over the browser's choice. That choice stays kept: the browser goes back to it
+ * once the admin lifts the restriction.
  */
 export function effectivePreviewMode(choice: PreviewMode, thumbnailsOnly: boolean): PreviewMode {
   return thumbnailsOnly ? "thumbnails" : choice;

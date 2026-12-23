@@ -258,8 +258,8 @@ export interface EnginesNetworkView {
 /** How the grid's tiles may show their streams, as the admin set it in `.env`. */
 export interface TilePreviewsView {
   /**
-   * Tiles only show thumbnails (PREVIEW_MODE=thumbnails), whatever a browser chose under
-   * Settings, and the transcoder makes no live previews: the streams' `hls.preview` playlists stay empty.
+   * Tiles only show thumbnails (LOW_CPU_PREVIEWS), whatever a browser chose under Settings,
+   * and the transcoder makes no live previews: the streams' `hls.preview` playlists stay empty.
    */
   thumbnailsOnly: boolean;
 }

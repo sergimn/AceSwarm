@@ -160,7 +160,7 @@ const orchestrator: Orchestrator = new Orchestrator({
     delayMs: config.PATH_CANARY_DELAY_SECONDS * 1000,
     maxWaitMs: config.PATH_CANARY_MAX_WAIT_SECONDS * 1000,
   },
-  thumbnailsOnly: config.PREVIEW_MODE === "thumbnails",
+  thumbnailsOnly: config.LOW_CPU_PREVIEWS,
   enginesNetwork: () => enginesNetwork.view(),
   modes: {
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
@@ -266,7 +266,7 @@ logger.info(
   {
     port: PORT,
     strategy: config.PATH_STRATEGY,
-    previewMode: config.PREVIEW_MODE,
+    lowCpuPreviews: config.LOW_CPU_PREVIEWS,
     mode: orchestrator.modes.mode,
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
     hyperactiveTimeoutMinutes: config.HYPERACTIVE_TIMEOUT,

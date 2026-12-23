@@ -61,7 +61,7 @@ export interface OrchestratorDeps {
   standby?: StandbySettings;
   /** How many standbys start at once across every stream (10 by default). */
   standbyStartsMax?: number;
-  /** The admin allows thumbnails only in the tiles (PREVIEW_MODE=thumbnails); off by default. */
+  /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
   thumbnailsOnly?: boolean;
   /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`). */
   enginesNetwork: () => EnginesNetworkView;

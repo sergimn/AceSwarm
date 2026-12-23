@@ -1,5 +1,4 @@
 import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
-import { PREVIEW_MODES } from "@aceswarm/shared/settings";
 import { buildInfo, isReleaseVersion } from "@aceswarm/shared/version";
 import { z } from "zod";
 import { parseInternal } from "./engines-network.ts";
@@ -214,11 +213,10 @@ const schema = z
      */
     VIEWER_PING_SECONDS: z.coerce.number().int().min(5).default(60),
     /**
-     * How the transcoder makes the previews, which reads the same setting. The controller only needs
-     * to know of `thumbnails`: the tiles then show those alone, on every screen, and browsers can't
-     * choose Live video under Settings.
+     * The tiles only show thumbnails, on every screen: browsers can't choose Live video under
+     * Settings. The transcoder reads the same setting and makes no live previews.
      */
-    PREVIEW_MODE: z.enum(PREVIEW_MODES).default("video"),
+    LOW_CPU_PREVIEWS: envBool(false),
     /** Settings in the UI may turn Hyperactive mode on; the controller refuses it otherwise. */
     ALLOW_HYPERACTIVE_MODE: envBool(true),
     /** Minutes after Hyperactive mode was last asked for that it goes back to Normal; 0 never does. */

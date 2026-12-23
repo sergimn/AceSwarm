@@ -202,12 +202,13 @@ describe("hot standby settings", () => {
 });
 
 describe("tile previews", () => {
-  it("are live video by default, and take the transcoder's three modes", () => {
-    expect(loadConfig({}).PREVIEW_MODE).toBe("video");
-    for (const mode of ["video", "keyframes", "thumbnails"]) {
-      expect(loadConfig({ PREVIEW_MODE: mode }).PREVIEW_MODE).toBe(mode);
+  it("leaves the choice to each browser unless the admin turned on low CPU previews", () => {
+    expect(loadConfig({}).LOW_CPU_PREVIEWS).toBe(false);
+    // compose.yaml passes "false" while the line in .env stays commented out.
+    expect(loadConfig({ LOW_CPU_PREVIEWS: "false" }).LOW_CPU_PREVIEWS).toBe(false);
+    for (const value of ["true", "TRUE", "1", "yes", "on"]) {
+      expect(loadConfig({ LOW_CPU_PREVIEWS: value }).LOW_CPU_PREVIEWS, value).toBe(true);
     }
-    expect(() => loadConfig({ PREVIEW_MODE: "none" })).toThrow(/PREVIEW_MODE/);
   });
 });
 
