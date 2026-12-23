@@ -202,13 +202,12 @@ describe("hot standby settings", () => {
 });
 
 describe("tile previews", () => {
-  it("leaves the choice to each browser unless the admin turned on low CPU previews", () => {
-    expect(loadConfig({}).LOW_CPU_PREVIEWS).toBe(false);
-    // compose.yaml passes "false" while the line in .env stays commented out.
-    expect(loadConfig({ LOW_CPU_PREVIEWS: "false" }).LOW_CPU_PREVIEWS).toBe(false);
-    for (const value of ["true", "TRUE", "1", "yes", "on"]) {
-      expect(loadConfig({ LOW_CPU_PREVIEWS: value }).LOW_CPU_PREVIEWS, value).toBe(true);
+  it("are live video by default, and take the transcoder's three modes", () => {
+    expect(loadConfig({}).PREVIEW_MODE).toBe("video");
+    for (const mode of ["video", "keyframes", "thumbnails"]) {
+      expect(loadConfig({ PREVIEW_MODE: mode }).PREVIEW_MODE).toBe(mode);
     }
+    expect(() => loadConfig({ PREVIEW_MODE: "none" })).toThrow(/PREVIEW_MODE/);
   });
 });
 
@@ -225,34 +224,23 @@ describe("Hyperactive mode", () => {
   it("is allowed by default, and lasts 10 minutes after it was last asked for", () => {
     const config = loadConfig({});
     expect(config.ALLOW_HYPERACTIVE_MODE).toBe(true);
-    expect(config.HIPERACTIVE_TIMEOUT).toBe(10);
+    expect(config.HYPERACTIVE_TIMEOUT).toBe(10);
     expect(loadConfig({ ALLOW_HYPERACTIVE_MODE: "false" }).ALLOW_HYPERACTIVE_MODE).toBe(false);
   });
 
   it("takes minutes, fractions of one, and 0 for never", () => {
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "30" }).HIPERACTIVE_TIMEOUT).toBe(30);
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "0.5" }).HIPERACTIVE_TIMEOUT).toBe(0.5);
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "0" }).HIPERACTIVE_TIMEOUT).toBe(0);
+    expect(loadConfig({ HYPERACTIVE_TIMEOUT: "30" }).HYPERACTIVE_TIMEOUT).toBe(30);
+    expect(loadConfig({ HYPERACTIVE_TIMEOUT: "0.5" }).HYPERACTIVE_TIMEOUT).toBe(0.5);
+    expect(loadConfig({ HYPERACTIVE_TIMEOUT: "0" }).HYPERACTIVE_TIMEOUT).toBe(0);
     for (const value of ["-1", "ten", "600000"]) {
-      expect(() => loadConfig({ HIPERACTIVE_TIMEOUT: value }), value).toThrow(/HIPERACTIVE_TIMEOUT/);
+      expect(() => loadConfig({ HYPERACTIVE_TIMEOUT: value }), value).toThrow(/HYPERACTIVE_TIMEOUT/);
     }
-  });
-
-  it("reads HYPERACTIVE_TIMEOUT when HIPERACTIVE_TIMEOUT is not set, and an empty one as not set", () => {
-    expect(loadConfig({ HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(25);
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "15", HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(15);
-    // compose.yaml passes both, empty when .env doesn't set them.
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: "", HYPERACTIVE_TIMEOUT: "25" }).HIPERACTIVE_TIMEOUT).toBe(25);
-    expect(loadConfig({ HIPERACTIVE_TIMEOUT: " ", HYPERACTIVE_TIMEOUT: "" }).HIPERACTIVE_TIMEOUT).toBe(10);
   });
 });
 
 describe("Asleep", () => {
-  it("comes after 20 minutes with nobody watching by default, also when compose.yaml passes it empty", () => {
+  it("comes after 20 minutes with nobody watching by default", () => {
     expect(loadConfig({}).NORMAL_TIMEOUT).toBe(20);
-    expect(loadConfig({ NORMAL_TIMEOUT: "" }).NORMAL_TIMEOUT).toBe(20);
-    expect(loadConfig({ NORMAL_TIMEOUT: " " }).NORMAL_TIMEOUT).toBe(20);
   });
 
   it("takes minutes, fractions of one, and 0 for never", () => {

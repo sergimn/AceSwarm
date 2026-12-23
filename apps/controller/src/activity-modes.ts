@@ -23,7 +23,7 @@ export class HyperactiveNotAllowedError extends Error {
 export interface ModeSettings {
   /** The UI and the API may turn Hyperactive on (ALLOW_HYPERACTIVE_MODE). */
   hyperactiveAllowed: boolean;
-  /** How long Hyperactive lasts after it was last asked for (HIPERACTIVE_TIMEOUT); 0 never ends it. */
+  /** How long Hyperactive lasts after it was last asked for (HYPERACTIVE_TIMEOUT); 0 never ends it. */
   hyperactiveTimeoutMs: number;
   /** How long a stream runs in full after its last viewer left (`WATCHED_HOLD_MS` by default; tests shorten it). */
   watchedHoldMs?: number;
@@ -112,7 +112,7 @@ export class ActivityModes {
 
   /**
    * Takes up the mode the settings file kept, once it is loaded: Hyperactive goes on with the time
-   * it had left, at most HIPERACTIVE_TIMEOUT (which may be shorter or 0 now), and becomes Normal if
+   * it had left, at most HYPERACTIVE_TIMEOUT (which may be shorter or 0 now), and becomes Normal if
    * its time ran out while the controller was down, or the admin no longer allows it. Asleep stays
    * asleep, unless NORMAL_TIMEOUT is 0 now, which keeps AceSwarm awake. Normal gets its whole
    * NORMAL_TIMEOUT again.

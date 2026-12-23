@@ -153,7 +153,7 @@ export class PeerTracker {
     runner: CommandRunner,
     geo: GeoLookup,
     subnet: string,
-    ignoredPorts: number[],
+    ignoredPorts: readonly number[],
     now: () => number = Date.now,
   ) {
     this.runner = runner;

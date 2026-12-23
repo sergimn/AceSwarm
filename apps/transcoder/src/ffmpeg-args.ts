@@ -1,8 +1,8 @@
+import type { PreviewMode } from "@aceswarm/shared/settings";
+
 /** What the full output does with the video: passes H.264 on as it is, or re-encodes it to H.264. */
 export const FULL_MODES = ["copy", "transcode"] as const;
 export type FullMode = (typeof FULL_MODES)[number];
-/** PREVIEW_MODE's two modes, or thumbnails (no preview) with LOW_CPU_PREVIEWS; see the transcoder's config. */
-export type PreviewMode = "video" | "keyframes" | "thumbnails";
 
 export interface FfmpegPlan {
   /** Generation directory; outputs go to `full/`, `preview/` and `thumbnail.jpg` inside it. */
@@ -48,7 +48,7 @@ export interface FfmpegPlan {
 
 /**
  * Whether ffmpeg decodes key frames only (`-skip_frame nokey`), which previews the stream for a
- * fraction of the CPU: with `PREVIEW_MODE=keyframes` and with `LOW_CPU_PREVIEWS` (thumbnails mode),
+ * fraction of the CPU: with `PREVIEW_MODE=keyframes` and `thumbnails`,
  * while the full stream is copied. It only affects decoding, so the copied full stream keeps every
  * frame. A re-encoded full stream needs every frame decoded, or it would be made of the key frames
  * alone: a picture every few seconds.
