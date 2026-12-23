@@ -161,8 +161,8 @@ export interface StandbyView {
   /** The network path it pulls the stream through. */
   path: string;
   state: StandbyState;
-  /** Its engine, once it answers; a shared engine also plays other streams. */
-  engine: { name: string; shared: boolean } | null;
+  /** Its engine, one of the stream's own, once it answers. */
+  engine: { name: string } | null;
   /**
    * Why it is not hot, as far as the controller knows: what the transcoder's reader of its session
    * reports (such as that ffmpeg decodes no video from it), why its last try failed, or that the

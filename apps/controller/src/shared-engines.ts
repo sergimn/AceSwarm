@@ -33,18 +33,16 @@ export interface FailureReport {
 }
 
 /**
- * How a stream uses a shared engine: it plays from it, or keeps a standby session on it, ready to
- * take over if its own path fails (see `StreamStandbys`).
+ * How a shared engine is used: a stream plays from it, or a lookup asks it for the infohash of a
+ * stream that was just added (see `InfohashLookup`).
  */
-export type SharedRole = "play" | "standby";
+export type SharedUse = "play" | "lookup";
 
 /** One shared engine, for the metrics. */
 export interface SharedEngineView {
   path: string;
   engine: string;
   streams: number;
-  /** Streams of other paths with a standby session on it. */
-  standbys: number;
   /** It was replaced and its streams are moving to the new one. */
   retiring: boolean;
 }
@@ -58,8 +56,8 @@ interface Instance {
   ip: string | undefined;
   /** Streams that play from this engine (or are opening a session to). */
   readonly users: Set<string>;
-  /** Streams on other paths with a standby session on it. They don't count for its failure rules. */
-  readonly standbys: Set<string>;
+  /** Lookups that ask it now. They keep it running, but don't count as streams for its failure rules. */
+  readonly lookups: Set<string>;
   /** Last failure of each stream on this engine, and whether the stream had played from it. */
   readonly failures: Map<string, { at: number; hadVideo: boolean }>;
   /**
@@ -118,25 +116,24 @@ export class SharedEngines {
 
   /**
    * The path's engine for a stream: the running one, the one left from a previous run, or a new one.
-   * Waits until its API answers. The stream holds it until it calls `release`. With the `standby`
-   * role, the stream only keeps a standby session on it (see `SharedRole`).
+   * Waits until its API answers. The stream holds it until it calls `release`, and so does a lookup,
+   * which gives an ID of its own as `streamId`.
    */
-  async acquire(path: string, streamId: string, role: SharedRole = "play"): Promise<EngineHandle> {
+  async acquire(path: string, streamId: string, use: SharedUse = "play"): Promise<EngineHandle> {
     const current = this.current.get(path);
     if (current?.handle !== undefined && (current.users.size === 0 || current.checking !== undefined)) {
-      // No stream plays from it, so none noticed if it stopped or hangs (standby sessions don't
-      // either): check it first.
-      return this.rejoin(current.handle, streamId, role);
+      // No stream plays from it, so none noticed if it stopped or hangs: check it first.
+      return this.rejoin(current.handle, streamId, use);
     }
     // While a replacement starts and the old engine is already gone, streams wait for it.
     const instance = current ?? this.pending.get(path) ?? this.start(path, true);
-    join(instance, streamId, role);
+    join(instance, streamId, use);
     try {
       const ready = await instance.ready;
       // It may have restarted on a new address since it became ready (see `check`).
       return instance.handle ?? ready;
     } catch (error) {
-      leave(instance, streamId, role);
+      leave(instance, streamId);
       throw error;
     }
   }
@@ -147,19 +144,19 @@ export class SharedEngines {
    * removed, and the stream gets the path's next engine. Other errors (the Docker API failing for a
    * moment) leave the engine alone: the stream tries again later.
    */
-  async rejoin(handle: EngineHandle, streamId: string, role: SharedRole = "play"): Promise<EngineHandle> {
+  async rejoin(handle: EngineHandle, streamId: string, use: SharedUse = "play"): Promise<EngineHandle> {
     const instance = this.find(handle);
     if (instance === undefined || this.current.get(instance.path) !== instance) {
       if (instance !== undefined) {
-        await (role === "play" ? this.release(handle, streamId, false) : this.releaseStandby(handle, streamId, false));
+        await this.release(handle, streamId, false);
       }
-      return this.acquire(handle.sharedPath ?? "", streamId, role);
+      return this.acquire(handle.sharedPath ?? "", streamId, use);
     }
-    join(instance, streamId, role);
+    join(instance, streamId, use);
     try {
       return await this.check(instance, handle);
     } catch (error) {
-      leave(instance, streamId, role);
+      leave(instance, streamId);
       if (!(error instanceof EngineGoneError)) {
         if (!inUse(instance)) {
           // The error says nothing about the engine, and the stream comes straight back.
@@ -175,76 +172,28 @@ export class SharedEngines {
         this.deps.metrics.sharedEngineRestarts.inc({ path: instance.path, reason: "unresponsive" });
         await this.remove(instance, "unresponsive", "it stopped answering");
       }
-      return this.acquire(instance.path, streamId, role);
+      return this.acquire(instance.path, streamId, use);
     }
   }
 
   /**
-   * The stream now plays from the engine it had a standby session on (it failed over to it).
-   * Returns false when the engine is gone.
-   */
-  promote(handle: EngineHandle, streamId: string): boolean {
-    const instance = this.find(handle);
-    if (instance === undefined) {
-      return false;
-    }
-    instance.standbys.delete(streamId);
-    instance.users.add(streamId);
-    return true;
-  }
-
-  /**
-   * The stream no longer plays from the engine, and the session it opens there stays as its standby
-   * session: it started, and a standby on another path delivered first. The reverse of `promote`.
-   * Returns false when the engine is gone.
-   */
-  demote(handle: EngineHandle, streamId: string): boolean {
-    const instance = this.find(handle);
-    if (instance === undefined) {
-      return false;
-    }
-    leave(instance, streamId, "play");
-    instance.failures.delete(streamId);
-    join(instance, streamId, "standby");
-    return true;
-  }
-
-  /**
-   * The stream left the engine. A replaced engine without streams is removed. A path's engine stays
-   * for the idle timeout (see `sweepIdle`): a stream whose move to it failed comes back to it, and a
-   * new engine would start cold, which can take minutes to find peers. A stream that never `played`
-   * from it doesn't start the timeout again, so an engine that only ever failed goes after it and
-   * the next try gets a new one.
+   * The stream or the lookup left the engine. A replaced engine without streams is removed. A path's
+   * engine stays for the idle timeout (see `sweepIdle`): a stream whose move to it failed comes back
+   * to it, and a new engine would start cold, which can take minutes to find peers. A stream that
+   * never `played` from it (or a lookup that found nothing) doesn't start the timeout again, so an
+   * engine that only ever failed goes after it and the next try gets a new one.
    */
   async release(handle: EngineHandle, streamId: string, played: boolean): Promise<void> {
     const instance = this.find(handle);
     if (instance === undefined) {
       return;
     }
-    // Its standby session there, if any, stays until `releaseStandby`.
-    leave(instance, streamId, "play");
+    leave(instance, streamId);
     instance.failures.delete(streamId);
     if (played || instance.idleSince === undefined) {
       instance.idleSince = this.now();
     }
     if (instance.retiring && instance.users.size === 0) {
-      await this.remove(instance, "replaced", "no streams left on it");
-    }
-  }
-
-  /**
-   * The stream's standby session on the engine went. Unlike `release`, it leaves the stream there if
-   * it plays from the engine now (it failed over to it, or moved there).
-   */
-  async releaseStandby(handle: EngineHandle, streamId: string, played: boolean): Promise<void> {
-    const instance = this.find(handle);
-    if (instance?.standbys.delete(streamId) !== true || inUse(instance)) {
-      return;
-    }
-    if (played || instance.idleSince === undefined) {
-      instance.idleSince = this.now();
-    }
-    if (instance.retiring) {
       await this.remove(instance, "replaced", "no streams left on it");
     }
   }
@@ -311,7 +260,6 @@ export class SharedEngines {
         path: instance.path,
         engine: instance.handle?.name ?? "",
         streams: instance.users.size,
-        standbys: instance.standbys.size,
         retiring: instance.retiring,
       }));
   }
@@ -438,7 +386,7 @@ export class SharedEngines {
       ready: promise,
       ip: undefined,
       users: new Set(),
-      standbys: new Set(),
+      lookups: new Set(),
       failures: new Map(),
       idleSince: undefined,
       retiring: false,
@@ -617,19 +565,16 @@ export class SharedEngines {
   }
 }
 
-/** Some stream plays from the engine or keeps a standby session on it. */
+/** Some stream plays from the engine, or a lookup asks it. */
 function inUse(instance: Instance): boolean {
-  return instance.users.size > 0 || instance.standbys.size > 0;
+  return instance.users.size > 0 || instance.lookups.size > 0;
 }
 
-/**
- * The two roles are independent: a failed move to the engine (`release`) must not drop the standby
- * session the stream also keeps there, nor the reverse.
- */
-function join(instance: Instance, streamId: string, role: SharedRole): void {
-  (role === "play" ? instance.users : instance.standbys).add(streamId);
+function join(instance: Instance, streamId: string, use: SharedUse): void {
+  (use === "play" ? instance.users : instance.lookups).add(streamId);
 }
 
-function leave(instance: Instance, streamId: string, role: SharedRole): void {
-  (role === "play" ? instance.users : instance.standbys).delete(streamId);
+function leave(instance: Instance, streamId: string): void {
+  instance.users.delete(streamId);
+  instance.lookups.delete(streamId);
 }

@@ -41,8 +41,6 @@ export interface StreamFailoverHost {
   sleep: (ms: number) => Promise<void>;
   /** The stream may fail over to a standby: it runs in full (see `ActivityModes`). */
   enabled: () => boolean;
-  /** The stream shares its path's engine (it doesn't run in full, see `ActivityModes`). */
-  sharing: () => boolean;
   playing: () => PlayingStream;
   /** The stream waits for its broadcast, which sends nothing new (see `StreamSupervisor`). */
   sourceStale: () => boolean;
@@ -260,7 +258,6 @@ export class StreamFailover {
     }
     await this.engines.standbys.maintain({
       enabled: this.host.enabled(),
-      sharing: this.host.sharing(),
       known,
       current,
       candidates,
@@ -359,20 +356,15 @@ export class StreamFailover {
 
   /**
    * A standby for a path move: a hot one on any path the stream may use, or else the one on
-   * `target`, hot or not. Undefined when hot standby is off or there is none. With engines shared
-   * per path, the one on `target` is also one that is still opening its session or that a failover
-   * failed to (see `StreamStandbys.claim`).
+   * `target`, hot or not. Undefined when the stream doesn't run in full or there is none.
    */
-  async takeForMove(target: string | undefined): Promise<TakenStandby | undefined> {
+  takeForMove(target: string | undefined): TakenStandby | undefined {
     if (!this.host.enabled()) {
       return undefined;
     }
     const { standbys } = this.engines;
     const hot = standbys.takeHot(this.eligible, this.freshAfter());
-    if (hot !== undefined || target === undefined) {
-      return hot;
-    }
-    return this.host.sharing() ? standbys.claim(target) : standbys.takeOn(target);
+    return hot ?? (target === undefined ? undefined : standbys.takeOn(target));
   }
 
   /**

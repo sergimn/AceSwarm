@@ -6,7 +6,6 @@ import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
-import type { SharedEngines } from "../src/shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbyContext, type StandbySettings } from "../src/standby.ts";
 
 /**
@@ -57,21 +56,6 @@ function standbysOf(settings: Partial<StandbySettings>) {
   } as unknown as TranscoderClient;
   const metrics = new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] }));
   let generation = 1;
-  /** One engine per path, whose standby sessions it lets go of. */
-  const shared = {
-    acquire: (path: string) =>
-      Promise.resolve({
-        containerId: `shared-${path}`,
-        name: `aceswarm-shared-${path}`,
-        streamId: "",
-        generation: 0,
-        ip: "172.31.251.10",
-        baseUrl: `http://shared-${path}:6878`,
-        sharedPath: path,
-      }),
-    releaseStandby: () => Promise.resolve(),
-    isCurrent: () => true,
-  } as unknown as SharedEngines;
   const standbys = new StreamStandbys({
     streamId: "s1",
     engines,
@@ -86,14 +70,12 @@ function standbysOf(settings: Partial<StandbySettings>) {
     metrics,
     logger: createLogger("test", "silent"),
     settings: { ...DEFAULT_STANDBY_SETTINGS, ...settings },
-    shared,
     nextGeneration: () => (generation += 1),
     now: () => clock.now,
   });
   /** What a stream that plays on the direct path knows, with every path up unless `down` names it. */
   const context = (candidates: string[], more: Partial<StandbyContext> & { down?: string[] } = {}): StandbyContext => ({
     enabled: true,
-    sharing: false,
     known: true,
     current: "direct",
     candidates: candidates.filter((path) => more.down?.includes(path) !== true),
@@ -287,35 +269,15 @@ async function flush(): Promise<void> {
   }
 }
 
-test("a stream that starts sharing engines waits until its standby engines are gone, not for its shared sessions", async () => {
-  const { standbys, context, check, removed } = standbysOf({});
-  await check(context(["wg:a"]));
-  expect(standbys.view()).toMatchObject([{ path: "wg:a", engine: { name: "aceswarm-engine-s1-2" } }]);
-
-  // Sharing is on: the standby of its own goes, and a session on the shared engine starts, which
-  // takes long to open (a path whose lookup fails, say).
-  const later = opensLater();
-  await standbys.maintain(context(["wg:a", "wg:b"], { sharing: true, openSession: later.openSession }));
-  let dropped = false;
-  const dropping = standbys.dropOwn("streams share engines now").then(() => {
-    dropped = true;
-  });
-  await flush();
-  expect(dropped).toBe(true);
-  expect(removed).toEqual(["c2"]);
-  later.open();
-  await dropping;
-  await standbys.settle();
-});
-
-test("a stream that starts sharing engines waits for a standby engine whose session opens", async () => {
+test("a standby dropped while its session opens goes, with its engine, once that is done", async () => {
   const { standbys, context, removed } = standbysOf({});
   const later = opensLater();
   await standbys.maintain(context(["wg:a"], { openSession: later.openSession }));
   // Its engine started, and its session opens.
   await flush();
   let dropped = false;
-  const dropping = standbys.dropOwn("streams share engines now").then(() => {
+  standbys.dropAll("the stream shares its path's engine now");
+  const dropping = standbys.settle().then(() => {
     dropped = true;
   });
   await flush();
@@ -402,126 +364,5 @@ test("for a start, a hot standby on a lower path counts only once it is stable, 
   await checkFor(4);
   expect(fake.standbys.view().map(({ path, state }) => `${path} ${state}`)).toEqual(["wg:a hot", "wg:b hot"]);
   expect(fake.standbys.takeHot(any, 0, true)).toMatchObject({ path: "wg:a", lower: false });
-  await fake.standbys.settle();
-});
-
-/** The session a standby on a path of the fake shared engines opens: that engine's. */
-const sessionOn = (path: string): string => `http://shared-${path}:6878/cmd`;
-
-/** How the moves that opened no second session next to the standby's avoided it. */
-async function avoided(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
-  const { values } = await fake.metrics.secondSessionsAvoided.get();
-  return Object.fromEntries(values.map(({ labels, value }) => [(labels as { how?: string }).how ?? "", value]));
-}
-
-test("a move to the shared engine takes the session its standby still opens, and one a failover failed to", async () => {
-  const fake = standbysOf({});
-  const later = opensLater();
-  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: later.openSession }));
-  await flush();
-  // The session is still opening: no standby is ready, and the move waits for it.
-  expect(fake.standbys.takeOn("wg:a")).toBeUndefined();
-  const claiming = fake.standbys.claim("wg:a");
-  later.open();
-  const taken = await claiming;
-  expect(taken).toMatchObject({ path: "wg:a", session: { commandUrl: sessionOn("wg:a") } });
-  expect(fake.stopped).toEqual([]);
-  expect(await avoided(fake)).toEqual({ took: 1 });
-
-  // A failover to it failed: no failover takes it for a while, but a move to its path does.
-  fake.standbys.restore(taken!);
-  expect(fake.standbys.takeOn("wg:a")).toBeUndefined();
-  expect(fake.standbys.takeHot(any, 0)).toBeUndefined();
-  expect(await fake.standbys.claim("wg:a")).toMatchObject({ path: "wg:a", session: { commandUrl: sessionOn("wg:a") } });
-  expect(await avoided(fake)).toEqual({ took: 2 });
-  expect(fake.stopped).toEqual([]);
-});
-
-test("a move to the shared engine of a path with no standby takes none, and counts nothing", async () => {
-  const fake = standbysOf({});
-  await fake.check(fake.context(["wg:a"], { sharing: true }), 2);
-  expect(await fake.standbys.claim("wg:b")).toBeUndefined();
-  // One that is ready is taken at once, as before: the move opened no second session in any case.
-  expect(await fake.standbys.claim("wg:a")).toMatchObject({ path: "wg:a" });
-  expect(await avoided(fake)).toEqual({});
-});
-
-test("a move to the shared engine removes the standby there, with its session stopped, before the stream opens its own", async () => {
-  const fake = standbysOf({});
-  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true }), 2);
-  expect(fake.paths()).toEqual(["wg:a", "wg:b"]);
-  await fake.standbys.vacate("wg:a");
-  // The stop is done when it returns, so that one that came after could not end the stream's session.
-  expect(fake.stopped).toEqual([sessionOn("wg:a")]);
-  expect(fake.paths()).toEqual(["wg:b"]);
-  expect(await avoided(fake)).toEqual({ removed: 1 });
-  await fake.standbys.vacate("wg:a");
-  expect(await avoided(fake)).toEqual({ removed: 1 });
-});
-
-test("a move to the shared engine waits for a standby that went while its session opened, and for its stop", async () => {
-  const fake = standbysOf({});
-  const later = opensLater();
-  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: later.openSession }));
-  await flush();
-  fake.standbys.dropAll("hot standby is off");
-  let vacated = false;
-  const vacating = fake.standbys.vacate("wg:a").then(() => {
-    vacated = true;
-  });
-  await flush();
-  expect(vacated).toBe(false);
-  expect(fake.stopped).toEqual([]);
-  later.open();
-  await vacating;
-  expect(fake.stopped).toEqual([sessionOn("wg:a")]);
-  expect(await avoided(fake)).toEqual({ removed: 1 });
-});
-
-test("a standby that goes because the stream plays on its path leaves its session to the engine, any other stops it", async () => {
-  const fake = standbysOf({});
-  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true }), 2);
-  expect(fake.paths()).toEqual(["wg:a", "wg:b"]);
-  // The stream plays on wg:a: its own session is on the engine of the standby there, which a stop of
-  // the standby's would end too. The standby on the other path goes for another reason, and stops.
-  await fake.check(fake.context(["wg:b"], { sharing: true, current: "wg:a", down: ["wg:b"] }));
-  fake.clock.now += DEFAULT_STANDBY_SETTINGS.downGraceMs + 1000;
-  await fake.check(fake.context(["wg:b"], { sharing: true, current: "wg:a", down: ["wg:b"] }));
-  expect(fake.paths()).toEqual([]);
-  expect(fake.stopped).toEqual([sessionOn("wg:b")]);
-});
-
-test("hot standby turned off while the stream plays on a standby's path leaves that session to the engine", async () => {
-  const fake = standbysOf({});
-  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true }), 2);
-  expect(fake.paths()).toEqual(["wg:a", "wg:b"]);
-  await fake.check(fake.context(["wg:a", "wg:b"], { sharing: true, enabled: false, current: "wg:a" }));
-  expect(fake.paths()).toEqual([]);
-  expect(fake.stopped).toEqual([sessionOn("wg:b")]);
-});
-
-test("a standby that went while its session opened leaves it to the engine once the stream plays on its path", async () => {
-  const fake = standbysOf({});
-  const later = opensLater();
-  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: later.openSession }));
-  await flush();
-  fake.standbys.dropAll("hot standby is off");
-  // The stream got to the path before the standby's session opened: its stop would end the stream's.
-  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, enabled: false, current: "wg:a" }));
-  later.open();
-  await fake.standbys.settle();
-  expect(fake.paths()).toEqual([]);
-  expect(fake.stopped).toEqual([]);
-});
-
-test("a move to the shared engine takes none when its standby fails to open its session, and counts nothing", async () => {
-  const fake = standbysOf({});
-  const failing = Promise.withResolvers<EngineSession>();
-  await fake.standbys.maintain(fake.context(["wg:a"], { sharing: true, openSession: () => failing.promise }));
-  await flush();
-  const claiming = fake.standbys.claim("wg:a");
-  failing.reject(new Error("no session"));
-  expect(await claiming).toBeUndefined();
-  expect(await avoided(fake)).toEqual({});
   await fake.standbys.settle();
 });

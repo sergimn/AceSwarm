@@ -5,7 +5,6 @@ import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import { handOverTo, type HandoverTiming } from "./playback.ts";
-import type { SharedEngines } from "./shared-engines.ts";
 import type { StreamStandbys, TakenStandby } from "./standby.ts";
 import type { MovedStream } from "./stream-engines.ts";
 
@@ -20,10 +19,9 @@ export interface FailoverHost {
   /** Whether the stream runs in full (see `PipelineRequest.inFull`). */
   inFull: () => boolean;
   ace: AcestreamClient;
-  shared: SharedEngines | undefined;
   /** Saves the engine the stream plays from, for a restarted controller. */
   remember: (engine: EngineHandle) => Promise<EngineHandle>;
-  /** Lets go of an engine: leaves a shared one, removes one of its own. */
+  /** Lets go of an engine: leaves a shared one, removes one of its own (see `StreamEngines.release`). */
   release: (engine: EngineHandle) => Promise<void>;
 }
 
@@ -45,7 +43,7 @@ export interface EngineFailover extends FailoverFrom {
   /**
    * The stream starts, and a standby delivered first (see `StreamFailover.startFrom`). `opening` is
    * the session it still opens on `from`, which becomes the session of the standby on the path it
-   * leaves.
+   * leaves, or stops once it opened if `from` is a shared engine.
    */
   start?: { opening: Promise<EngineSession> | undefined } | undefined;
 }
@@ -59,7 +57,8 @@ export interface LateFailover extends FailoverFrom {
  * Moves the stream to a standby (see `StreamStandbys`), make-before-break: the transcoder keeps
  * the current picture until the standby's session delivers video, which a hot standby does within
  * seconds. The engine the stream leaves becomes the standby on its path when it is one of the
- * stream's own; a shared one keeps playing its other streams, and gets a standby session later.
+ * stream's own. A shared one (the stream came to run in full moments ago) keeps playing its other
+ * streams, and the path gets a standby of its own later.
  * A failover that fails puts the standby back, and no failover tries it again for a while.
  */
 export async function failOverTo(host: FailoverHost, failover: EngineFailover): Promise<void> {
@@ -107,11 +106,7 @@ async function finish(
 ): Promise<void> {
   const engine = standby.engine;
   host.standbys.promoted(standby);
-  if (engine.sharedPath === null) {
-    host.gateway.adopt(engine.ip, standby.path);
-  } else {
-    host.shared?.promote(engine, host.streamId);
-  }
+  host.gateway.adopt(engine.ip, standby.path);
   // First, so that a restarted controller takes over the engine the transcoder already plays from.
   await host.remember(engine);
   // The stream plays from the standby once the commit took it (a store write may fail after): the
@@ -145,12 +140,6 @@ async function leave(
   if (from.sharedPath === null && failover.fromPath !== null) {
     host.gateway.forget(from.ip);
     await host.standbys.adopt(failover.fromPath, from, opening);
-    return;
-  }
-  // A session it still opens there stays as its standby session, which it no longer plays from.
-  const sharedPath = from.sharedPath ?? failover.fromPath;
-  if (opening !== undefined && sharedPath !== null && host.shared?.demote(from, host.streamId) === true) {
-    await host.standbys.adopt(sharedPath, from, opening);
     return;
   }
   void stopWhenOpen(host, opening);

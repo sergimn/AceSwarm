@@ -39,12 +39,11 @@ export interface SupervisorDeps extends Omit<StreamEnginesDeps, "inFull"> {
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
   canaryChecks?: (path: string) => boolean;
   /**
-   * Whether the stream shares its path's engine with the other streams there, rather than have one
-   * of its own (the mode decides, see `ActivityModes.runsInFull`, and it can change at any time).
+   * Whether the stream runs in full: on an engine of its own, with hot standbys on the other paths,
+   * rather than on its path's shared engine without any (the mode decides, see
+   * `ActivityModes.runsInFull`, and it can change at any time).
    */
-  sharedEngines?: () => boolean;
-  /** Whether the stream keeps hot standbys on the other paths (the mode decides, as above). */
-  hotStandby?: () => boolean;
+  runsInFull: () => boolean;
   /**
    * Whether the page's player asked for the stream's full playlist moments ago (see
    * `Viewers.pagePlays`). A hidden page reports nobody watching, so the stream gives up its own

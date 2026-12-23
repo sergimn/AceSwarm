@@ -174,7 +174,7 @@ describe("formatStandbys", () => {
     expect(
       formatStandbys(
         [
-          { path: "wg:mullvad-de", state: "hot", engine: { name: "e1", shared: false }, reason: null },
+          { path: "wg:mullvad-de", state: "hot", engine: { name: "e1" }, reason: null },
           { path: "direct", state: "warming", engine: null, reason: null },
         ],
         [vpn],

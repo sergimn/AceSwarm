@@ -11,7 +11,7 @@ const HOT_WITHIN = 10_000;
 /** A standby on `wg:a`; only its clock matters here. */
 function standby(): StandbyEngine {
   const deps = { now: () => NOW } as unknown as StandbyEngineDeps;
-  return new StandbyEngine("wg:a", false, deps);
+  return new StandbyEngine("wg:a", deps);
 }
 
 /** One with its session open. */

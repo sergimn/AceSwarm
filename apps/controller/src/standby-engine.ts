@@ -4,7 +4,6 @@ import type { AcestreamClient, EngineSession } from "./acestream.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import { EngineGoneError, type EngineHandle, type EngineManager } from "./engines.ts";
 import type { ControllerMetrics } from "./metrics.ts";
-import type { SharedEngines } from "./shared-engines.ts";
 
 /** What one standby needs; `StreamStandbys` shares these between a stream's standbys. */
 export interface StandbyEngineDeps {
@@ -13,9 +12,8 @@ export interface StandbyEngineDeps {
   ace: AcestreamClient;
   metrics: ControllerMetrics;
   logger: Logger;
-  /** The gateway paths of the standbys' own engines. */
+  /** The gateway paths of the standbys' engines. */
   gateway: EnginePaths;
-  shared?: SharedEngines | undefined;
   /** A generation number no other engine of the stream has (see `StreamEngines`). */
   nextGeneration: () => number;
   now: () => number;
@@ -31,14 +29,11 @@ export type OpenSession = (engine: EngineHandle) => Promise<EngineSession>;
 const STABLE_FRESH_MS = 4000;
 
 /**
- * One hot standby of a stream: an engine of the stream's own on another network path, or, for a
- * stream that shares its path's engine, a session on that path's shared engine. `StreamStandbys` decides when it
- * starts, starts again and goes; this does the work.
+ * One hot standby of a stream: an engine of the stream's own on another network path.
+ * `StreamStandbys` decides when it starts, starts again and goes; this does the work.
  */
 export class StandbyEngine {
   readonly path: string;
-  /** A session on the path's shared engine, rather than an engine of the stream's own. */
-  readonly shared: boolean;
   /** Once its API answers. */
   engine: EngineHandle | undefined;
   session: EngineSession | undefined;
@@ -51,8 +46,6 @@ export class StandbyEngine {
    * then on (see `StreamStandbys.takeStable`). Undefined while it is not hot.
    */
   hotSince: number | undefined;
-  /** It received data since its session opened. */
-  played = false;
   /** Starting, opening its session or starting again, in the background. */
   busy = false;
   /** Failed tries since it was last hot. */
@@ -71,34 +64,25 @@ export class StandbyEngine {
   /** It went while busy: whatever its background work leaves is removed once that ends. */
   dropped = false;
   /**
-   * It went because the stream plays, or starts, on its path, and so on the same shared engine. A
-   * stop of its session would end the stream's own (the engine ends every session of a content on
-   * it when one of them stops), so the session is left to the engine, which ends one that nobody
-   * reads or asks about by itself.
-   */
-  streamThere = false;
-  /**
    * The session the stream still opened on the engine when a standby on another path delivered
    * first, which becomes this standby's (see `adopted`).
    */
   private opening: Promise<EngineSession> | undefined;
-  /** An engine of its own: its generation, reserved as soon as it starts. */
+  /** The generation of its engine, reserved as soon as it starts. */
   private generation: number | undefined;
-  /** The address the gateway routes through the path (an engine of its own). */
+  /** The address of its engine, which the gateway routes through the path. */
   private ip: string | undefined;
   private readonly deps: StandbyEngineDeps;
 
-  constructor(path: string, shared: boolean, deps: StandbyEngineDeps) {
+  constructor(path: string, deps: StandbyEngineDeps) {
     this.path = path;
-    this.shared = shared;
     this.deps = deps;
   }
 
   /**
-   * An engine of the stream's own that already runs, with its path at the gateway; or with
-   * `opening`, also the path's shared engine, on which the stream has the standby role already.
-   * `opening` is the session the stream still opens on it, which its next open waits for rather
-   * than open another one: two sessions of one stream on one engine would only load it twice.
+   * An engine of the stream's own that already runs, with its path at the gateway. `opening` is the
+   * session the stream still opens on it, if any, which its next open waits for rather than open
+   * another one: two sessions of one stream on one engine would only load it twice.
    */
   static adopted(
     path: string,
@@ -106,15 +90,12 @@ export class StandbyEngine {
     deps: StandbyEngineDeps,
     opening?: Promise<EngineSession>,
   ): StandbyEngine {
-    const shared = engine.sharedPath !== null;
-    const standby = new StandbyEngine(path, shared, deps);
+    const standby = new StandbyEngine(path, deps);
     standby.engine = engine;
     standby.opening = opening;
-    if (!shared) {
-      standby.generation = engine.generation;
-      standby.ip = engine.ip;
-      deps.gateway.adopt(engine.ip, path);
-    }
+    standby.generation = engine.generation;
+    standby.ip = engine.ip;
+    deps.gateway.adopt(engine.ip, path);
     return standby;
   }
 
@@ -167,22 +148,18 @@ export class StandbyEngine {
 
   /** Whether the engine is this standby's, or the one it is starting. */
   owns(engine: EngineHandle): boolean {
-    return this.engine?.containerId === engine.containerId || (!this.shared && this.generation === engine.generation);
+    return this.engine?.containerId === engine.containerId || this.generation === engine.generation;
   }
 
-  /** Starts its engine (or joins the path's shared engine), then opens its session. */
+  /** Starts its engine, then opens its session. */
   async start(openSession: OpenSession): Promise<void> {
-    if (this.shared) {
-      this.engine = await this.requiredShared().acquire(this.path, this.deps.streamId, "standby");
-    } else {
-      await this.startOwnEngine();
-    }
+    await this.startEngine();
     if (!this.dropped) {
       await this.open(openSession);
     }
   }
 
-  /** Opens its session on its engine. An engine of its own that doesn't answer goes. */
+  /** Opens its session on its engine. An engine that doesn't answer goes. */
   async open(openSession: OpenSession): Promise<void> {
     const engine = this.engine;
     if (engine === undefined) {
@@ -193,8 +170,8 @@ export class StandbyEngine {
     try {
       this.session = await (opening ?? openSession(engine));
     } catch (error) {
-      if (!this.shared && !(await this.answers(engine))) {
-        await this.forgetOwnEngine(engine.containerId, "it does not answer");
+      if (!(await this.answers(engine))) {
+        await this.forgetEngine(engine.containerId, "it does not answer");
       }
       throw error;
     }
@@ -202,66 +179,43 @@ export class StandbyEngine {
     this.lastDataAt = undefined;
     this.hotSince = undefined;
     this.readerNote = undefined;
-    this.played = false;
     this.deps.logger.info({ path: this.path, engine: engine.name }, "standby session open; waiting for data");
   }
 
-  /**
-   * It brought no data: an engine of its own starts again; on a shared engine, only its session
-   * does (other streams play from that engine).
-   */
+  /** It brought no data: its engine starts again. */
   async startAgain(openSession: OpenSession): Promise<void> {
     const engine = this.engine;
     if (engine === undefined) {
       return;
     }
     await this.stopSession();
-    if (this.shared) {
-      if (this.deps.shared?.isCurrent(engine) !== true) {
-        // Replaced meanwhile: the next check drops it.
-        return;
+    try {
+      const route = async (handle: EngineHandle): Promise<void> => this.route(handle.ip);
+      this.engine = await this.deps.engines.restart(engine, route, "the standby brought no data");
+    } catch (error) {
+      if (error instanceof EngineGoneError) {
+        await this.forgetEngine(engine.containerId, "it is gone or does not answer after a restart");
       }
-      // Maybe no stream plays from the engine, and then nothing noticed if it stopped or hangs:
-      // checks it, which starts it again or gets the path a new one. After a failed check the
-      // standby has no engine, and its next try acquires the path's engine again.
-      this.engine = undefined;
-      this.engine = await this.requiredShared().rejoin(engine, this.deps.streamId, "standby");
-    } else {
-      try {
-        const route = async (handle: EngineHandle): Promise<void> => this.route(handle.ip);
-        this.engine = await this.deps.engines.restart(engine, route, "the standby brought no data");
-      } catch (error) {
-        if (error instanceof EngineGoneError) {
-          await this.forgetOwnEngine(engine.containerId, "it is gone or does not answer after a restart");
-        }
-        throw error;
-      }
+      throw error;
     }
     if (!this.dropped) {
       await this.open(openSession);
     }
   }
 
-  /** Removes it: its session, and its engine or its place on the shared engine. */
+  /** Removes it: its session and its engine. */
   async dispose(why: string): Promise<void> {
     const opening = this.opening;
     this.opening = undefined;
     // Nobody waits for it: the session stops once it opens.
-    void opening?.then(async (session) => this.stop(session)).catch(() => undefined);
+    void opening?.then(async (session) => this.deps.ace.stopSession(session.commandUrl)).catch(() => undefined);
     await this.stopSession();
     const engine = this.engine;
-    this.engine = undefined;
-    if (this.shared) {
-      if (engine !== undefined) {
-        await this.deps.shared?.releaseStandby(engine, this.deps.streamId, this.played).catch(() => undefined);
-      }
-    } else if (engine !== undefined) {
-      await this.forgetOwnEngine(engine.containerId, why);
-    } else if (this.generation !== undefined) {
-      await this.forgetOwnEngine(this.deps.engines.ownName(this.deps.streamId, this.generation), why);
-    }
     if (engine !== undefined) {
+      await this.forgetEngine(engine.containerId, why);
       this.deps.logger.info({ path: this.path, engine: engine.name, reason: why }, "removed the standby");
+    } else if (this.generation !== undefined) {
+      await this.forgetEngine(this.deps.engines.ownName(this.deps.streamId, this.generation), why);
     }
   }
 
@@ -278,18 +232,11 @@ export class StandbyEngine {
     const session = this.session;
     this.session = undefined;
     if (session !== undefined) {
-      await this.stop(session);
-    }
-  }
-
-  /** Stops a session of the standby, unless the stream plays on the same engine (see `streamThere`). */
-  private async stop(session: EngineSession): Promise<void> {
-    if (!this.streamThere) {
       await this.deps.ace.stopSession(session.commandUrl).catch(() => undefined);
     }
   }
 
-  private async startOwnEngine(): Promise<void> {
+  private async startEngine(): Promise<void> {
     const generation = this.deps.nextGeneration();
     this.generation = generation;
     try {
@@ -298,7 +245,7 @@ export class StandbyEngine {
       });
     } catch (error) {
       // A container that never answered is left behind by the start.
-      await this.forgetOwnEngine(this.deps.engines.ownName(this.deps.streamId, generation), "it did not start");
+      await this.forgetEngine(this.deps.engines.ownName(this.deps.streamId, generation), "it did not start");
       throw error;
     }
     this.deps.metrics.engineStarts.inc({ stream: this.deps.streamId });
@@ -308,10 +255,10 @@ export class StandbyEngine {
   }
 
   /**
-   * Removes the container of its own engine, and its path at the gateway; the next try starts a new
+   * Removes the container of its engine, and its path at the gateway; the next try starts a new
    * one. `why` says in the log what the engine goes for.
    */
-  private async forgetOwnEngine(idOrName: string, why: string): Promise<void> {
+  private async forgetEngine(idOrName: string, why: string): Promise<void> {
     this.engine = undefined;
     // `owns` knows the container by its generation until it is gone: removing it takes a while.
     const { generation } = this;
@@ -343,12 +290,5 @@ export class StandbyEngine {
     } catch {
       return false;
     }
-  }
-
-  private requiredShared(): SharedEngines {
-    if (this.deps.shared === undefined) {
-      throw new Error("engine sharing is not available");
-    }
-    return this.deps.shared;
   }
 }

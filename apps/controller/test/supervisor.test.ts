@@ -133,9 +133,8 @@ interface Fakes {
   policyMoves?: MoveSlots;
   /** Slots shared by every stream's kept engines. */
   spareSlots?: MoveSlots;
-  /** The shared engines, and whether sharing is on. */
+  /** The shared engines, which the stream plays from while it doesn't run in full. */
   shared?: SharedEngines;
-  sharing?: { on: boolean };
   /** Players showing the stream. */
   viewers?: number;
   /** While on, the pipeline receives video. */
@@ -170,8 +169,12 @@ interface Fakes {
   sessionGate?: Promise<void>;
   /** While on, starting an engine fails the way a Docker API error does. */
   failEngineStarts?: { on: boolean };
-  /** While on, the stream keeps hot standbys on the other paths (off by default). */
-  hotStandby?: { on: boolean };
+  /**
+   * While on, the stream runs in full: on an engine of its own, with hot standbys on the other paths
+   * (off by default: it then plays from a shared engine, or without `shared`, from an engine of its
+   * own without standbys).
+   */
+  runsInFull?: { on: boolean };
   /** Whether the page's player asks for the stream's full playlist (see `SupervisorDeps.pagePlays`). */
   pagePlays?: { on: boolean };
   standby?: Partial<StandbySettings>;
@@ -592,8 +595,7 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
       opens: opensWith(fakes.startHealth, assigned),
       canaryChecks: () => fakes.canaryChecks?.on !== false,
     }),
-    sharedEngines: () => fakes.sharing?.on === true,
-    hotStandby: () => fakes.hotStandby?.on === true,
+    runsInFull: () => fakes.runsInFull?.on === true,
     pagePlays: () => fakes.pagePlays?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
     standby: { ...DEFAULT_STANDBY_SETTINGS, ...fakes.standby },
@@ -1324,7 +1326,7 @@ describe("taking over the playback after a controller restart", () => {
       isCurrent: () => true,
       release: () => Promise.resolve(),
     } as unknown as SharedEngines;
-    const fake = supervisor([direct], { savedSession: session, shared: pool, sharing: { on: true } });
+    const fake = supervisor([direct], { savedSession: session, shared: pool });
     await fake.instance.tick();
     expect(fake.sessions()).toBe(0);
     expect(fake.transcoderStarts).toEqual([]);
@@ -2572,10 +2574,10 @@ describe("sharing one engine per path", () => {
 
   test("plays from its path's shared engine, whose gateway path the shared engines manage", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     expect(pool.acquired).toEqual(["direct"]);
-    // Engines of its own from before sharing was on go for that.
+    // Engines of its own from when it ran in full go for that.
     expect(fake.ended).toEqual(["all sharing"]);
     expect(fake.assignedWhenReady).toEqual([]);
     expect(fake.instance.assignments()).toEqual([]);
@@ -2585,7 +2587,7 @@ describe("sharing one engine per path", () => {
 
   test("restarts only its session, and leaves the engine to the shared engines' rules", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     await stallAndRecover(fake, 3);
     // The ladder's third step would restart its own engine: on a shared one it only says so.
@@ -2602,7 +2604,7 @@ describe("sharing one engine per path", () => {
   test("says when someone watches it after it played from the engine, which replaces the engine", async () => {
     const pool = sharedEngines();
     const video = { on: true };
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, viewers: 1, video });
+    const fake = supervisor([direct], { shared: pool.shared, viewers: 1, video });
     await fake.instance.tick();
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("playing");
@@ -2635,7 +2637,7 @@ describe("sharing one engine per path", () => {
   test("doesn't blame the shared engine for a broadcast that sends nothing new", async () => {
     const pool = sharedEngines();
     const liveEdge: { value: LiveEdgeView | null } = { value: null };
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, viewers: 1, liveEdge });
+    const fake = supervisor([direct], { shared: pool.shared, viewers: 1, liveEdge });
     await fake.instance.tick();
     liveEdge.value = {
       state: "stale",
@@ -2653,7 +2655,7 @@ describe("sharing one engine per path", () => {
   test("blames the shared engine for serving a broadcast that goes on too far behind", async () => {
     const pool = sharedEngines();
     const liveEdge: { value: LiveEdgeView | null } = { value: null };
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, viewers: 1, liveEdge });
+    const fake = supervisor([direct], { shared: pool.shared, viewers: 1, liveEdge });
     await fake.instance.tick();
     liveEdge.value = lagging(fake.clock.now);
     await stallAndRecover(fake, 1);
@@ -2665,7 +2667,7 @@ describe("sharing one engine per path", () => {
   test("doesn't blame the shared engine while its path is down", async () => {
     const pool = sharedEngines();
     const paths = [direct];
-    const fake = supervisor(paths, { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor(paths, { shared: pool.shared });
     await fake.instance.tick();
     paths[0] = { ...direct, up: false };
     await stallAndRecover(fake, 1);
@@ -2677,8 +2679,7 @@ describe("sharing one engine per path", () => {
     const video = { on: true };
     const health: Record<string, StartHealthState> = {};
     const vpn: PathStatus = { ...direct, id: "wg:a", kind: "wireguard", label: "VPN", score: 0.5 };
-    const sharing = { shared: pool.shared, sharing: { on: true }, viewers: 1, video, startHealth: health };
-    const fake = supervisor([direct, vpn], sharing);
+    const fake = supervisor([direct, vpn], { shared: pool.shared, viewers: 1, video, startHealth: health });
     await fake.instance.tick();
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("playing");
@@ -2692,7 +2693,7 @@ describe("sharing one engine per path", () => {
 
   test("starting again on the same shared engine checks that it still answers", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, failFirstSession: true });
+    const fake = supervisor([direct], { shared: pool.shared, failFirstSession: true });
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("error");
     await stallAndRecover(fake, 1);
@@ -2703,7 +2704,7 @@ describe("sharing one engine per path", () => {
 
   test("moves to the new engine once the shared one was replaced", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     const replacement = { ...sharedEngine, containerId: "shared-2", name: "aceswarm-engine-shared-direct-2" };
     pool.state.current = replacement;
@@ -2715,17 +2716,15 @@ describe("sharing one engine per path", () => {
 
   test("tells the transcoder whether it runs in full when it moves before it plays", async () => {
     const pool = sharedEngines();
-    const sharing = { on: true };
-    const hotStandby = { on: false };
-    const fake = supervisor([direct], { shared: pool.shared, sharing, hotStandby });
+    const runsInFull = { on: false };
+    const fake = supervisor([direct], { shared: pool.shared, runsInFull });
     await fake.instance.tick();
     pool.state.current = { ...sharedEngine, containerId: "shared-2", name: "aceswarm-engine-shared-direct-2" };
     await fake.instance.tick();
     expect(fake.toldInFull).toEqual([false, false]);
 
     // Someone watches it: it goes to an engine of its own.
-    sharing.on = false;
-    hotStandby.on = true;
+    runsInFull.on = true;
     await fake.instance.tick();
     expect(fake.instance.view().engine?.shared).toBe(false);
     expect(fake.toldInFull.at(-1)).toBe(true);
@@ -2735,7 +2734,7 @@ describe("sharing one engine per path", () => {
 
   test("a move that ends on the shared engine the stream plays from opens no second session there", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     expect(fake.events).toEqual([`open ${sharedEngine.baseUrl}`]);
     // The engine was not the path's current one when the stream checked, and is again when it moves there.
@@ -2746,12 +2745,12 @@ describe("sharing one engine per path", () => {
     expect(fake.events).toEqual([`open ${sharedEngine.baseUrl}`]);
     expect(fake.instance.view()).toMatchObject({ engine: { name: sharedEngine.name, shared: true }, path: "direct" });
     expect(pool.released).toEqual([]);
-    expect(await secondSessionsAvoided(fake)).toEqual({ stayed: 1 });
+    expect(await secondSessionsAvoided(fake)).toBe(1);
   });
 
   test("a move that ends on the same shared engine at another address opens a session there", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     // The engine came back on another address: the stream's session was on the old one.
     const back = { ...sharedEngine, ip: "172.31.250.22", baseUrl: "http://172.31.250.22:6878" };
@@ -2762,21 +2761,21 @@ describe("sharing one engine per path", () => {
       `open ${sharedEngine.baseUrl}`,
       `open ${back.baseUrl}`,
     ]);
-    expect(await secondSessionsAvoided(fake)).toEqual({});
+    expect(await secondSessionsAvoided(fake)).toBe(0);
   });
 
-  test("keeps the engine of its own it started while sharing is off and its move failed", async () => {
+  test("keeps the engine of its own it started to run in full when its move there failed", async () => {
     const pool = sharedEngines();
-    const sharing = { on: true };
+    const runsInFull = { on: false };
     const video = { on: true };
     const handover: { value: "delivers" | "stops" } = { value: "stops" };
-    const fake = supervisor([direct], { shared: pool.shared, sharing, video, handover });
+    const fake = supervisor([direct], { shared: pool.shared, runsInFull, video, handover });
     await fake.instance.tick();
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("playing");
 
-    // Sharing is turned off, but the new engine brings no video in time.
-    sharing.on = false;
+    // Someone watches it, but the new engine brings no video in time.
+    runsInFull.on = true;
     video.on = false;
     await fake.instance.tick();
     expect(fake.handovers).toEqual([`${engine.baseUrl}/play`]);
@@ -2800,39 +2799,39 @@ describe("sharing one engine per path", () => {
     expect(pool.released).toEqual([sharedEngine.containerId]);
   });
 
-  test("removes the engine of its own it kept once sharing is turned on again", async () => {
+  test("removes the engine of its own it kept once it no longer runs in full", async () => {
     const pool = sharedEngines();
-    const sharing = { on: true };
+    const runsInFull = { on: false };
     const video = { on: true };
-    const fake = supervisor([direct], { shared: pool.shared, sharing, video, handover: "stops" });
+    const fake = supervisor([direct], { shared: pool.shared, runsInFull, video, handover: "stops" });
     await fake.instance.tick();
     await fake.instance.tick();
-    sharing.on = false;
+    runsInFull.on = true;
     video.on = false;
     await fake.instance.tick();
     expect(fake.removed).toEqual([]);
 
-    sharing.on = true;
+    runsInFull.on = false;
     video.on = true;
     await fake.instance.tick();
     expect(fake.removed).toEqual([engine.containerId]);
     expect(fake.instance.assignments()).toEqual([]);
   });
 
-  test("moves to an engine of its own once sharing is turned off, and back once it is on", async () => {
+  test("moves to an engine of its own while it runs in full, and back after that", async () => {
     const pool = sharedEngines();
-    const sharing = { on: true };
-    const fake = supervisor([direct], { shared: pool.shared, sharing });
+    const runsInFull = { on: false };
+    const fake = supervisor([direct], { shared: pool.shared, runsInFull });
     await fake.instance.tick();
 
-    sharing.on = false;
+    runsInFull.on = true;
     await fake.instance.tick();
     expect(fake.assigned).toEqual([{ ip: engine.ip, path: "direct" }]);
     expect(pool.released).toEqual([sharedEngine.containerId]);
     expect(fake.instance.view().engine).toEqual({ name: engine.name, shared: false });
     expect(fake.instance.assignments()).toEqual([{ ip: engine.ip, path: "direct" }]);
 
-    sharing.on = true;
+    runsInFull.on = false;
     await fake.instance.tick();
     expect(fake.removed).toEqual([engine.containerId]);
     // Its own engine goes because the stream shares now, not as after a move between its own engines.
@@ -2843,14 +2842,14 @@ describe("sharing one engine per path", () => {
 
   test("a failed move to the shared engine stops the session it opened there", async () => {
     const pool = sharedEngines();
-    const sharing = { on: false };
+    const runsInFull = { on: true };
     const video = { on: true };
-    const fake = supervisor([direct], { shared: pool.shared, sharing, video, handover: "stops" });
+    const fake = supervisor([direct], { shared: pool.shared, runsInFull, video, handover: "stops" });
     await fake.instance.tick();
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("playing");
-    // Sharing is turned on, but the shared engine brings no video in time.
-    sharing.on = true;
+    // Nobody watches it any more, but the shared engine brings no video in time.
+    runsInFull.on = false;
     video.on = false;
     await fake.instance.tick();
     expect(fake.instance.view().engine).toEqual({ name: engine.name, shared: false });
@@ -2862,7 +2861,7 @@ describe("sharing one engine per path", () => {
   test("a manual restart while the stream starts on the shared engine doesn't replace that engine", async () => {
     const pool = sharedEngines();
     const { promise: sessionGate, resolve: open } = Promise.withResolvers<undefined>();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, sessionGate, video: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared, sessionGate, video: { on: true } });
     const starting = fake.instance.tick();
     await setImmediate();
     fake.instance.requestRestart();
@@ -2876,7 +2875,7 @@ describe("sharing one engine per path", () => {
   test("a manual restart while the gateway's paths are unknown waits for them, then starts without a restart", async () => {
     const pool = sharedEngines();
     const paths: PathStatus[] = [];
-    const fake = supervisor(paths, { shared: pool.shared, sharing: { on: true }, video: { on: true } });
+    const fake = supervisor(paths, { shared: pool.shared, video: { on: true } });
     await fake.instance.tick();
     fake.instance.requestRestart();
     await fake.instance.tick();
@@ -2893,7 +2892,7 @@ describe("sharing one engine per path", () => {
 
   test("a manual restart replaces the shared engine and restarts the stream's session", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });
+    const fake = supervisor([direct], { shared: pool.shared });
     await fake.instance.tick();
     fake.instance.requestRestart();
     await fake.instance.tick();
@@ -2903,7 +2902,7 @@ describe("sharing one engine per path", () => {
 
   test("a manual restart of a stream whose start failed starts it at once, and doesn't replace the engine", async () => {
     const pool = sharedEngines();
-    const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true }, failFirstSession: true });
+    const fake = supervisor([direct], { shared: pool.shared, failFirstSession: true });
     await fake.instance.tick();
     expect(fake.instance.view().state).toBe("error");
     fake.instance.requestRestart();
@@ -2921,7 +2920,7 @@ describe("sharing one engine per path", () => {
     test("takes over the engine of its own it played from, and moves to the shared engine once its viewers had time to report again", async () => {
       const pool = sharedEngines();
       const video = { on: true };
-      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing: { on: true }, video });
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, video });
       await fake.instance.tick();
       // The picture goes on: the same engine, session and ffmpeg.
       expect(pool.acquired).toEqual([]);
@@ -2948,10 +2947,10 @@ describe("sharing one engine per path", () => {
 
     test("stays on its engine once someone watches it again", async () => {
       const pool = sharedEngines();
-      const sharing = { on: true };
-      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing, video: { on: true } });
+      const runsInFull = { on: false };
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, runsInFull, video: { on: true } });
       await fake.instance.tick();
-      sharing.on = false;
+      runsInFull.on = true;
       fake.clock.now += IN_FULL_AFTER_RESTART_MS;
       await fake.instance.tick();
       await fake.instance.tick();
@@ -2961,12 +2960,12 @@ describe("sharing one engine per path", () => {
 
     test("in Hyperactive too, it runs in full until its viewers had time to report again", async () => {
       const pool = sharedEngines();
-      const sharing = { on: false };
-      const fake = supervisor([direct], { ...restarted, shared: pool.shared, sharing, video: { on: true } });
+      const runsInFull = { on: true };
+      const fake = supervisor([direct], { ...restarted, shared: pool.shared, runsInFull, video: { on: true } });
       await fake.instance.tick();
       await fake.instance.tick();
       // Hyperactive's time runs out right after the restart.
-      sharing.on = true;
+      runsInFull.on = false;
       await fake.instance.tick();
       expect(pool.acquired).toEqual([]);
       fake.clock.now += IN_FULL_AFTER_RESTART_MS;
@@ -2979,7 +2978,6 @@ describe("sharing one engine per path", () => {
       const fake = supervisor([direct], {
         ...restarted,
         shared: pool.shared,
-        sharing: { on: true },
         reviveFails: { on: true },
       });
       await fake.instance.tick();
@@ -2997,7 +2995,6 @@ describe("sharing one engine per path", () => {
         ownEngine: engine.name,
         savedSession: session,
         shared: pool.shared,
-        sharing: { on: true },
       });
       await fake.instance.tick();
       expect(pool.acquired).toEqual(["direct"]);
@@ -3010,7 +3007,6 @@ describe("sharing one engine per path", () => {
       const fake = supervisor([direct], {
         found: [engine],
         shared: pool.shared,
-        sharing: { on: true },
         failFirstSession: true,
       });
       await fake.instance.tick();
@@ -3061,11 +3057,10 @@ async function checkFor(fake: { instance: StreamSupervisor; clock: { now: number
   }
 }
 
-/** The moves that opened no second session next to the stream's own or its standby's, by how (those counted, not the zeros). */
-async function secondSessionsAvoided(fake: { metrics: ControllerMetrics }): Promise<Record<string, number>> {
+/** The moves that opened no second session next to the stream's own. */
+async function secondSessionsAvoided(fake: { metrics: ControllerMetrics }): Promise<number | undefined> {
   const { values } = await fake.metrics.secondSessionsAvoided.get();
-  const counted = values.filter(({ value }) => value > 0);
-  return Object.fromEntries(counted.map(({ labels, value }) => [(labels as { how?: string }).how ?? "", value]));
+  return values[0]?.value;
 }
 
 /** The stream's path switches, as the metrics count them. */
@@ -3107,7 +3102,7 @@ describe("hot standby on the other paths", () => {
     const fake = supervisor([direct, vpn], {
       created: [main, standbyEngine, own(3), own(4)],
       sources,
-      hotStandby: { on: true },
+      runsInFull: { on: true },
       hold,
     });
     const step = fake.instance.tick();
@@ -3121,7 +3116,7 @@ describe("hot standby on the other paths", () => {
     const fake = supervisor(paths, {
       created: [main, standbyEngine, own(3), own(4)],
       sources,
-      hotStandby: { on: true },
+      runsInFull: { on: true },
       ...fakes,
     });
     // Starts the engine and the stream. Its standby starts as its session opens, which races it.
@@ -3172,7 +3167,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby();
     expect(fake.instance.view()).toMatchObject({ state: "playing", recoveries: 0 });
     expect(fake.instance.view().standbys).toEqual([
-      { path: "wg:a", state: "hot", engine: { name: standbyEngine.name, shared: false }, reason: null },
+      { path: "wg:a", state: "hot", engine: { name: standbyEngine.name }, reason: null },
     ]);
     expect(fake.instance.assignments()).toEqual([
       { ip: main.ip, path: "direct" },
@@ -3305,7 +3300,7 @@ describe("hot standby on the other paths", () => {
       savedSession: saved,
       created: [next],
       sources: new Set([play(main), play(next)]),
-      hotStandby: { on: true },
+      runsInFull: { on: true },
     });
     // The previous run's ffmpeg still reads the stream's session.
     fake.real.active = play(main);
@@ -3318,7 +3313,7 @@ describe("hot standby on the other paths", () => {
     await fake.instance.tick();
     expect(fake.instance.view()).toMatchObject({ state: "playing", recoveries: 0, engine: { name: main.name } });
     expect(fake.instance.view().standbys).toEqual([
-      { path: "wg:a", state: "hot", engine: { name: next.name, shared: false }, reason: null },
+      { path: "wg:a", state: "hot", engine: { name: next.name }, reason: null },
     ]);
     // Only the new standby opened a session, and no ffmpeg started: the stream's own went on.
     expect(fake.sessions()).toBe(1);
@@ -3375,10 +3370,10 @@ describe("hot standby on the other paths", () => {
     });
 
     test("removes its standbys when hot standby is turned off", async () => {
-      const hotStandby = { on: true };
-      const fake = await stuck({ hotStandby });
+      const runsInFull = { on: true };
+      const fake = await stuck({ runsInFull });
       expect(fake.instance.view().standbys).toHaveLength(1);
-      hotStandby.on = false;
+      runsInFull.on = false;
       fake.clock.now += 6000;
       await fake.instance.tick();
       await settle();
@@ -3455,7 +3450,7 @@ describe("hot standby on the other paths", () => {
       const fake = supervisor([direct, vpn], {
         created: [main, standbyEngine, own(3), own(4)],
         sources,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
         totals,
       });
@@ -3496,7 +3491,7 @@ describe("hot standby on the other paths", () => {
       const fake = supervisor([direct, vpn], {
         created: [main, standbyEngine, own(3), own(4)],
         sources: new Set([play(main), play(standbyEngine)]),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
         loadFails: new Set(["direct"]),
       });
@@ -3526,7 +3521,7 @@ describe("hot standby on the other paths", () => {
         standbyData: new Set([play(standbyEngine)]),
         // The transcoder gets video from it a few seconds into the handover.
         arrives: new Map([[play(standbyEngine), 6000]]),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]), sleep: pause.promise },
       });
       const step = fake.instance.tick();
@@ -3556,7 +3551,7 @@ describe("hot standby on the other paths", () => {
         sources: new Set([play(main)]),
         // Its reader gets data, but the transcoder gets no video from it.
         standbyData: new Set([play(standbyEngine)]),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
       });
       const step = fake.instance.tick();
@@ -3589,7 +3584,7 @@ describe("hot standby on the other paths", () => {
         created: [main, standbyEngine],
         sources: new Set([play(standbyEngine)]),
         standbyData,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, refused.promise]]) },
       });
       const step = fake.instance.tick();
@@ -3622,7 +3617,7 @@ describe("hot standby on the other paths", () => {
         sources: new Set([play(standbyEngine)]),
         standbyData,
         transcoderStartFails,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, refused.promise]]) },
       });
       const step = fake.instance.tick();
@@ -3646,7 +3641,7 @@ describe("hot standby on the other paths", () => {
       const fake = supervisor([direct, vpn], {
         created: [main, standbyEngine, own(3), own(4)],
         sources: new Set([play(main), play(standbyEngine)]),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
         failPathUpdates,
       });
@@ -3689,7 +3684,7 @@ describe("hot standby on the other paths", () => {
       const fake = supervisor([direct, vpn], {
         created: [main, standbyEngine],
         sources: new Set([play(standbyEngine)]),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[standbyEngine.baseUrl, gate.promise]]) },
       });
       await fake.instance.tick();
@@ -3727,7 +3722,7 @@ describe("hot standby on the other paths", () => {
           created: [main, standbyEngine, lower, own(4)],
           sources,
           standbyData,
-          hotStandby: { on: true },
+          runsInFull: { on: true },
           hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
         });
         const step = fake.instance.tick();
@@ -3814,7 +3809,7 @@ describe("hot standby on the other paths", () => {
           standbyData: new Set([play(standbyEngine)]),
           // The transcoder gets video from it a few seconds into the handover.
           arrives: new Map([[play(standbyEngine), 6000]]),
-          hotStandby: { on: true },
+          runsInFull: { on: true },
           standbyStarts,
           hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]), sleep: pause.promise },
         });
@@ -3853,7 +3848,7 @@ describe("hot standby on the other paths", () => {
         sources: new Set(),
         standbyData,
         arrives,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         standby: { policy },
       });
       await fake.instance.tick();
@@ -3888,7 +3883,7 @@ describe("hot standby on the other paths", () => {
         sources,
         standbyData,
         arrives,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         standby: { policy },
       });
       await fake.instance.tick();
@@ -3924,7 +3919,7 @@ describe("hot standby on the other paths", () => {
         sources: new Set(),
         standbyData,
         arrives,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         standby: { policy },
       });
       await fake.instance.tick();
@@ -3953,7 +3948,7 @@ describe("hot standby on the other paths", () => {
         created: [main, standbyEngine],
         sources: new Set(),
         standbyData,
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold,
       });
       await fake.instance.tick();
@@ -3998,7 +3993,7 @@ describe("hot standby on the other paths", () => {
       const fake = supervisor(paths, {
         created: [main, standbyEngine],
         sources: new Set(),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
         hold: { sessionOn: new Map([[main.baseUrl, gate.promise]]) },
       });
       // It played on the direct path before, as after a controller restart.
@@ -4020,7 +4015,7 @@ describe("hot standby on the other paths", () => {
         created: [main, standbyEngine, own(3), own(4), own(5), own(6)],
         sources: new Set(),
         standbyData: new Set(),
-        hotStandby: { on: true },
+        runsInFull: { on: true },
       });
       await fake.instance.tick();
       await fake.instance.tick();
@@ -4271,7 +4266,7 @@ describe("hot standby on the other paths", () => {
       {
         path: "wg:a",
         state: "warming",
-        engine: { name: standbyEngine.name, shared: false },
+        engine: { name: standbyEngine.name },
         reason: "ffmpeg decoded no video from it",
       },
     ]);
@@ -4289,9 +4284,9 @@ describe("hot standby on the other paths", () => {
   });
 
   test("keeps the reader's note in the reason a failed standby gives, and says nothing once hot standby is off", async () => {
-    const hotStandby = { on: true };
+    const runsInFull = { on: true };
     const standbyError = { value: "the engine answered 500" as string | null };
-    const fake = await withStandby({ standbyData: new Set(), standbyError, hotStandby });
+    const fake = await withStandby({ standbyData: new Set(), standbyError, runsInFull });
     // After its first failed try it still exists, and gives that reason too.
     for (let tick = 0; tick < 200 && fake.restarted.length === 0; tick += 1) {
       fake.clock.now += 5000;
@@ -4309,17 +4304,17 @@ describe("hot standby on the other paths", () => {
     expect(fake.instance.view().standbys).toMatchObject([
       { path: "wg:a", state: "failed", engine: null, reason: "the engine answered 500" },
     ]);
-    hotStandby.on = false;
+    runsInFull.on = false;
     await fake.instance.tick();
     expect(fake.instance.view().standbys).toEqual([]);
   });
 
   test("gives a short phrase when a standby can't start, not the error with its address", async () => {
-    const hotStandby = { on: false };
+    const runsInFull = { on: false };
     const failEngineStarts = { on: false };
-    const fake = await withStandby({ hotStandby, failEngineStarts, standbyData: new Set() });
+    const fake = await withStandby({ runsInFull, failEngineStarts, standbyData: new Set() });
     failEngineStarts.on = true;
-    hotStandby.on = true;
+    runsInFull.on = true;
     await fake.instance.tick();
     await settle();
     expect(fake.instance.view().standbys).toMatchObject([
@@ -4411,9 +4406,9 @@ describe("hot standby on the other paths", () => {
   });
 
   test("removes the standbys once hot standby is turned off", async () => {
-    const hotStandby = { on: true };
-    const fake = await withStandby({ hotStandby });
-    hotStandby.on = false;
+    const runsInFull = { on: true };
+    const fake = await withStandby({ runsInFull });
+    runsInFull.on = false;
     await fake.instance.tick();
     await settle();
     expect(fake.removed).toEqual([standbyEngine.containerId]);
@@ -4651,7 +4646,7 @@ describe("hot standby on the other paths", () => {
     });
 
     test("stays where it is while hot standby is off", async () => {
-      const fake = await awayFrom("wg:a", { hotStandby: { on: false } });
+      const fake = await awayFrom("wg:a", { runsInFull: { on: false } });
       await checkFor(fake, 60);
       expect(fake.instance.path).toBe("direct");
       expect(fake.instance.view().standbys).toEqual([]);
@@ -4816,44 +4811,24 @@ describe("hot standby on the other paths", () => {
     });
   });
 
-  describe("with engines shared per path", () => {
+  describe("of a stream that comes from or goes to a shared engine", () => {
     const onDirect = sharedOn("direct", 20);
-    const onVpn = sharedOn("wg:a", 21);
 
-    function sharedEngines(demotes = true) {
-      const byPath = new Map([
-        ["direct", onDirect],
-        ["wg:a", onVpn],
-      ]);
+    /** The direct path's shared engine: each call that takes it (which waits for `ready`) or lets go of it. */
+    function sharedEngines(ready: Promise<unknown> = Promise.resolve()) {
       const calls: string[] = [];
       const shared = {
-        acquire: (path: string, _stream: string, role = "play") => {
-          calls.push(`acquire ${path} as ${role}`);
-          return Promise.resolve(byPath.get(path));
-        },
-        rejoin: (handle: EngineHandle, _stream: string, role = "play") => {
-          calls.push(`rejoin ${handle.sharedPath ?? "?"} as ${role}`);
-          return Promise.resolve(handle);
+        acquire: async (path: string) => {
+          calls.push(`acquire ${path}`);
+          await ready;
+          return onDirect;
         },
         release: (handle: EngineHandle) => {
           calls.push(`release ${handle.sharedPath ?? "?"}`);
           return Promise.resolve();
         },
-        releaseStandby: (handle: EngineHandle) => {
-          calls.push(`release standby on ${handle.sharedPath ?? "?"}`);
-          return Promise.resolve();
-        },
-        promote: (handle: EngineHandle) => {
-          calls.push(`promote ${handle.sharedPath ?? "?"}`);
-          return true;
-        },
-        demote: (handle: EngineHandle) => {
-          calls.push(`demote ${handle.sharedPath ?? "?"}`);
-          return demotes;
-        },
         isCurrent: () => true,
         reportFailure: () => false,
-        restart: () => true,
       } as unknown as SharedEngines;
       return { shared, calls };
     }
@@ -4867,7 +4842,6 @@ describe("hot standby on the other paths", () => {
         savedSession: session,
         created: [standbyEngine, own(3)],
         shared: pool.shared,
-        sharing: { on: true },
         sources,
       });
       await fake.instance.tick();
@@ -4877,7 +4851,7 @@ describe("hot standby on the other paths", () => {
       expect(fake.instance.view()).toMatchObject({
         state: "playing",
         engine: { name: main.name, shared: false },
-        standbys: [{ path: "wg:a", state: "hot", engine: { name: standbyEngine.name, shared: false } }],
+        standbys: [{ path: "wg:a", state: "hot", engine: { name: standbyEngine.name } }],
       });
       expect(pool.calls).toEqual([]);
 
@@ -4891,243 +4865,121 @@ describe("hot standby on the other paths", () => {
       expect(fake.removed).toEqual(expect.arrayContaining([main.containerId, standbyEngine.containerId]));
     });
 
-    test("keeps a standby session on the other path's shared engine, and fails over to it", async () => {
-      const pool = sharedEngines();
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const fake = await withStandby({ shared: pool.shared, sharing: { on: true }, sources });
-      expect(pool.calls).toEqual(["acquire direct as play", "acquire wg:a as standby"]);
-      expect(fake.instance.view().standbys).toEqual([
-        { path: "wg:a", state: "hot", engine: { name: onVpn.name, shared: true }, reason: null },
-      ]);
-      // The shared engines manage their gateway paths.
-      expect(fake.instance.assignments()).toEqual([]);
-
-      sources.delete(play(onDirect));
-      fake.clock.now += settings.stallAfterMs + 1000;
-      await fake.instance.tick();
-      expect(fake.instance.path).toBe("wg:a");
-      expect(fake.instance.view().engine).toEqual({ name: onVpn.name, shared: true });
-      expect(fake.creates()).toBe(0);
-      expect(pool.calls.slice(2)).toEqual(["promote wg:a", "release direct"]);
-
-      // The path it left gets a standby session on its shared engine.
-      await fake.instance.tick();
-      await settle();
-      expect(pool.calls.at(-1)).toBe("acquire direct as standby");
-    });
-
-    test("starts from the other path's standby session if it delivers first, and keeps its own as the standby", async () => {
-      const pool = sharedEngines();
-      const gate = latch();
+    test("starts from a standby if someone watches it while its shared engine starts, and leaves that engine at once", async () => {
+      const engineReady = latch();
+      const sessionOpen = latch();
+      const pool = sharedEngines(engineReady.promise);
+      const sources = new Set([onDirect, standbyEngine, own(3)].map((handle) => play(handle)));
+      const runsInFull = { on: false };
       const fake = supervisor([direct, vpn], {
+        created: [standbyEngine, own(3)],
         shared: pool.shared,
-        sharing: { on: true },
-        sources: new Set([play(onDirect), play(onVpn)]),
-        hotStandby: { on: true },
-        hold: { sessionOn: new Map([[onDirect.baseUrl, gate.promise]]) },
+        sources,
+        runsInFull,
+        hold: { sessionOn: new Map([[onDirect.baseUrl, sessionOpen.promise]]) },
       });
       const step = fake.instance.tick();
+      await settle();
+      expect(pool.calls).toEqual(["acquire direct"]);
+      // Someone watches it, and its session on the shared engine takes long to open.
+      runsInFull.on = true;
+      engineReady.open();
       await settle();
       await fake.instance.observe();
       await settle();
       await fake.instance.observe();
       await step;
-      expect(fake.instance.path).toBe("wg:a");
-      expect(fake.instance.view()).toMatchObject({ engine: { name: onVpn.name, shared: true }, recoveries: 0 });
-      // The session the stream still opens on the direct path's engine is its standby session there.
-      expect(pool.calls).toEqual([
-        "acquire direct as play",
-        "acquire wg:a as standby",
-        "promote wg:a",
-        "demote direct",
-      ]);
-      expect(fake.instance.view().standbys).toMatchObject([
-        { path: "direct", state: "starting", engine: { name: onDirect.name, shared: true } },
-      ]);
-
-      gate.open();
-      await settle();
-      await fake.instance.tick();
-      await settle();
-      await fake.instance.tick();
-      expect(fake.instance.view()).toMatchObject({ state: "playing", path: "wg:a" });
-      expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", state: "hot" }]);
-      expect(fake.sessions()).toBe(2);
-      expect(fake.stopped).toEqual([]);
-      expect(pool.calls.slice(4)).toEqual([]);
-      expect(fake.creates()).toBe(0);
-    });
-
-    test("stops the session it still opens on an engine that is gone, once it opens", async () => {
-      const pool = sharedEngines(false);
-      const gate = latch();
-      const fake = supervisor([direct, vpn], {
-        shared: pool.shared,
-        sharing: { on: true },
-        sources: new Set([play(onDirect), play(onVpn)]),
-        hotStandby: { on: true },
-        hold: { sessionOn: new Map([[onDirect.baseUrl, gate.promise]]) },
+      expect(fake.instance.view()).toMatchObject({
+        path: "wg:a",
+        engine: { name: standbyEngine.name, shared: false },
+        recoveries: 0,
+        standbys: [],
       });
-      const step = fake.instance.tick();
-      await settle();
-      await fake.instance.observe();
-      await settle();
-      await fake.instance.observe();
-      await step;
-      expect(fake.instance.path).toBe("wg:a");
-      // The direct path's engine was replaced meanwhile: the stream leaves it.
-      expect(pool.calls.slice(2)).toEqual(["promote wg:a", "demote direct", "release direct"]);
+      expect(pool.calls).toEqual(["acquire direct", "release direct"]);
       expect(fake.stopped).toEqual([]);
-      gate.open();
+
+      // Nobody reads the session that opens there now.
+      sessionOpen.open();
       await settle();
       expect(fake.stopped).toEqual([`${onDirect.baseUrl}/cmd`]);
-    });
 
-    test("moves to the favourite path's shared engine once its standby session there is stable", async () => {
-      const pool = sharedEngines();
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const favourite = { path: null as string | null };
-      const fake = await withStandby({ shared: pool.shared, sharing: { on: true }, sources, favourite });
-      favourite.path = "wg:a";
-      for (let second = 0; second < DEFAULT_STANDBY_SETTINGS.favouriteAfterMs / 1000; second += 1) {
-        fake.clock.now += 1000;
-        await fake.instance.tick();
-      }
-      expect(fake.instance.path).toBe("wg:a");
-      expect(fake.instance.view()).toMatchObject({ engine: { name: onVpn.name, shared: true }, recoveries: 0 });
-      expect(fake.creates()).toBe(0);
-      expect(pool.calls.slice(2)).toEqual(["promote wg:a", "release direct"]);
-    });
-
-    test("a standby session that brings no data checks its shared engine before it opens again", async () => {
-      const pool = sharedEngines();
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const fake = await withStandby({ shared: pool.shared, sharing: { on: true }, sources, standbyData: new Set() });
-      for (let tick = 0; tick < 40 && !pool.calls.includes("rejoin wg:a as standby"); tick += 1) {
-        fake.clock.now += 5000;
-        await fake.instance.tick();
-        await settle();
-      }
-      // Maybe no stream plays from that engine, and then nothing else would notice that it stopped.
-      expect(pool.calls).toEqual(["acquire direct as play", "acquire wg:a as standby", "rejoin wg:a as standby"]);
-      expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", engine: { name: onVpn.name } }]);
-      expect(fake.creates()).toBe(0);
-    });
-
-    /** The sessions opened and stopped on the VPN's shared engine, in order. */
-    const onVpnEvents = (events: readonly string[]): string[] =>
-      events.filter((event) => event.includes(onVpn.baseUrl));
-
-    test("a path switch takes the session its standby on the target's engine still opens, and opens none next to it", async () => {
-      const pool = sharedEngines();
-      const gate = latch();
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const hold: Hold = { sessionOn: new Map([[onVpn.baseUrl, gate.promise]]) };
-      const fake = await withStandby({ shared: pool.shared, sharing: { on: true }, sources, hold });
-      expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "starting" }]);
-
-      // The direct path goes down while the standby still opens its session on the VPN's engine.
-      sources.delete(play(onDirect));
-      fake.paths[0] = { ...direct, up: false };
-      fake.clock.now += settings.stallAfterMs + 1000;
-      const step = fake.instance.tick();
-      await settle();
-      expect(onVpnEvents(fake.events)).toEqual([`open ${onVpn.baseUrl}`]);
-      gate.open();
-      await step;
-      // A second session there would end with the standby's, which stops once the stream plays there.
-      expect(fake.instance.view()).toMatchObject({ path: "wg:a", engine: { name: onVpn.name, shared: true } });
-      expect(onVpnEvents(fake.events)).toEqual([`open ${onVpn.baseUrl}`]);
-      expect(pool.calls.slice(2)).toEqual(["promote wg:a", "release direct"]);
-      expect(await secondSessionsAvoided(fake)).toEqual({ took: 1 });
+      // The direct path gets a standby of the stream's own, as every other path does.
       await fake.instance.tick();
       await settle();
-      expect(onVpnEvents(fake.events)).toEqual([`open ${onVpn.baseUrl}`]);
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({
+        state: "playing",
+        path: "wg:a",
+        standbys: [{ path: "direct", state: "hot", engine: { name: own(3).name } }],
+      });
+      expect(pool.calls).toEqual(["acquire direct", "release direct"]);
     });
 
-    test("a path switch takes the session of a standby that a failover failed to, and opens none next to it", async () => {
+    test("starts on the shared engine once the standbys that raced its start are gone", async () => {
       const pool = sharedEngines();
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const standbyData = new Set([play(onVpn)]);
-      const policy = { baseDelayMs: 600_000, maxDelayMs: 600_000 };
-      const fake = await withStandby({
+      const sessionOpen = latch();
+      const runsInFull = { on: true };
+      const fake = supervisor([direct, vpn], {
+        created: [main, standbyEngine],
         shared: pool.shared,
-        sharing: { on: true },
-        sources,
-        standbyData,
-        standby: { policy },
+        runsInFull,
+        failFirstSession: true,
+        hold: { sessionOn: new Map([[standbyEngine.baseUrl, sessionOpen.promise]]) },
       });
-      // A failover that brings no video leaves the standby blocked for a while.
+      await fake.instance.tick();
+      await settle();
+      expect(fake.instance.view()).toMatchObject({ standbys: [{ path: "wg:a", state: "starting" }] });
+
+      // Nobody watches it any more: it starts again on the shared engine.
+      runsInFull.on = false;
+      fake.clock.now += 600_000;
+      const step = fake.instance.tick();
+      await settle();
+      expect(pool.calls).toEqual([]);
+      sessionOpen.open();
+      await step;
+      expect(pool.calls).toEqual(["acquire direct"]);
+      expect(fake.stopped).toEqual([`${standbyEngine.baseUrl}/cmd`]);
+      expect(fake.removed).toEqual([main.containerId, standbyEngine.containerId]);
+      expect(fake.instance.view()).toMatchObject({ engine: { name: onDirect.name, shared: true }, standbys: [] });
+    });
+
+    test("fails over from the shared engine to a standby of its own", async () => {
+      const pool = sharedEngines();
+      const sources = new Set([play(onDirect), play(standbyEngine)]);
+      const runsInFull = { on: false };
+      const fake = supervisor([direct, vpn], {
+        created: [standbyEngine, own(3)],
+        shared: pool.shared,
+        sources,
+        runsInFull,
+        // Other streams start engines of their own first, so it stays on the shared one meanwhile.
+        policyMoves: new MoveSlots(0),
+      });
+      await fake.instance.tick();
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({ state: "playing", standbys: [] });
+      expect(fake.creates()).toBe(0);
+
+      runsInFull.on = true;
+      await fake.instance.tick();
+      await settle();
+      await fake.instance.tick();
+      expect(fake.instance.view()).toMatchObject({
+        engine: { name: onDirect.name, shared: true },
+        standbys: [{ path: "wg:a", state: "hot", engine: { name: standbyEngine.name } }],
+      });
+
       sources.delete(play(onDirect));
-      sources.delete(play(onVpn));
       fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
       await fake.instance.tick();
-      expect(fake.instance.view().message).toMatch(/^failing over to wg:a failed/);
-      expect(fake.instance.path).toBe("direct");
-
-      // The transcoder gives up on the handover, and the ladder goes on.
-      fake.clock.now += settings.handoverTimeoutMs + 1000;
-      await fake.instance.tick();
-      expect(fake.instance.path).toBe("direct");
-
-      // The standby's video comes, and the direct path goes down: the path switch goes to its engine,
-      // with no session of the stream's own next to the standby's.
-      sources.add(play(onVpn));
-      fake.paths[0] = { ...direct, up: false };
-      fake.clock.now += settings.recoveryMaxDelayMs + 1000;
-      await fake.instance.tick();
-      expect(fake.instance.view()).toMatchObject({ path: "wg:a", engine: { name: onVpn.name, shared: true } });
-      expect(onVpnEvents(fake.events)).toEqual([`open ${onVpn.baseUrl}`]);
-      expect(await secondSessionsAvoided(fake)).toEqual({ took: 1 });
-    });
-
-    test("a path switch waits until the standby that went while it opened its session stopped it, then opens its own", async () => {
-      const pool = sharedEngines();
-      const gate = latch();
-      const hotStandby = { on: true };
-      const sources = new Set([play(onDirect), play(onVpn)]);
-      const hold: Hold = { sessionOn: new Map([[onVpn.baseUrl, gate.promise]]) };
-      const fake = await withStandby({ shared: pool.shared, sharing: { on: true }, sources, hotStandby, hold });
-      // Hot standby is turned off while the standby opens its session: it goes once that is done.
-      hotStandby.on = false;
-      await fake.instance.tick();
-      await settle();
-
-      sources.delete(play(onDirect));
-      fake.paths[0] = { ...direct, up: false };
-      fake.clock.now += settings.stallAfterMs + 1000;
-      const step = fake.instance.tick();
-      await settle();
-      expect(onVpnEvents(fake.events)).toEqual([`open ${onVpn.baseUrl}`]);
-      gate.open();
-      await step;
-      // The standby's stop came first: a stop after the stream's own session opened would have ended it.
-      expect(fake.instance.view()).toMatchObject({ path: "wg:a", engine: { name: onVpn.name, shared: true } });
-      expect(onVpnEvents(fake.events)).toEqual([
-        `open ${onVpn.baseUrl}`,
-        `stop ${onVpn.baseUrl}/cmd`,
-        `open ${onVpn.baseUrl}`,
-      ]);
-      expect(await secondSessionsAvoided(fake)).toEqual({ removed: 1 });
-    });
-
-    test("replaces the standbys of its own with sessions on shared engines once sharing is on", async () => {
-      const pool = sharedEngines();
-      const sharing = { on: false };
-      const sources = new Set([play(main), play(standbyEngine), play(onDirect), play(onVpn)]);
-      const fake = await withStandby({ shared: pool.shared, sharing, sources });
-      sharing.on = true;
-      for (let tick = 0; tick < 10; tick += 1) {
-        fake.clock.now += 1000;
-        await fake.instance.tick();
-        await settle();
-      }
-      expect(fake.instance.view().engine).toEqual({ name: onDirect.name, shared: true });
-      expect(fake.removed).toEqual(expect.arrayContaining([main.containerId, standbyEngine.containerId]));
-      expect(fake.instance.view().standbys).toEqual([
-        { path: "wg:a", state: "hot", engine: { name: onVpn.name, shared: true }, reason: null },
-      ]);
-      expect(fake.instance.assignments()).toEqual([]);
+      expect(fake.instance.view()).toMatchObject({
+        path: "wg:a",
+        engine: { name: standbyEngine.name, shared: false },
+        recoveries: 1,
+      });
+      expect(pool.calls).toEqual(["acquire direct", "release direct"]);
+      expect(fake.stopped).toEqual([`${onDirect.baseUrl}/cmd`]);
     });
   });
 });
@@ -5518,8 +5370,8 @@ describe("a path that can't start streams", () => {
 
 describe("telling the transcoder whether the stream runs in full", () => {
   test("starts the pipeline with it, and tells the transcoder whenever it changes", async () => {
-    const hotStandby = { on: false };
-    const fake = supervisor([direct], { hotStandby });
+    const runsInFull = { on: false };
+    const fake = supervisor([direct], { runsInFull });
     await fake.instance.tick();
     expect(fake.toldInFull).toEqual([false]);
     // The transcoder says what it was told: nothing more to tell.
@@ -5527,25 +5379,25 @@ describe("telling the transcoder whether the stream runs in full", () => {
     expect(fake.toldInFull).toEqual([false]);
 
     // Someone watches it, or Hyperactive is on.
-    hotStandby.on = true;
+    runsInFull.on = true;
     await fake.instance.observe();
     expect(fake.toldInFull).toEqual([false, true]);
     await fake.instance.observe();
     expect(fake.toldInFull).toEqual([false, true]);
 
-    hotStandby.on = false;
+    runsInFull.on = false;
     await fake.instance.observe();
     expect(fake.toldInFull).toEqual([false, true, false]);
   });
 
   test("keeps it re-encoding while the page's player plays the stream with the page hidden, without standbys", async () => {
-    const hotStandby = { on: true };
+    const runsInFull = { on: true };
     const pagePlays = { on: true };
-    const fake = supervisor([direct], { hotStandby, pagePlays });
+    const fake = supervisor([direct], { runsInFull, pagePlays });
     await fake.instance.tick();
     expect(fake.toldInFull).toEqual([true]);
     // The page is hidden: it reports nobody watching, and its player plays on.
-    hotStandby.on = false;
+    runsInFull.on = false;
     await fake.instance.observe();
     expect(fake.toldInFull).toEqual([true]);
     // The player closed: it asks for the playlist no more.

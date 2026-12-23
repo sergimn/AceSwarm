@@ -71,18 +71,18 @@ async function rig(paths = [path("direct")]) {
   const lookup = new InfohashLookup({
     store,
     shared: {
-      acquire: (id, user, role) => {
-        expect(role).toBe("standby");
+      acquire: (id, user, use) => {
+        expect(use).toBe("lookup");
         engines.push(id);
         users.add(user);
         return Promise.resolve({ baseUrl: id } as EngineHandle);
       },
-      releaseStandby: (_engine, user, played) => {
+      release: (_engine, user, played) => {
         users.delete(user);
         ofUse.push(played);
         return Promise.resolve();
       },
-      view: () => running.map((id) => ({ path: id, engine: id, streams: 1, standbys: 0, retiring: false })),
+      view: () => running.map((id) => ({ path: id, engine: id, streams: 1, retiring: false })),
     },
     ace: {
       lookUp: (baseUrl, by, value) => {
