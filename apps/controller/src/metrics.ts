@@ -63,6 +63,13 @@ function setEngineCount(gauge: Gauge<"kind">, source: (() => EngineCount | undef
   gauge.set({ kind: "canary" }, count.canary);
 }
 
+type KnownStream = StreamView & { infohash: string };
+
+/** The streams that have their infohash: for the others nothing runs, and their ID is not the lasting one yet. */
+function withInfohash(streams: readonly StreamView[]): KnownStream[] {
+  return streams.filter((stream): stream is KnownStream => stream.infohash !== null);
+}
+
 function setStandbyGauge(gauge: Gauge<"stream" | "path" | "state">, streams: StreamView[]): void {
   for (const stream of streams) {
     for (const standby of stream.standbys) {
@@ -272,7 +279,7 @@ export class ControllerMetrics {
     // before it would show the previous scrape's values.
     const total: Gauge = new Gauge({
       name: "aceswarm_streams",
-      help: "Number of configured streams",
+      help: "Number of configured streams that have their infohash",
       registers,
       collect: () => {
         const current = snapshot();
@@ -283,10 +290,11 @@ export class ControllerMetrics {
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
         }
+        const streams = withInfohash(current.streams);
         const now = Date.now();
-        for (const stream of current.streams) {
+        for (const stream of streams) {
           const labels = { stream: stream.id };
-          info.set({ ...labels, name: stream.name, ace_id: stream.aceId, enabled: String(stream.enabled) }, 1);
+          info.set({ ...labels, name: stream.name, infohash: stream.infohash, enabled: String(stream.enabled) }, 1);
           for (const candidate of STREAM_STATES) {
             state.set({ ...labels, state: candidate }, candidate === stream.state ? 1 : 0);
           }
@@ -318,7 +326,7 @@ export class ControllerMetrics {
           viewers.set(labels, stream.viewers);
           setKeptAt(kept, stream);
         }
-        setStandbyGauge(standbys, current.streams);
+        setStandbyGauge(standbys, streams);
         setEngineCount(engines, sources.engines);
         const watchers = sources.viewers?.() ?? [];
         for (const viewer of watchers) {
@@ -336,13 +344,21 @@ export class ControllerMetrics {
           engineFigures,
           { bytes: peerBytes, speed: peerSpeed, counted: peerBytesByPlace },
           engineMemory(),
-          current.streams,
+          streams,
           { ...sources, engineDiskCache: (name) => this.engineDiskCaches.of(name) },
         );
-        total.set(current.streams.length);
+        total.set(streams.length);
+        lookingUp.set(current.streams.length - streams.length);
       },
     });
 
+    const lookingUp = new Gauge({
+      name: "aceswarm_streams_without_infohash",
+      help:
+        "Streams in the list whose infohash is still being looked up: they were added by a content ID, or by a " +
+        "value that did not say whether it was one, and start once they have it",
+      registers,
+    });
     const kept = new Gauge({
       name: "aceswarm_stream_transport_file_kept_timestamp_seconds",
       help:
@@ -353,8 +369,8 @@ export class ControllerMetrics {
     });
     const info = new Gauge({
       name: "aceswarm_stream_info",
-      help: "Configured streams (value is always 1)",
-      labelNames: ["stream", "name", "ace_id", "enabled"],
+      help: "Configured streams, by their ID (the first 10 characters of their infohash) (value is always 1)",
+      labelNames: ["stream", "name", "infohash", "enabled"],
       registers,
     });
     const state = new Gauge({

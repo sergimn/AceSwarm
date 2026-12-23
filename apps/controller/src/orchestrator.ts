@@ -1,5 +1,4 @@
 import type {
-  EnginesNetworkView,
   PathAssignment,
   PathStatus,
   PathView,
@@ -13,68 +12,21 @@ import type {
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import { isPathAllowed, type NetworkPolicy } from "@aceswarm/shared/network-policy";
-import type { AcestreamClient } from "./acestream.ts";
-import { ActivityModes, DEFAULT_MODE_SETTINGS, type ModeSettings } from "./activity-modes.ts";
-import type { NetgwClient, TranscoderClient } from "./clients.ts";
+import { ActivityModes, DEFAULT_MODE_SETTINGS } from "./activity-modes.ts";
 import type { KeptEngine } from "./engine-places.ts";
-import type { EngineManager } from "./engines.ts";
+import { InfohashLookup } from "./infohash-lookup.ts";
+import type { OrchestratorDeps } from "./orchestrator-deps.ts";
 import { PathCanary, playingStreams } from "./path-canary.ts";
 import { Teardowns } from "./teardowns.ts";
-import type { ControllerMetrics } from "./metrics.ts";
 import { NetworkChanges } from "./network-changes.ts";
-import type { NetworkPolicyStore } from "./network-policy-store.ts";
 import { SessionOpens } from "./session-opens.ts";
-import type { SettingsStore } from "./settings-store.ts";
-import type { SharedEngines } from "./shared-engines.ts";
 import { DEFAULT_STANDBY_SETTINGS, type StandbySettings } from "./standby.ts";
-import type { NewStream, StreamConfig, StreamPatch, StreamStore } from "./stream-store.ts";
+import type { NewStream, PendingStream, StreamConfig, StreamPatch } from "./stream-store.ts";
 import { MoveSlots } from "./stream-paths.ts";
-import { streamView } from "./stream-view.ts";
-import { StreamSupervisor, type SupervisorSettings } from "./supervisor.ts";
-import type { Viewers } from "./viewers.ts";
-import type { WireguardStore } from "./wireguard-store.ts";
+import { pendingStreamView, streamView } from "./stream-view.ts";
+import { StreamSupervisor } from "./supervisor.ts";
 
 export { NetworkPolicyError, UnknownPathError } from "./network-changes.ts";
-
-export interface OrchestratorDeps {
-  store: StreamStore;
-  wireguard: WireguardStore;
-  policy: NetworkPolicyStore;
-  /** Settings changed from the UI, such as the mode. */
-  settingsStore: SettingsStore;
-  /** The engines streams share, one per path: the ones nobody watches, in Normal. */
-  shared: SharedEngines;
-  /** Who watches which stream: pages that show it full screen, and players outside the page. */
-  viewers: Viewers;
-  engines: EngineManager;
-  ace: AcestreamClient;
-  transcoder: TranscoderClient;
-  netgw: NetgwClient;
-  metrics: ControllerMetrics;
-  logger: Logger;
-  settings: SupervisorSettings;
-  /** How many streams at once may keep the new engine of a failed move (see `StreamEngines.move`). */
-  maxKeptEngines?: number;
-  /** When the canary engine checks a path that may not start streams (see `PathCanary`); off without it, or with a delay of 0. */
-  canary?: { delayMs: number; maxWaitMs: number };
-  /** Hot standbys on the other paths (see `StreamStandbys`). */
-  standby?: StandbySettings;
-  /** How many standbys start at once across every stream (10 by default). */
-  standbyStartsMax?: number;
-  /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
-  thumbnailsOnly?: boolean;
-  /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`). */
-  enginesNetwork: () => EnginesNetworkView;
-  /** What the admin set about the modes (see `ActivityModes`). */
-  modes?: ModeSettings;
-  /** How often the mode checks whether Hyperactive's or Normal's time is up (5 s by default). */
-  modeCheckMs?: number;
-  pathPollMs?: number;
-  /** How long shutting down waits for each stream's step in progress (see `stop`). */
-  stopWaitMs?: number;
-  /** How long a player's playlist request waits for the stream's last run to go (`TEARDOWN_WAIT_MS` by default). */
-  teardownWaitMs?: number;
-}
 
 /**
  * How long a player's playlist request waits for the stream's last run to go (see `wakeForPlayer`),
@@ -122,6 +74,8 @@ export class Orchestrator {
   private readonly opens: SessionOpens;
   /** Checks a path that may not start streams with an engine of its own; undefined while it is off. */
   private readonly canary: PathCanary | undefined;
+  /** Finds the infohash of the streams that were added without it. */
+  private readonly lookup: InfohashLookup;
   /** The mode, which decides the engines each stream gets. */
   readonly modes: ActivityModes;
   private modeTimer: NodeJS.Timeout | undefined;
@@ -158,6 +112,20 @@ export class Orchestrator {
       },
       logger: deps.logger,
     });
+    this.lookup = new InfohashLookup({
+      ...deps,
+      // Asleep, no engine runs: nor does one for a lookup.
+      paths: () =>
+        this.launched && !this.stopping && !this.asleep
+          ? this.pathViews().filter(({ id, up }) => this.gatewayReachable && up && this.pathAllowed(id))
+          : [],
+      favouritePath: () => deps.settingsStore.get().favouritePath,
+      settled: (stream) => {
+        if (stream.enabled) {
+          this.launch(stream);
+        }
+      },
+    });
     const canary = deps.canary;
     this.canary =
       canary === undefined || canary.delayMs === 0
@@ -170,7 +138,7 @@ export class Orchestrator {
             opens: this.opens,
             // Asleep, no engine runs: a canary's neither.
             paths: () => (this.gatewayReachable && !this.asleep ? this.pathViews() : []),
-            pathAllowed: (path) => isPathAllowed(this.deps.policy.get(), path),
+            pathAllowed: (path) => this.pathAllowed(path),
             playing: () => playingStreams(this.supervisors.values().map((supervisor) => supervisor.view())),
             runs: deps.metrics.pathStarts.canaryRuns,
             logger: deps.logger,
@@ -226,6 +194,7 @@ export class Orchestrator {
       }
     }
     this.launched = true;
+    this.lookup.tick();
     // Only now, so that AceSwarm doesn't fall asleep between choosing the engines to keep and
     // launching the streams that keep them, and with Normal's whole time from now on.
     this.modes.restartIdleTime();
@@ -271,7 +240,7 @@ export class Orchestrator {
   snapshot(): Snapshot {
     return {
       generatedAt: new Date().toISOString(),
-      streams: this.deps.store.list().map((stream) => this.view(stream)),
+      streams: this.deps.store.listAll().map((stream) => this.view(stream)),
       paths: this.pathViews(),
       gatewayReachable: this.gatewayReachable,
       pathStrategy: this.deps.settings.pathStrategy,
@@ -390,14 +359,13 @@ export class Orchestrator {
   }
 
   getStream(id: string): StreamView | undefined {
-    const stream = this.deps.store.get(id);
+    const stream = this.deps.store.get(id) ?? this.deps.store.getPending(id);
     return stream === undefined ? undefined : this.view(stream);
   }
 
   async addStream(input: NewStream): Promise<StreamView> {
     const stream = await this.deps.store.add(input);
-    this.logger.info({ stream: stream.id, aceId: stream.aceId }, "stream added");
-    this.launch(stream);
+    this.takeUp(stream);
     return this.view(stream);
   }
 
@@ -409,12 +377,8 @@ export class Orchestrator {
   async addStreams(inputs: readonly NewStream[]): Promise<{ stream: StreamView; added: boolean }[]> {
     const outcomes = await this.deps.store.addMany(inputs);
     for (const { stream, added } of outcomes) {
-      if (!added) {
-        continue;
-      }
-      this.logger.info({ stream: stream.id, aceId: stream.aceId, enabled: stream.enabled }, "stream added");
-      if (stream.enabled) {
-        this.launch(stream);
+      if (added) {
+        this.takeUp(stream);
       }
     }
     return outcomes.map(({ stream, added }) => ({ stream: this.view(stream), added }));
@@ -429,7 +393,8 @@ export class Orchestrator {
       stopping === undefined ? patch : { ...patch, lastFrameAt: stopping.view().lastFrameAt },
     );
     if (updated === undefined) {
-      return undefined;
+      const pending = await this.deps.store.updatePending(id, patch);
+      return pending && this.view(pending);
     }
     if (!updated.enabled) {
       // Nobody watches a stream that is off. A page says so itself once it knows; a player outside
@@ -468,7 +433,12 @@ export class Orchestrator {
     return removed;
   }
 
+  /** Restarts a running stream, or looks one without its infohash up again. */
   restartStream(id: string): boolean {
+    if (this.deps.store.getPending(id)?.enabled === true && !this.asleep) {
+      this.lookup.retry(id);
+      return true;
+    }
     const supervisor = this.supervisors.get(id);
     supervisor?.requestRestart();
     return supervisor !== undefined;
@@ -521,9 +491,12 @@ export class Orchestrator {
     }
     await this.syncAssignments();
     await this.sweepSharedEngines();
-    if (this.launched) {
-      this.canary?.tick();
+    if (!this.launched) {
+      return;
     }
+
+    this.canary?.tick();
+    this.lookup.tick();
   }
 
   /**
@@ -591,6 +564,10 @@ export class Orchestrator {
     );
   }
 
+  private pathAllowed(path: string): boolean {
+    return isPathAllowed(this.deps.policy.get(), path);
+  }
+
   private get asleep(): boolean {
     return this.modes.mode === "asleep";
   }
@@ -618,6 +595,18 @@ export class Orchestrator {
         this.launch(stream);
       }
     }
+    this.lookup.tick();
+  }
+
+  /** Starts a stream that was just added, once it has its infohash. */
+  private takeUp(stream: StreamConfig | PendingStream): void {
+    const { id, infohash, enabled } = stream;
+    this.logger.info({ stream: id, enabled, lookup: infohash === null }, "stream added");
+    if (infohash === null) {
+      this.lookup.tick();
+    } else if (enabled) {
+      this.launch(stream);
+    }
   }
 
   /**
@@ -638,7 +627,7 @@ export class Orchestrator {
       logger: this.deps.logger,
       settings: this.deps.settings,
       paths: () => this.paths,
-      pathAllowed: (path) => isPathAllowed(this.deps.policy.get(), path),
+      pathAllowed: (path) => this.pathAllowed(path),
       policyMoves: this.policyMoves,
       spareSlots: this.spareSlots,
       standby: this.standby,
@@ -660,7 +649,9 @@ export class Orchestrator {
     supervisor.start(this.teardowns.get(stream.id));
   }
 
-  private view(stream: StreamConfig): StreamView {
-    return this.supervisors.get(stream.id)?.view() ?? streamView(stream, this.deps.viewers.count(stream.id));
+  private view(stream: StreamConfig | PendingStream): StreamView {
+    return stream.infohash === null
+      ? pendingStreamView(stream, this.lookup.view(stream.id), this.asleep)
+      : (this.supervisors.get(stream.id)?.view() ?? streamView(stream, this.deps.viewers.count(stream.id)));
   }
 }

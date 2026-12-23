@@ -64,7 +64,7 @@ test("recovers a stream whose swarm stalls", async ({ request }) => {
 
 test("restarting one engine leaves the other streams alone", async ({ request }) => {
   await resetStack(request);
-  const victim = await addStream(request, bc[0]!.contentId, "Victim");
+  const victim = await addStream(request, bc[0]!.infohash, "Victim");
   const bystander = await addStream(request, bc[1]!.infohash, "Bystander");
   await waitForPlaying(request, victim.id);
   const before = await waitForPlaying(request, bystander.id);

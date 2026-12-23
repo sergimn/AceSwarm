@@ -1,4 +1,3 @@
-import { getstreamParameter, type AceIdKind } from "@aceswarm/shared/ace-id";
 import { HttpError, requestJson } from "@aceswarm/shared/http";
 
 /** What an engine answers when it can't get a content's transport file, as when its lookup is blocked. */
@@ -9,19 +8,6 @@ export class EngineError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "EngineError";
-  }
-}
-
-/**
- * The engine refused every kind of id it was asked for: the message is the last refusal's, and
- * `refusals` has them all, in the order the kinds were tried.
- */
-export class SessionRefusedError extends EngineError {
-  readonly refusals: readonly string[];
-
-  constructor(refusals: readonly string[]) {
-    super(refusals.at(-1) ?? "start session: refused");
-    this.refusals = refusals;
   }
 }
 
@@ -39,8 +25,6 @@ export interface EngineStats {
   speedUp: number | null;
   downloaded: number | null;
   uploaded: number | null;
-  /** The infohash of what the session plays (lower case), when the engine says it. */
-  infohash?: string;
   /**
    * Whether the session uploaded stream data since the poll before: its `uploaded` grew. Not in
    * the engine's answer: the controller works it out from two answers about the same session (see
@@ -95,7 +79,6 @@ interface RawStats {
   speed_up?: number;
   downloaded?: number;
   uploaded?: number;
-  infohash?: unknown;
   disk_cache_stats?: unknown;
 }
 
@@ -114,14 +97,20 @@ function serverApiError(body: ServerApi<unknown>): string | undefined {
 }
 
 /** What `get_media_files` answers. */
-type MediaFiles = ServerApi<{ name?: unknown; transport_file_data?: unknown }>;
+type MediaFiles = ServerApi<{ infohash?: unknown; name?: unknown; transport_file_data?: unknown }>;
 
 const INFOHASH = /^[0-9a-f]{40}$/;
 
-/** The stat answer's infohash, when it has a well-formed one. */
-function infohashOf(value: unknown): { infohash?: string } {
-  const infohash = typeof value === "string" ? value.toLowerCase() : undefined;
-  return infohash !== undefined && INFOHASH.test(infohash) ? { infohash } : {};
+/** The two values a content can be asked for by, as `get_media_files` names them. */
+export type AskedBy = "content_id" | "infohash";
+
+/** What an engine says about a content it looked up. The caller makes a name of the title. */
+export interface LookedUp {
+  /** Lower case. */
+  infohash: string;
+  title: unknown;
+  /** Its transport file (base64), when the engine gave one. */
+  transportFile: string | null;
 }
 
 /** A size the engine gave in bytes, when it is one. */
@@ -170,9 +159,26 @@ export class AcestreamClient {
     return { version, platform: typeof platform === "string" && platform !== "" ? platform : null };
   }
 
+  /**
+   * Looks a content up by its content ID or its infohash (`get_media_files`), without a session: its
+   * infohash, its title and its transport file. An engine asks Acestream's lookup for a content it
+   * doesn't have, which takes it up to a second. An `EngineError` when it finds none: after 2 to 3
+   * seconds for a content ID and 15 for an infohash. Where the lookup is blocked it can take 45
+   * seconds to say so, so any other error after `timeoutMs` says nothing about the content.
+   */
+  async lookUp(baseUrl: string, by: AskedBy, value: string, timeoutMs: number): Promise<LookedUp> {
+    const body = await this.mediaFiles(baseUrl, { [by]: value, dump_transport_file: "1" }, timeoutMs);
+    const { infohash, name, transport_file_data: file } = body.result ?? {};
+    const found = typeof infohash === "string" ? infohash.toLowerCase() : "";
+    if (!INFOHASH.test(found)) {
+      throw new EngineError(`lookup: ${serverApiError(body) ?? "no infohash in the answer"}`);
+    }
+    return { infohash: found, title: name, transportFile: typeof file === "string" && file !== "" ? file : null };
+  }
+
   /** Starts a playback session. Loading content can take a while, hence the long timeout. */
-  async startSession(baseUrl: string, aceId: string, kind: AceIdKind, playerId: string): Promise<EngineSession> {
-    return this.getstream(baseUrl, getstreamParameter(kind), aceId, playerId);
+  async startSession(baseUrl: string, infohash: string, playerId: string): Promise<EngineSession> {
+    return this.getstream(baseUrl, "infohash", infohash, playerId);
   }
 
   /**
@@ -231,7 +237,6 @@ export class AcestreamClient {
       speedUp: stats.speed_up ?? null,
       downloaded: stats.downloaded ?? null,
       uploaded: stats.uploaded ?? null,
-      ...infohashOf(stats.infohash),
       ...diskCacheOf(stats.disk_cache_stats),
     };
   }
@@ -243,7 +248,7 @@ export class AcestreamClient {
    * from a file it was handed refuses ("cannot get transport file").
    */
   async transportFile(baseUrl: string, infohash: string): Promise<string> {
-    const body = await this.mediaFiles(baseUrl, infohash, { dump_transport_file: "1" });
+    const body = await this.mediaFiles(baseUrl, { infohash, dump_transport_file: "1" });
     const data = body.result?.transport_file_data;
     if (typeof data !== "string" || data.length === 0) {
       throw new EngineError(`transport file: ${serverApiError(body) ?? "none in the answer"}`);
@@ -259,7 +264,7 @@ export class AcestreamClient {
    * file.
    */
   async contentName(baseUrl: string, infohash: string): Promise<unknown> {
-    const body = await this.mediaFiles(baseUrl, infohash, {});
+    const body = await this.mediaFiles(baseUrl, { infohash });
     const reason = serverApiError(body);
     if (reason !== undefined || body.result === undefined || body.result === null) {
       throw new EngineError(`content name: ${reason ?? "no result in the answer"}`);
@@ -267,9 +272,9 @@ export class AcestreamClient {
     return body.result.name;
   }
 
-  private async mediaFiles(baseUrl: string, infohash: string, options: Record<string, string>): Promise<MediaFiles> {
-    const query = new URLSearchParams({ api_version: "3", method: "get_media_files", infohash, ...options });
-    return requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs: 20_000 });
+  private async mediaFiles(baseUrl: string, options: Record<string, string>, timeoutMs = 20_000): Promise<MediaFiles> {
+    const query = new URLSearchParams({ api_version: "3", method: "get_media_files", ...options });
+    return requestJson<MediaFiles>(`${baseUrl}/server/api?${query.toString()}`, { timeoutMs });
   }
 
   /**

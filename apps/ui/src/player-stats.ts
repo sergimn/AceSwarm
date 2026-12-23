@@ -13,6 +13,7 @@ import type { PageTime } from "./liveness.ts";
 
 /** The player's live stats, one to a line in its stats window, in this order. */
 export const PLAYER_STATS = {
+  id: "ID",
   state: "State",
   "last-frame": "Last frame",
   peers: "Peers",
@@ -28,7 +29,8 @@ export type PlayerStatKey = keyof typeof PLAYER_STATS;
 export type PlayerStatValues = Partial<Record<PlayerStatKey, string>>;
 
 /**
- * What the stats window says, with the state it shows (its line takes the state's colour). A
+ * What the stats window says, with the state it shows (its line takes the state's colour). The ID is
+ * the first 10 characters of the stream's infohash, as Grafana and the controller's log show it. A
  * disabled stream has no engine: no peers, no speed, no path. A stream without a standby leaves
  * that line out, and so does one whose session shows no live position: how far behind the live
  * edge of its broadcast the engine serves it says nothing then.
@@ -41,6 +43,7 @@ export function playerStats(
   const state = shownState(stream);
   // A page that hears nothing doesn't know that the stream still plays, so it doesn't say "Now".
   const values: PlayerStatValues = {
+    id: stream.id,
     state: STATE_LABELS[state],
     "last-frame": formatFreshness(stream.lastFrameAt, time.now, state === "playing" && !time.stale),
   };

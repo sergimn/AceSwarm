@@ -2,7 +2,9 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { StreamView } from "@aceswarm/shared/api-types";
 
 /** What the playlist says of a stream. */
-export type IptvStream = Pick<StreamView, "id" | "name" | "enabled"> & { hls: Pick<StreamView["hls"], "external"> };
+export type IptvStream = Pick<StreamView, "id" | "infohash" | "name" | "enabled"> & {
+  hls: Pick<StreamView["hls"], "external">;
+};
 
 /** The group an IPTV app lists the streams under, which tells them from another playlist's. */
 const GROUP = "Ace Swarm";
@@ -30,7 +32,8 @@ function listedName(name: string): string {
  *
  * A disabled stream is left out: it has no such playlist (the proxy answers 404 for it), so an
  * app would list a channel that doesn't play. One that is enabled is listed whatever its state:
- * while it has no video its playlist shows the slate.
+ * while it has no video its playlist shows the slate. So is one whose infohash is still being looked
+ * up: it has no playlist yet, and gets another address once it has its infohash.
  *
  * The group is there for more than its own sake: it puts a double quote before the name, and the
  * apps that look for one there then find a name with a comma in it whole.
@@ -38,7 +41,7 @@ function listedName(name: string): string {
 export function iptvPlaylist(streams: readonly IptvStream[], origin: string): string {
   const lines = ["#EXTM3U"];
   for (const stream of streams) {
-    if (!stream.enabled) {
+    if (!stream.enabled || stream.infohash === null) {
       continue;
     }
     const name = listedName(stream.name);

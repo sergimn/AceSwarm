@@ -58,11 +58,9 @@ function scanPiece(piece: string): ParsedAceId[] {
     if (!HEX_ID.test(run[0])) {
       continue;
     }
-    // The parameter it is the value of says which kind it is, as in an engine's URL.
+    // The parameter it is the value of can say that it is an infohash, as in an engine's URL.
     const before = piece.slice(Math.max(0, run.index - 12), run.index).toLowerCase();
-    const parameter = /(?:^|[^0-9a-z_])(infohash|content_id|id)=$/.exec(before)?.[1];
-    const kind = parameter === undefined ? null : parameter === "infohash" ? "infohash" : "content-id";
-    found.push({ id: run[0].toLowerCase(), kind });
+    found.push({ id: run[0].toLowerCase(), isInfohash: /(?:^|[^0-9a-z_])infohash=$/.test(before) });
   }
   return found;
 }
@@ -70,7 +68,7 @@ function scanPiece(piece: string): ParsedAceId[] {
 /** Every identifier in a piece of a line: what is between two spaces. */
 function readPiece(piece: string): ParsedAceId[] {
   const core = trimSet(piece, WRAPPING);
-  // First as a single stream is read: an identifier, a link, a URL that says which kind it is.
+  // First as a single stream is read: an identifier, a link, an engine's URL.
   const whole = parseAceId(core);
   if (whole !== undefined) {
     return [whole];
@@ -150,9 +148,9 @@ export function parseAceIdList(text: string): AceIdListEntry[] {
       const entry: AceIdListEntry = { line: lineNumber, text: line, ace, repeats: first?.line };
       if (first === undefined) {
         firsts.set(ace.id, entry);
-      } else if (first.ace?.kind === null && ace.kind !== null) {
-        // A repeat that says which kind the identifier is says it for the first one too.
-        first.ace = { id: ace.id, kind: ace.kind };
+      } else if (ace.isInfohash) {
+        // A repeat that says that the identifier is an infohash says it for the first one too.
+        first.ace = ace;
       }
       entries.push(entry);
     }
@@ -174,7 +172,7 @@ export function parseOneAceId(text: string): ParsedAceId | "none" | "several" {
   if (whole !== undefined) {
     return whole;
   }
-  // Each stream once, with the kind any of its mentions says.
+  // Each stream once, as an infohash when any of its mentions says so.
   const streams = parseAceIdList(text).filter((entry) => entry.ace !== undefined && entry.repeats === undefined);
   const [only, ...others] = streams;
   return others.length > 0 ? "several" : (only?.ace ?? "none");
