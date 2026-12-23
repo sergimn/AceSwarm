@@ -16,29 +16,29 @@ const streamSchema = z.object({
   /** Acestream content ID or infohash. */
   aceId: z.string().regex(/^[0-9a-f]{40}$/),
   /** What `aceId` is, once known (the engine accepted it as that kind). */
-  aceIdKind: z.enum(["content-id", "infohash"]).nullable().default(null),
+  aceIdKind: z.enum(["content-id", "infohash"]).nullable(),
   name: z.string().min(1).max(STREAM_NAME_MAX_LENGTH),
   enabled: z.boolean(),
   createdAt: z.string(),
   /** Last network path the stream used; kept so the sticky choice survives restarts. */
-  path: z.string().nullable().default(null),
+  path: z.string().nullable(),
   /**
    * The container name of the stream's own engine it plays from; null on a shared engine. After a
    * restart the controller takes that one over, rather than a newer engine a failed move left.
    */
-  ownEngine: z.string().nullable().default(null),
+  ownEngine: z.string().nullable(),
   /**
    * The engine session the transcoder reads, on the engine the stream plays from. After a restart
    * the controller takes it over, together with the ffmpeg still reading it, rather than opening
    * a new one: a new session needs a new ffmpeg, and players would wait for its first segment.
    */
-  session: z.object({ playbackUrl: z.string(), statUrl: z.string(), commandUrl: z.string() }).nullable().default(null),
+  session: z.object({ playbackUrl: z.string(), statUrl: z.string(), commandUrl: z.string() }).nullable(),
   /**
    * The last time players could get new video of the stream, from any of its sessions; null if it
    * never played. Kept so that a stream that stopped (disabled, or failing) still says how long
    * ago it had video, also after a restart.
    */
-  lastFrameAt: z.string().nullable().default(null),
+  lastFrameAt: z.string().nullable(),
   /**
    * The stream's transport file (see `KeptTransportFile`); null until an engine gave one.
    */
@@ -48,8 +48,7 @@ const streamSchema = z.object({
       data: z.string().max(TRANSPORT_FILE_MAX_LENGTH).regex(BASE64),
       keptAt: z.string(),
     })
-    .nullable()
-    .default(null),
+    .nullable(),
 });
 
 const fileSchema = z.object({

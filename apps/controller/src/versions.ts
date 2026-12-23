@@ -1,5 +1,5 @@
 import type { ServiceVersion, VersionedService, VersionsView } from "@aceswarm/shared/api-types";
-import { HttpError, requestJson } from "@aceswarm/shared/http";
+import { requestJson } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import { buildLabel, sameBuild, type BuildInfo } from "@aceswarm/shared/version";
 import { Gauge, type Registry } from "@prometheus-io/client";
@@ -196,11 +196,6 @@ export class VersionCheck {
       const answer = await this.fetchVersion(url);
       this.services.set(service, { version: answer.version, commit: answer.commit });
     } catch (error) {
-      if (error instanceof HttpError && error.status === 404) {
-        // A service from before versions has no /version.
-        this.services.set(service, { version: "unknown", commit: "" });
-        return;
-      }
       this.logger.debug({ err: error, service }, "could not ask a service for its version");
     }
   }

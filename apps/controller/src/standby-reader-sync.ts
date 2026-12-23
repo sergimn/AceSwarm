@@ -54,17 +54,16 @@ export class StandbyReaderSync {
     if (sources.length === 0 && this.sources?.length === 0) {
       return;
     }
-    let status: StandbyReaderStatus[] | undefined;
+    let status: StandbyReaderStatus[];
     try {
       status = await this.transcoder.setStandbys(this.streamId, stats);
     } catch (error) {
       this.logger.debug({ err: describeError(error) }, "could not reach the transcoder for the standbys");
       return;
     }
-    this.told = status !== undefined;
-    // A transcoder that reads standbys only for a stream with a pipeline reads nothing without one.
-    this.sources = status === undefined ? [] : sources;
-    learnFromReaders(sessions, status ?? []);
+    this.told = true;
+    this.sources = sources;
+    learnFromReaders(sessions, status);
   }
 
   /** Learns when each standby last brought data, without changing what the transcoder reads. */

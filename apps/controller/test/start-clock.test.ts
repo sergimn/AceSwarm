@@ -22,6 +22,9 @@ function pipeline(startedAt: number, frameAt: number | null): PipelineStatus {
     error: null,
     pendingSource: null,
     liveEdge: null,
+    restartedAt: null,
+    original: false,
+    inFull: true,
   };
 }
 

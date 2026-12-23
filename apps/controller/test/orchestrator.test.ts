@@ -129,6 +129,9 @@ async function harness(options: HarnessOptions = {}) {
         error: null,
         pendingSource: null,
         liveEdge: null,
+        restartedAt: null,
+        original: false,
+        inFull: true,
       };
       pipelines.set(id, pipeline);
       return Promise.resolve(pipeline);
@@ -251,6 +254,7 @@ async function harness(options: HarnessOptions = {}) {
     const settingsStore = new SettingsStore(dataDir);
     await settingsStore.update({ mode });
     const orchestrator = new Orchestrator({
+      enginesNetwork: () => ({ runtime: "docker", internal: false, problem: null }),
       store,
       wireguard,
       policy: new NetworkPolicyStore(wireguard.directory),
@@ -503,14 +507,11 @@ test("tells every screen whether the admin allows thumbnails only in the tiles",
   expect(restricted.orchestrator.snapshot().tilePreviews).toEqual({ thumbnailsOnly: true });
 });
 
-test("tells every screen what the engines network check found, and nothing before it ran", async () => {
+test("tells every screen what the engines network check found", async () => {
   const { start } = await harness();
-  const { orchestrator } = await start();
-  expect(orchestrator.snapshot().enginesNetwork).toEqual({ runtime: null, internal: null, problem: null });
-  await orchestrator.stop();
   const found = { runtime: "podman" as const, internal: false, problem: "Ace Swarm runs on Podman, but ..." };
-  const checked = await start({ enginesNetwork: () => found });
-  expect(checked.orchestrator.snapshot().enginesNetwork).toEqual(found);
+  const { orchestrator } = await start({ enginesNetwork: () => found });
+  expect(orchestrator.snapshot().enginesNetwork).toEqual(found);
 });
 
 test("a disabled stream says when it last had video, is on no path and can't be restarted", async () => {

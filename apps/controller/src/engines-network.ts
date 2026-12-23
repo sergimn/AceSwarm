@@ -51,11 +51,8 @@ export function enginesNetworkProblem(runtime: ContainerRuntime, internal: boole
 export interface EnginesNetworkCheckDeps {
   /** Which runtime the Docker API is (`DockerClient.runtime`); undefined when it names neither. */
   runtime: () => Promise<ContainerRuntime | undefined>;
-  /**
-   * The setting: the engines network is internal (ACESWARM_ENGINES_INTERNAL). Undefined when
-   * compose.yaml doesn't pass it, as an older one doesn't: the check doesn't run then.
-   */
-  internal: boolean | undefined;
+  /** The setting: the engines network is internal (ACESWARM_ENGINES_INTERNAL). */
+  internal: boolean;
   logger: Logger;
   /** Registers the `aceswarm_engines_network_setting_wrong` gauge; no metric without it. */
   registry?: Registry;
@@ -85,12 +82,12 @@ export class EnginesNetworkCheck {
           "1 when ACESWARM_ENGINES_INTERNAL doesn't suit the container runtime (true on Docker, false on " +
           "Podman), which keeps streams from starting (on Podman, where it masquerades engine traffic); 0 " +
           "when it suits. None until the Docker API said which runtime it is, nor when it is neither Docker's nor " +
-          "Podman's, or compose.yaml doesn't pass the controller the setting: then it isn't checked",
+          "Podman's",
         labelNames: ["runtime", "internal"],
         registers: [deps.registry],
         collect: () => {
           gauge.reset();
-          if (this.runtime !== null && deps.internal !== undefined) {
+          if (this.runtime !== null) {
             gauge.set({ runtime: this.runtime, internal: String(deps.internal) }, this.problem === null ? 0 : 1);
           }
         },
@@ -99,13 +96,7 @@ export class EnginesNetworkCheck {
   }
 
   start(): void {
-    if (this.deps.internal === undefined) {
-      this.deps.logger.info(
-        "compose.yaml doesn't pass the controller ACESWARM_ENGINES_INTERNAL (an older compose.yaml): it is not checked",
-      );
-      return;
-    }
-    void this.ask(this.deps.internal);
+    void this.ask();
   }
 
   stop(): void {
@@ -114,11 +105,11 @@ export class EnginesNetworkCheck {
   }
 
   view(): EnginesNetworkView {
-    return { runtime: this.runtime, internal: this.deps.internal ?? null, problem: this.problem };
+    return { runtime: this.runtime, internal: this.deps.internal, problem: this.problem };
   }
 
-  private async ask(internal: boolean): Promise<void> {
-    const { logger } = this.deps;
+  private async ask(): Promise<void> {
+    const { internal, logger } = this.deps;
     let runtime: ContainerRuntime | undefined;
     try {
       runtime = await this.deps.runtime();
@@ -135,7 +126,7 @@ export class EnginesNetworkCheck {
       } else {
         logger.debug({ err: error }, "could not ask the Docker API which runtime it is; asking again");
       }
-      this.timer = setTimeout(() => void this.ask(internal), this.deps.retryMs ?? RUNTIME_RETRY_MS);
+      this.timer = setTimeout(() => void this.ask(), this.deps.retryMs ?? RUNTIME_RETRY_MS);
       return;
     }
     if (this.stopped) {
@@ -154,16 +145,16 @@ export class EnginesNetworkCheck {
       logger.info({ runtime, enginesNetworkInternal: internal }, "the engines network suits the container runtime");
       return;
     }
-    this.logProblem(internal);
+    this.logProblem();
   }
 
-  private logProblem(internal: boolean): void {
+  private logProblem(): void {
     if (this.stopped || this.problem === null) {
       return;
     }
-    this.deps.logger.error({ runtime: this.runtime, enginesNetworkInternal: internal }, this.problem);
+    this.deps.logger.error({ runtime: this.runtime, enginesNetworkInternal: this.deps.internal }, this.problem);
     this.timer = setTimeout(() => {
-      this.logProblem(internal);
+      this.logProblem();
     }, this.deps.logEveryMs ?? PROBLEM_LOG_MS);
   }
 }

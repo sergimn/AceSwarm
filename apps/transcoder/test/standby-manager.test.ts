@@ -134,25 +134,29 @@ describe("standby readers of a stream", () => {
     expect(manager.setStandbys("s1", []).length).toBe(0);
     expect(manager.standbyStatus("s1")).toBeUndefined();
     // A stream that starts races its standbys: they are read before it has a pipeline.
-    expect(manager.setStandbys("s1", ["http://e2/play"]).map(({ source }) => source)).toEqual(["http://e2/play"]);
+    expect(manager.setStandbys("s1", [{ source: "http://e2/play" }]).map(({ source }) => source)).toEqual([
+      "http://e2/play",
+    ]);
     expect(manager.standbyStatus("s1")?.map(({ source }) => source)).toEqual(["http://e2/play"]);
-    await manager.start("s1", "http://e1/play", false);
-    const sources = manager.setStandbys("s1", ["http://e1/play", "http://e2/play"]).map(({ source }) => source);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    const sources = manager
+      .setStandbys("s1", [{ source: "http://e1/play" }, { source: "http://e2/play" }])
+      .map(({ source }) => source);
     expect(sources).toEqual(["http://e2/play"]);
 
     // A failover: ffmpeg takes the standby's source over, and its reader is no longer one of the
     // standbys'. While the handover is pending, the controller's next list doesn't read it again.
-    await manager.start("s1", "http://e2/play", true);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
     expect(manager.standbyStatus("s1")).toEqual([]);
-    expect(manager.setStandbys("s1", ["http://e2/play"])).toEqual([]);
+    expect(manager.setStandbys("s1", [{ source: "http://e2/play" }])).toEqual([]);
 
     await manager.stop("s1");
     expect(manager.standbyStatus("s1")).toBeUndefined();
   });
 
   test("stops the readers of a stream that has no pipeline when it stops", async () => {
-    manager.setStandbys("s1", ["http://e2/play"]);
-    manager.setStandbys("s2", ["http://e3/play"]);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
+    manager.setStandbys("s2", [{ source: "http://e3/play" }]);
     expect(await manager.stop("s1")).toBe(false);
     expect(manager.standbyStatus("s1")).toBeUndefined();
     await manager.stopAll();
@@ -160,9 +164,9 @@ describe("standby readers of a stream", () => {
   });
 
   test("opens a standby's source again when ffmpeg fails at once on a session that takes one reader", async () => {
-    await manager.start("s1", "http://e1/play", false);
-    manager.setStandbys("s1", ["http://e2/play"]);
-    await manager.start("s1", "http://e2/play", true);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
     // The engine counts the standby's reader, and refuses ffmpeg.
     children[1]?.emit("exit", 183, null);
     await vi.waitFor(
@@ -177,12 +181,12 @@ describe("standby readers of a stream", () => {
   test("logs what it cost to take a standby's source over from its reader", async () => {
     const info = vi.spyOn(logger, "info");
     try {
-      await manager.start("s1", "http://e1/play", false);
-      manager.setStandbys("s1", ["http://e2/play"]);
+      await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+      manager.setStandbys("s1", [{ source: "http://e2/play" }]);
       // The stream's own start is no takeover: its source had no standby reader.
       opened[0]?.request.onRefused?.("text");
       opened[0]?.request.onStart?.({ at: Date.now() });
-      await manager.start("s1", "http://e2/play", true);
+      await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
       expect(opened[1]?.request.source).toBe("http://e2/play");
       // The engine answered the pipeline's reader with text once, then its stream came.
       opened[1]?.request.onRefused?.("text");
@@ -201,7 +205,7 @@ describe("standby readers of a stream", () => {
     const none = { gap_seconds_count: 0, lost_seconds_count: 0, overlap: 0, released: 0, text: 0, failed: 0 };
     // Nothing of a stream before it has standbys or a pipeline, and zeros from then on.
     expect(await counted()).toEqual({});
-    manager.setStandbys("s1", ["http://e2/play"]);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
     expect(await counted()).toEqual(none);
     await vi.waitFor(() => {
       expect(engines.aborted()).toEqual([false]);
@@ -212,7 +216,7 @@ describe("standby readers of a stream", () => {
     });
 
     // The stream starts from its standby: the pipeline has nothing to count from zero again.
-    await manager.start("s1", "http://e2/play", false);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, false);
     expect(await counted()).toEqual(none);
     opened[0]?.request.onStart?.({ at: Date.now(), pcr: { pid: VIDEO_PID, ms: 7800 } });
     const once = { ...none, gap_seconds_count: 1, lost_seconds_count: 1, overlap: 1 };
@@ -221,7 +225,9 @@ describe("standby readers of a stream", () => {
     // Its only standby became its source, so the controller's next list is empty, and a later one
     // has the standby that took its place: new readers, and the same series.
     expect(manager.setStandbys("s1", [])).toEqual([]);
-    expect(manager.setStandbys("s1", ["http://e3/play"]).map(({ source }) => source)).toEqual(["http://e3/play"]);
+    expect(manager.setStandbys("s1", [{ source: "http://e3/play" }]).map(({ source }) => source)).toEqual([
+      "http://e3/play",
+    ]);
     expect(await counted()).toEqual(once);
   });
 
@@ -229,8 +235,8 @@ describe("standby readers of a stream", () => {
     const engines = fakeEngines();
     const info = vi.spyOn(logger, "info");
     try {
-      await manager.start("s1", "http://e1/play", false);
-      manager.setStandbys("s1", ["http://e2/play", "http://e3/play"]);
+      await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+      manager.setStandbys("s1", [{ source: "http://e2/play" }, { source: "http://e3/play" }]);
       await vi.waitFor(() => {
         expect(engines.aborted()).toEqual([false, false]);
       });
@@ -239,12 +245,14 @@ describe("standby readers of a stream", () => {
         expect(manager.standbyStatus("s1")?.[0]?.bytes).toBe(6 * 188);
       });
       // A failover to the first standby: its session keeps its reader while ffmpeg's connects.
-      await manager.start("s1", "http://e2/play", true);
+      await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
       expect(engines.aborted()).toEqual([false, false]);
       // It is not a standby's reader any more, and the controller's next list starts no other for it.
-      expect(manager.setStandbys("s1", ["http://e2/play", "http://e3/play"]).map(({ source }) => source)).toEqual([
-        "http://e3/play",
-      ]);
+      expect(
+        manager
+          .setStandbys("s1", [{ source: "http://e2/play" }, { source: "http://e3/play" }])
+          .map(({ source }) => source),
+      ).toEqual(["http://e3/play"]);
       expect(engines.aborted()).toEqual([false, false]);
       // ffmpeg's reader got the stream, from a little before where the standby's reader is.
       opened[1]?.request.onStart?.({ at: Date.now(), pcr: { pid: VIDEO_PID, ms: 5000 } });
@@ -259,36 +267,36 @@ describe("standby readers of a stream", () => {
 
   test("starts no other reader on a standby's source while the pipeline's start on it is still under way", async () => {
     const engines = fakeEngines();
-    await manager.start("s1", "http://e1/play", false);
-    manager.setStandbys("s1", ["http://e2/play"]);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engines.aborted()).toEqual([false]);
     });
     // The failover began, and the pipeline doesn't name the source yet: it makes the run's directory first.
-    const starting = manager.start("s1", "http://e2/play", true);
+    const starting = manager.start("s1", { source: "http://e2/play", inFull: true }, true);
     await Promise.resolve();
     await Promise.resolve();
     expect(manager.get("s1")?.status().pendingSource).toBeNull();
     // The controller's list still has the standby: its reader is the takeover's, and no new one starts.
-    expect(manager.setStandbys("s1", ["http://e2/play"])).toEqual([]);
+    expect(manager.setStandbys("s1", [{ source: "http://e2/play" }])).toEqual([]);
     await starting;
     expect(engines.aborted()).toEqual([false]);
   });
 
   test("the standby's reader lets go at once when the engine turns ffmpeg's reader away", async () => {
     const engines = fakeEngines();
-    await manager.start("s1", "http://e1/play", false);
-    manager.setStandbys("s1", ["http://e2/play"]);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engines.aborted()).toEqual([false]);
     });
-    await manager.start("s1", "http://e2/play", true);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
     expect(engines.aborted()).toEqual([false]);
     // A session that takes one reader: ffmpeg's ended without a byte, and its run fails.
     opened[1]?.request.onRefused?.("failed");
     expect(engines.aborted()).toEqual([true]);
     // The pipeline opens the source again, as before, and no other reader starts on it meanwhile.
-    expect(manager.setStandbys("s1", ["http://e2/play"])).toEqual([]);
+    expect(manager.setStandbys("s1", [{ source: "http://e2/play" }])).toEqual([]);
     expect(engines.aborted()).toEqual([true]);
   });
 
@@ -296,20 +304,22 @@ describe("standby readers of a stream", () => {
     const engines = fakeEngines();
     const impatient = managerWith({ handoverTimeoutMs: 30 });
     try {
-      await impatient.start("s1", "http://e1/play", false);
-      impatient.setStandbys("s1", ["http://e2/play"]);
+      await impatient.start("s1", { source: "http://e1/play", inFull: true }, false);
+      impatient.setStandbys("s1", [{ source: "http://e2/play" }]);
       await vi.waitFor(() => {
         expect(engines.aborted()).toEqual([false]);
       });
-      await impatient.start("s1", "http://e2/play", true);
-      expect(impatient.setStandbys("s1", ["http://e2/play"])).toEqual([]);
+      await impatient.start("s1", { source: "http://e2/play", inFull: true }, true);
+      expect(impatient.setStandbys("s1", [{ source: "http://e2/play" }])).toEqual([]);
       // Nothing came of the standby's session in time: the pipeline gives up on it.
       await vi.waitFor(async () => {
         await impatient.get("s1")?.sync();
         expect(impatient.get("s1")?.status().pendingSource).toBeNull();
       });
       expect(engines.aborted()).toEqual([true]);
-      expect(impatient.setStandbys("s1", ["http://e2/play"]).map(({ source }) => source)).toEqual(["http://e2/play"]);
+      expect(impatient.setStandbys("s1", [{ source: "http://e2/play" }]).map(({ source }) => source)).toEqual([
+        "http://e2/play",
+      ]);
       await vi.waitFor(() => {
         expect(engines.aborted()).toEqual([true, false]);
       });
@@ -325,13 +335,15 @@ describe("standby readers of a stream", () => {
     const broken = managerWith({ hlsDir: join(hlsDir, "file") });
     try {
       // A stream that starts from a standby: it has no pipeline yet.
-      broken.setStandbys("s1", ["http://e2/play"]);
+      broken.setStandbys("s1", [{ source: "http://e2/play" }]);
       await vi.waitFor(() => {
         expect(engines.aborted()).toEqual([false]);
       });
-      await expect(broken.start("s1", "http://e2/play", false)).rejects.toThrow();
+      await expect(broken.start("s1", { source: "http://e2/play", inFull: true }, false)).rejects.toThrow();
       expect(engines.aborted()).toEqual([true]);
-      expect(broken.setStandbys("s1", ["http://e2/play"]).map(({ source }) => source)).toEqual(["http://e2/play"]);
+      expect(broken.setStandbys("s1", [{ source: "http://e2/play" }]).map(({ source }) => source)).toEqual([
+        "http://e2/play",
+      ]);
     } finally {
       await broken.stopAll();
     }
@@ -339,20 +351,20 @@ describe("standby readers of a stream", () => {
 
   test("stops the reader of a standby the pipeline was taking over when the stream stops", async () => {
     const engines = fakeEngines();
-    await manager.start("s1", "http://e1/play", false);
-    manager.setStandbys("s1", ["http://e2/play"]);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engines.aborted()).toEqual([false]);
     });
-    await manager.start("s1", "http://e2/play", true);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
     expect(engines.aborted()).toEqual([false]);
     await manager.stop("s1");
     expect(engines.aborted()).toEqual([true]);
   });
 
   test("gives up at once on a source that had no standby reader when ffmpeg fails", async () => {
-    await manager.start("s1", "http://e1/play", false);
-    await manager.start("s1", "http://e3/play", true);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    await manager.start("s1", { source: "http://e3/play", inFull: true }, true);
     children[1]?.emit("exit", 183, null);
     await manager.get("s1")?.sync();
     expect(manager.get("s1")?.status().pendingSource).toBeNull();

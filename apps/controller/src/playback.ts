@@ -119,15 +119,23 @@ async function transcoderReads(transcoder: TranscoderClient, id: string, session
   return status?.source === session.playbackUrl && status.state !== "exited";
 }
 
+/** The session a stream hands over to (see `handOverTo`). */
+export interface HandoverTarget {
+  session: EngineSession;
+  /** An earlier move opened it, so the transcoder may still read it. */
+  reused: boolean;
+  /** Whether the stream runs in full (see `PipelineRequest.inFull`), asked when the transcoder starts on it. */
+  inFull: () => boolean;
+}
+
 /**
- * Starts the transcoder's handover to `session` and waits for its video. A `reused` session the
+ * Starts the transcoder's handover to a session and waits for its video. A `reused` session the
  * transcoder still reads gets no second reader, unless that one gives up first (its input timeout).
  */
 export async function handOverTo(
   transcoder: TranscoderClient,
   id: string,
-  session: EngineSession,
-  reused: boolean,
+  { session, reused, inFull }: HandoverTarget,
   timing: HandoverTiming,
 ): Promise<PipelineStatus> {
   const source = session.playbackUrl;
@@ -141,6 +149,6 @@ export async function handOverTo(
       }
     }
   }
-  await transcoder.start(id, { source, stat: session.statUrl }, true);
+  await transcoder.start(id, { source, stat: session.statUrl, inFull: inFull() }, true);
   return waitForHandover(transcoder, id, source, timing);
 }

@@ -119,7 +119,7 @@ async function reading() {
     now: () => clock.now,
     decoder: fake.decoder,
   });
-  readers.set(["http://e1/play"]);
+  readers.set([{ source: "http://e1/play" }]);
   await vi.waitFor(() => {
     expect(engine.bodies).toHaveLength(1);
   });
@@ -197,7 +197,9 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const clock = { now: 1000 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now });
-    expect(readers.set(["http://e1/play"])).toMatchObject([{ source: "http://e1/play", state: "connecting" }]);
+    expect(readers.set([{ source: "http://e1/play" }])).toMatchObject([
+      { source: "http://e1/play", state: "connecting" },
+    ]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -259,7 +261,7 @@ describe("StandbyReaders", () => {
   test("says when a standby gets plenty of data that isn't MPEG-TS video, until video comes", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 5000 });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -286,7 +288,7 @@ describe("StandbyReaders", () => {
     const { decoder, checks, asked } = fakeDecoder();
     const clock = { now: 1000 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -322,7 +324,7 @@ describe("StandbyReaders", () => {
     const { decoder, checks } = fakeDecoder();
     const clock = { now: 1000 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -387,7 +389,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const { decoder, checks } = fakeDecoder();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 1000, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -411,7 +413,7 @@ describe("StandbyReaders", () => {
     const { decoder, checks, cancelled } = fakeDecoder();
     const clock = { now: 1000 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -476,7 +478,7 @@ describe("StandbyReaders", () => {
     const { decoder, checks } = fakeDecoder({ intervalMs: 15_000 });
     const clock = { now: 0 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -537,7 +539,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const { decoder, checks, cancelled } = fakeDecoder();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => 1000, decoder });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -566,8 +568,8 @@ describe("StandbyReaders", () => {
       now: () => 1000,
       decoder: busy.decoder,
     });
-    first.set(["http://e1/play"]);
-    second.set(["http://e2/play"]);
+    first.set([{ source: "http://e1/play" }]);
+    second.set([{ source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(2);
     });
@@ -589,11 +591,11 @@ describe("StandbyReaders", () => {
   test("reads exactly the sources it is given, and stops the others", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
-    readers.set(["http://e1/play", "http://e2/play"]);
+    readers.set([{ source: "http://e1/play" }, { source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engine.requests).toHaveLength(2);
     });
-    readers.set(["http://e2/play", "http://e3/play"]);
+    readers.set([{ source: "http://e2/play" }, { source: "http://e3/play" }]);
     await vi.waitFor(() => {
       expect(engine.requests).toHaveLength(3);
     });
@@ -611,7 +613,7 @@ describe("StandbyReaders", () => {
   test("hands on the reader of a source ffmpeg takes over: it reads on until it is closed", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
-    readers.set(["http://e1/play", "http://e2/play"]);
+    readers.set([{ source: "http://e1/play" }, { source: "http://e2/play" }]);
     await vi.waitFor(() => {
       expect(engine.requests).toHaveLength(2);
     });
@@ -634,7 +636,7 @@ describe("StandbyReaders", () => {
     const engine = fakeEngine();
     const clock = { now: 50_000 };
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch, now: () => clock.now });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -671,7 +673,7 @@ describe("StandbyReaders", () => {
       { idleTimeoutMs: 200, retryMs: 20 },
       { fetch: engine.fetch, now: () => 1000 },
     );
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -700,7 +702,7 @@ describe("StandbyReaders", () => {
   test("connects again when the engine ends the stream", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, settings, { fetch: engine.fetch });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.bodies).toHaveLength(1);
     });
@@ -714,7 +716,7 @@ describe("StandbyReaders", () => {
   test("drops a connection that brings no data, and connects again", async () => {
     const engine = fakeEngine();
     const readers = new StandbyReaders(logger, { idleTimeoutMs: 20, retryMs: 5 }, { fetch: engine.fetch });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(engine.requests.length).toBeGreaterThanOrEqual(2);
     });
@@ -726,7 +728,7 @@ describe("StandbyReaders", () => {
   test("says what the engine answered when it refuses the session", async () => {
     const engine = fakeEngine(500);
     const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 1000 }, { fetch: engine.fetch });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(readers.status()).toMatchObject([{ state: "waiting", error: "the engine answered 500" }]);
     });
@@ -741,7 +743,7 @@ describe("StandbyReaders", () => {
       return Promise.resolve(new Response("failed to seek", { headers: { "content-type": "text/plain" } }));
     };
     const readers = new StandbyReaders(logger, { idleTimeoutMs: 200, retryMs: 5 }, { fetch: refuses, now: () => 1000 });
-    readers.set(["http://e1/play"]);
+    readers.set([{ source: "http://e1/play" }]);
     await vi.waitFor(() => {
       expect(requests.length).toBeGreaterThanOrEqual(2);
     });

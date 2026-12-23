@@ -26,7 +26,7 @@ export interface SupervisorSettings {
 }
 
 /** What a supervisor needs: its stream's engines' needs (see `StreamEngines`), and these. */
-export interface SupervisorDeps extends StreamEnginesDeps {
+export interface SupervisorDeps extends Omit<StreamEnginesDeps, "inFull"> {
   settings: SupervisorSettings;
   /** Latest network path status from the gateway (empty when it is unreachable). */
   paths: () => PathStatus[];

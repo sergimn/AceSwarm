@@ -102,10 +102,9 @@ groups:
         # version, is left out). Not the engines: they keep their image until they are replaced, so after an update
         # some run the old version for a while, which the page shows. The 10 minutes let an update replace every
         # service. By commit too, which tells two builds of main apart (every image of a release is built from its
-        # tag's commit). A service that answers scrapes without aceswarm_build_info is from before versions.
+        # tag's commit).
         expr: >-
           count(count by (version, commit) (aceswarm_build_info or aceswarm_engine_image_info{version!="unknown"})) > 1
-          or count(up{job="aceswarm"} == 1) > count(aceswarm_build_info)
         for: 10m
         labels:
           severity: warning

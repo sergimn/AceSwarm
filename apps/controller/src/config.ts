@@ -91,10 +91,7 @@ const schema = z
      * The engines network is internal (ACESWARM_ENGINES_INTERNAL, which compose.yaml also gives the
      * network). The controller only checks that it suits the container runtime: see `EnginesNetworkCheck`.
      */
-    ENGINES_NETWORK_INTERNAL: z
-      .string()
-      .optional()
-      .transform((value) => (value === undefined ? undefined : parseInternal(value))),
+    ENGINES_NETWORK_INTERNAL: z.string().default("false").transform(parseInternal),
     /** Address of the network gateway on the engines network; engines use it as default route. */
     ENGINE_GATEWAY_IP: z.ipv4().default("172.31.250.2"),
     /**
@@ -174,9 +171,9 @@ const schema = z
     PATH_CANARY_DELAY_SECONDS: envInt(60),
     PATH_CANARY_MAX_WAIT_SECONDS: z.coerce.number().int().min(1).default(600),
     /**
-     * Hot standby (a switch in the UI, on by default) keeps an engine on every other path that
-     * already pulls each stream. This limits how many other paths each stream keeps one on, best
-     * first; 0 means all of them.
+     * A stream that runs in full keeps an engine that already pulls it (a hot standby) on every other
+     * path. This limits how many other paths each stream keeps one on, best first; 0 means all of
+     * them.
      */
     STANDBY_MAX_PATHS: envInt(0),
     /**
