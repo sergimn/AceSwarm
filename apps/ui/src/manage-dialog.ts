@@ -1,8 +1,9 @@
 import type { Snapshot, StreamView } from "@aceswarm/shared/api-types";
 import { api } from "./api.ts";
-import { confirmButton, dialogShell, errorMessage, h, icon, toast } from "./dom.ts";
+import { confirmButton, dialogShell, errorMessage, h, icon, placeInOrder, toast } from "./dom.ts";
 import { shownState, STATE_LABELS } from "./format.ts";
 import type { Navigator } from "./navigation.ts";
+import { groupStreams } from "./stream-order.ts";
 
 /** The line under a stream's name: its whole infohash, or why it has none yet. */
 function infohashLine(stream: StreamView): string {
@@ -21,6 +22,8 @@ const SWAP_SETTLE_MS = 500;
 
 interface Row {
   element: HTMLElement;
+  /** Its stream's place in the list, as of the last snapshot. */
+  index: number;
   name: HTMLElement;
   infohash: HTMLElement;
   state: HTMLElement;
@@ -33,28 +36,40 @@ interface Row {
   swap: { at: number };
 }
 
-/** Lists every stream with restart, enable/disable and remove actions. */
+/**
+ * Lists every stream with restart, enable/disable and remove actions. The disabled streams come
+ * last, under a heading, as they are when the dialog opens: while it is open, a stream that is
+ * disabled or enabled stays in its row, so that nothing moves under the pointer or the remote and
+ * a press can be undone on the spot.
+ */
 export class ManageDialog {
   private readonly navigator: Navigator;
+  private readonly onChange: () => void;
   private readonly dialog: HTMLDialogElement;
-  private readonly list: HTMLElement;
+  private readonly enabled = h("ul", { className: "rows" });
+  private readonly disabled = h("ul", { className: "rows" });
+  /** The disabled streams and their heading. */
+  private readonly disabledGroup: HTMLElement;
   private readonly empty: HTMLElement;
   private readonly rows = new Map<string, Row>();
 
-  constructor(navigator: Navigator) {
+  /** `onChange` hears that a stream was disabled or enabled from here. */
+  constructor(navigator: Navigator, onChange: () => void) {
     this.navigator = navigator;
+    this.onChange = onChange;
     const shell = dialogShell("Streams", () => {
       this.navigator.back();
     });
     this.dialog = shell.dialog;
-    this.list = h("ul", { className: "rows" });
+    this.disabledGroup = h("section", {}, [h("h3", { className: "group-heading", text: "Disabled" }), this.disabled]);
     this.empty = h("p", { className: "muted", text: "No streams yet." });
-    shell.body.append(this.list, this.empty);
+    shell.body.append(this.enabled, this.disabledGroup, this.empty);
   }
 
   open(snapshot: Snapshot | undefined): void {
     if (snapshot !== undefined) {
       this.update(snapshot);
+      this.arrange(snapshot);
     }
     // Open the layer first: it remembers the focused element, and showModal() moves focus.
     this.navigator.open({
@@ -71,15 +86,13 @@ export class ManageDialog {
     // First the rows of the streams that are gone, so that the others stay in place. One that got its
     // infohash has another ID, and a new row where its old one was.
     const ids = new Set(snapshot.streams.map((stream) => stream.id));
-    let focused: Row | undefined;
-    for (const row of this.rows.values()) {
-      if (row.element.contains(document.activeElement)) {
-        focused = row;
-      }
-    }
-    const place = focused === undefined ? -1 : [...this.list.children].indexOf(focused.element);
+    const shown = this.shownRows();
+    const place = shown.findIndex((row) => row.contains(document.activeElement));
+    /** The groups of the rows that went, by their streams' places in the list. */
+    const left = new Map<number, HTMLElement>();
     for (const [id, row] of this.rows) {
       if (!ids.has(id)) {
+        left.set(row.index, this.disabled.contains(row.element) ? this.disabled : this.enabled);
         row.element.remove();
         this.rows.delete(id);
       }
@@ -89,17 +102,49 @@ export class ManageDialog {
       if (row === undefined) {
         row = this.createRow(stream);
         this.rows.set(stream.id, row);
+        // The group of the old row, if there was one: the stream may have been disabled or enabled
+        // since the dialog opened.
+        (left.get(index) ?? (stream.enabled ? this.enabled : this.disabled)).append(row.element);
       }
-      if (this.list.children[index] !== row.element) {
-        this.list.insertBefore(row.element, this.list.children[index] ?? null);
-      }
+      row.index = index;
       this.renderRow(row, stream);
     }
-    if (focused?.element.isConnected === false) {
-      // The focus was in a row that went: on to the first button of the one in its place.
-      const next = this.list.children[Math.min(place, this.list.children.length - 1)];
-      this.navigator.focusFirst(next instanceof HTMLElement ? next : this.dialog);
+    // Each row stays in the group it is in, and a new one goes to its place there.
+    const listed = snapshot.streams.flatMap((stream) => this.rows.get(stream.id)?.element ?? []);
+    for (const group of [this.enabled, this.disabled]) {
+      placeInOrder(
+        group,
+        listed.filter((element) => element.parentElement === group),
+      );
     }
+    this.showGroups();
+    if (shown[place]?.isConnected !== false) {
+      return;
+    }
+    // The focus was in a row that went: on to the first button of the one in its place.
+    const rows = this.shownRows();
+    this.navigator.focusFirst(rows[Math.min(place, rows.length - 1)] ?? this.dialog);
+  }
+
+  /** The rows, in the order the dialog shows them. */
+  private shownRows(): HTMLElement[] {
+    return [...this.dialog.querySelectorAll<HTMLElement>(".row")];
+  }
+
+  /** Puts every row in the group its stream is in by now. */
+  private arrange(snapshot: Snapshot): void {
+    const { enabled, disabled } = groupStreams(snapshot.streams);
+    const rows = (streams: readonly StreamView[]): HTMLElement[] =>
+      streams.flatMap((stream) => this.rows.get(stream.id)?.element ?? []);
+    this.enabled.replaceChildren(...rows(enabled));
+    this.disabled.replaceChildren(...rows(disabled));
+    this.showGroups();
+  }
+
+  /** An empty group takes no room, and a heading with nothing under it says nothing. */
+  private showGroups(): void {
+    this.enabled.hidden = this.enabled.childElementCount === 0;
+    this.disabledGroup.hidden = this.disabled.childElementCount === 0;
     this.empty.hidden = this.rows.size > 0;
   }
 
@@ -116,6 +161,7 @@ export class ManageDialog {
     if (row.enable.hidden !== stream.enabled) {
       row.swap.at = performance.now();
     }
+    row.element.classList.toggle("disabled", !stream.enabled);
     row.pair.classList.toggle("single", !stream.enabled);
     row.enable.hidden = stream.enabled;
     if (!stream.enabled && (focused === row.restart || focused === row.disable)) {
@@ -156,6 +202,7 @@ export class ManageDialog {
           if (row !== undefined) {
             this.renderRow(row, updated);
           }
+          this.onChange();
         })
         .catch((error: unknown) => {
           toast(errorMessage(error), "error");
@@ -186,6 +233,6 @@ export class ManageDialog {
       state,
       h("div", { className: "row-actions" }, [pair, remove]),
     ]);
-    return { element, name, infohash, state, pair, restart, disable, enable, swap };
+    return { element, index: -1, name, infohash, state, pair, restart, disable, enable, swap };
   }
 }
