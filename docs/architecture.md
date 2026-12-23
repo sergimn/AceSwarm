@@ -447,6 +447,7 @@ Until the new run has video of its own, the stream's last frame is the old run's
   - Each tunnel has its own routing table, with a default route through the tunnel and an `unreachable` fallback.
   - An engine on a tunnel gets an `ip rule` for its address.
   - Moving an engine flushes its tracked connections, so they reconnect through the new path.
+- **Masquerading.** The gateway translates engine traffic for its direct interface and for each tunnel. A reload changes only the rules that differ: a connection that opens while its rule is missing is never translated, so it would leave with the engine's own address, which the host then handles as it would without a gateway in between.
 - **Fail closed.**
   - The gateway's first command, before Node.js starts, sets the `FORWARD` policy to `DROP`.
   - Each engine gets one accept rule, for the interface of its own path.

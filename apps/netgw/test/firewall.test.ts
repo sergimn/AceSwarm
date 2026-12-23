@@ -61,3 +61,75 @@ it("keeps one jump, after the reply accept and before every engine, when the gat
     "-A ACESWARM-FWD -s 172.31.250.130/32 -o eth0 -j ACCEPT",
   ]);
 });
+
+/** An iptables that holds the chain the masquerading is in, and notes what it held after every command. */
+function natTable() {
+  const rules: string[] = [];
+  const history: string[][] = [];
+  const runner: CommandRunner = {
+    run: (_command: string, args: string[]): Promise<CommandResult> => {
+      const [table, name, action = "", chain, ...rule] = args.slice(2);
+      let code = 0;
+      let stdout = "";
+      if (table === "-t" && name === "nat" && chain === "ACESWARM-NAT") {
+        const spec = rule.join(" ");
+        switch (action) {
+          case "-F": {
+            rules.length = 0;
+            break;
+          }
+          case "-A": {
+            rules.push(spec);
+            break;
+          }
+          case "-D": {
+            rules.splice(rules.indexOf(spec), 1);
+            break;
+          }
+          case "-C": {
+            code = rules.includes(spec) ? 0 : 1;
+            break;
+          }
+          case "-S": {
+            stdout = ["-N ACESWARM-NAT", ...rules.map((line) => `-A ACESWARM-NAT ${line}`), ""].join("\n");
+            break;
+          }
+          default: {
+            break;
+          }
+        }
+        history.push([...rules]);
+      }
+      return Promise.resolve({ stdout, stderr: "", code });
+    },
+  };
+  return { runner, rules, history };
+}
+
+const masquerade = (iface: string): string => `-s 172.31.250.0/24 -o ${iface} -j MASQUERADE`;
+
+it("never takes away the masquerading of an interface that stays, as the gateway reloads", async () => {
+  const { runner, rules, history } = natTable();
+  const firewall = new Firewall(runner, "172.31.250.0/24");
+  await firewall.init("eth2");
+  await firewall.setOutputs(["eth0", "aswg0"]);
+  history.length = 0;
+
+  await firewall.setOutputs(["eth0", "aswg0"]);
+  await firewall.setOutputs(["eth0", "aswg0", "aswg1"]);
+  await firewall.setOutputs(["eth0", "aswg1"]);
+
+  expect(history.filter((held) => !held.includes(masquerade("eth0")))).toEqual([]);
+  expect(rules).toEqual([masquerade("eth0"), masquerade("aswg1")]);
+});
+
+it("stops masquerading for the direct interface once it is no longer an output", async () => {
+  const { runner, rules } = natTable();
+  const firewall = new Firewall(runner, "172.31.250.0/24");
+  await firewall.init("eth2");
+  await firewall.setOutputs(["eth0", "aswg0"]);
+
+  await firewall.setOutputs(["aswg0"]);
+
+  expect(rules).toEqual([masquerade("aswg0")]);
+});
