@@ -3,7 +3,7 @@ import { hlsUrls } from "../src/hls-urls.ts";
 import { iptvPlaylist, requestOrigin, type IptvStream } from "../src/iptv.ts";
 
 function stream(id: string, name: string, enabled = true): IptvStream {
-  return { id, name, enabled, hls: hlsUrls(id) };
+  return { id, infohash: "a".repeat(40), name, enabled, hls: hlsUrls(id) };
 }
 
 /** The lines of a playlist of one stream with that name. */
@@ -121,4 +121,11 @@ test("a request that names no host, or more than a host and a port, has no origi
     expect(requestOrigin("http", { host }), host).toBeUndefined();
     expect(requestOrigin("http", { host: "tv.example", "x-forwarded-host": host }), host).toBeUndefined();
   }
+});
+
+test("a stream whose infohash is still being looked up is left out: it has no playlist yet", () => {
+  const streams = [{ ...stream("abcdef", "Channel 11"), infohash: null }, stream("ghijkl", "Channel 12")];
+  const playlist = iptvPlaylist(streams, "http://192.0.2.10:8080");
+  expect(playlist).not.toContain("Channel 11");
+  expect(playlist).toContain("Channel 12");
 });

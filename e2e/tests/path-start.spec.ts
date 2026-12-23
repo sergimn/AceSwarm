@@ -5,6 +5,7 @@ import {
   docker,
   engineSaysConnected,
   metricValue,
+  pasteStream,
   resetStack,
   setMode,
   snapshot,
@@ -181,10 +182,10 @@ async function engineConnected(
  */
 async function addWatched(
   request: APIRequestContext,
-  aceId: string,
+  infohash: string,
   name: string,
 ): Promise<{ stream: StreamView; watcher: { stop: () => Promise<void> } }> {
-  const added = await request.post("/api/streams/bulk", { data: { text: aceId, enabled: false } });
+  const added = await request.post("/api/streams/bulk", { data: { text: `infohash=${infohash}`, enabled: false } });
   expect(added.status(), await added.text()).toBe(200);
   const { results } = (await added.json()) as BulkAddResponse;
   const id = results[0]?.stream?.id;
@@ -239,7 +240,7 @@ async function stopWatching(
 /**
  * How many tries to open a session on the direct path ended so, for what: `result` is opened or
  * load-failed ("failed to load content"), `by` stream (a stream's start), standby or canary, `via`
- * id (the stream's identifier, which the engine looks up) or kept-file (its kept transport file).
+ * id (the stream's infohash, which the engine looks up) or kept-file (its kept transport file).
  */
 async function directOpens(request: APIRequestContext, result: string, by: string, via = "id"): Promise<number> {
   const labels = `path="direct",result="${result}",by="${by}",via="${via}"`;
@@ -349,18 +350,17 @@ test("a new stream cannot load its content on the direct path while its lookup i
   };
   setDirectLookupBlocked(true);
   // Watched from its start: it gets an engine of its own and hot standbys, which race its start.
-  const { stream, watcher } = await addWatched(request, added.contentId, "Added during the block");
+  const { stream, watcher } = await addWatched(request, added.infohash, "Added during the block");
   run.vpnId = stream.id;
-  // It starts on the direct path, the favourite, where the engine gives up on each kind of id after
-  // about 45 s: its session fails to open after about 90 s. Its standby on the VPN, where the lookup
-  // works, starts at once and delivers long before that, and the stream starts from it.
+  // It starts on the direct path, the favourite, where the engine gives up on its
+  // lookup, and so its session fails to open, after about 45 s. Its standby on the VPN, where the
+  // lookup works, starts at once and delivers long before that, and the stream starts from it.
   const shown = await followUntilPlaying(request, stream.id, 180_000);
   note(`the stream added during the block:\n${timeline(shown)}`);
   test.info().annotations.push({ type: "added during the block", description: timeline(shown) });
 
   const playing = await waitForPlaying(request, stream.id, 30_000);
   expect(playing.path, timeline(shown)).toBe(VPN_PATH);
-  expect(playing.aceIdKind).toBe("content-id");
   // A start, not a recovery, and before its own session on the direct path gave up.
   expect(
     shown.filter(({ state }) => state === "error"),
@@ -453,7 +453,7 @@ test("a canary engine can't load the VPN stream's content on the direct path eit
   test.setTimeout(420_000);
   // PATH_CANARY_DELAY_SECONDS (compose.e2e.yaml) after the path became suspect, a canary engine of
   // the controller's own starts on the direct path, and opens a session of the stream that plays on
-  // the VPN, with the kind of id its engine took. The engine gives up on it after about 45 s. The
+  // the VPN. The engine gives up on it after about 45 s. The
   // other stream plays on the direct path, so it tells nothing about it.
   const direct = await directBecomes(request, "failing");
   expect(direct.up).toBe(true);
@@ -499,7 +499,7 @@ test("the stream that played on the direct path starts there again, from its kep
   test.info().annotations.push({ type: "restarted during the block", description: timeline(shown) });
 
   // The direct path is its favourite and its own, and its lookup is blocked: the engine opened the
-  // session from the file, with no lookup, and no try by the stream's identifier failed there.
+  // session from the file, with no lookup, and no try by the stream's infohash failed there.
   const playing = await waitForPlaying(request, run.playingId, 30_000);
   expect(playing.path, timeline(shown)).toBe("direct");
   expect(
@@ -559,7 +559,7 @@ test("a new stream added while the direct path can't start streams starts on the
   // It starts only streams that have a kept file, and this one has none yet.
   expect((await pathView(request, "direct"))?.startHealth).toBe("known-only");
   const loadFailures = await directOpens(request, "load-failed", "stream");
-  const stream = await addStream(request, run.broadcasts[2]!.contentId, "Added while the direct path fails");
+  const stream = await addStream(request, run.broadcasts[2]!.infohash, "Added while the direct path fails");
   run.laterId = stream.id;
   // The direct path is the favourite, but it can't start streams: the stream goes to the VPN at
   // once, rather than lose three minutes on two failed starts there.
@@ -572,6 +572,17 @@ test("a new stream added while the direct path can't start streams starts on the
     timeline(shown),
   ).toEqual([]);
   expect(await directOpens(request, "load-failed", "stream")).toBe(loadFailures);
+});
+
+test("the infohash of a content ID added while the direct path can't look it up comes from an engine on the VPN", async ({
+  request,
+}) => {
+  // The third stream's content ID: once its infohash is known, the list has that stream already.
+  const again = await pasteStream(request, `acestream://${run.broadcasts[2]!.contentId}`, "Added by its content ID");
+  await expect
+    .poll(async () => (await streamById(request, again.id))?.message, { timeout: 60_000, intervals: [500] })
+    .toContain('already in the list as "Added while the direct path fails"');
+  await expect.poll(async () => streamById(request, again.id), { timeout: 60_000 }).toBeUndefined();
 });
 
 test("once the lookup works again, the canary's next check opens a session on the direct path, which starts streams again", async ({

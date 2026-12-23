@@ -131,7 +131,11 @@ export async function registerRoutes(
       );
     }
     try {
-      const stream = await orchestrator.addStream({ aceId: ace.id, aceIdKind: ace.kind, name: parsed.data.name });
+      const stream = await orchestrator.addStream({
+        aceId: ace.id,
+        isInfohash: ace.isInfohash,
+        name: parsed.data.name,
+      });
       return await reply.code(201).send(stream);
     } catch (error) {
       if (error instanceof DuplicateStreamError) {
@@ -157,11 +161,11 @@ export async function registerRoutes(
     const fresh: NewStream[] = [];
     for (const entry of entries) {
       if (entry.ace !== undefined && entry.repeats === undefined) {
-        fresh.push({ aceId: entry.ace.id, aceIdKind: entry.ace.kind, enabled });
+        fresh.push({ aceId: entry.ace.id, isInfohash: entry.ace.isInfohash, enabled });
       }
     }
     const added = await orchestrator.addStreams(fresh);
-    const outcomes = new Map(added.map((outcome) => [outcome.stream.aceId, outcome] as const));
+    const outcomes = new Map(added.map((outcome, index) => [fresh[index]?.aceId, outcome] as const));
     const results = entries.map((entry): BulkAddResult => {
       const outcome = entry.ace === undefined ? undefined : outcomes.get(entry.ace.id);
       const isNew = outcome?.added === true && entry.repeats === undefined;

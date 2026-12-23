@@ -9,6 +9,7 @@ import {
   resetStack,
   snapshot,
   streamById,
+  waitForInfohash,
   waitForPlaying,
 } from "./helpers.ts";
 import { broadcasts } from "./mesh.ts";
@@ -24,11 +25,11 @@ test.beforeAll(async ({ request }) => {
     `acestream://${second!.contentId}`,
     `magnet:?xt=urn:btih:${third!.infohash}`,
   ]);
-  for (const stream of streams) {
-    await waitForPlaying(request, stream.id);
-  }
-  // A list gives its streams no names, so each takes its broadcast's own title once it plays.
   for (const [index, broadcast] of [first!, second!, third!].entries()) {
+    // The content ID's stream gets another ID with its infohash.
+    streams[index] = await waitForInfohash(request, broadcast.infohash);
+    await waitForPlaying(request, streams[index].id);
+    // A list gives its streams no names, so each takes its broadcast's own title.
     await expect
       .poll(async () => (await streamById(request, streams[index]!.id))?.name, { timeout: 60_000 })
       .toBe(broadcast.title);

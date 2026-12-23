@@ -200,10 +200,19 @@ export class Grid {
   }
 
   render(snapshot: Snapshot, time: PageTime): void {
-    const seen = new Set<string>();
+    // First the tiles of the streams that are gone, so that the others stay in place. One that got
+    // its infohash has another ID, and a new tile where its old one was.
+    const ids = new Set(snapshot.streams.map((stream) => stream.id));
+    const place = [...this.container.children].indexOf(document.activeElement ?? this.container);
+    for (const [id, tile] of this.tiles) {
+      if (!ids.has(id)) {
+        this.previews.unregister(tile.video);
+        tile.element.remove();
+        this.tiles.delete(id);
+      }
+    }
     let previous: Element | null = null;
     for (const stream of snapshot.streams) {
-      seen.add(stream.id);
       let tile = this.tiles.get(stream.id);
       if (tile === undefined) {
         tile = new Tile(stream, this.onOpen);
@@ -225,12 +234,13 @@ export class Grid {
       }
       previous = tile.element;
     }
-    for (const [id, tile] of this.tiles) {
-      if (!seen.has(id)) {
-        this.previews.unregister(tile.video);
-        tile.element.remove();
-        this.tiles.delete(id);
-      }
+    if (place === -1 || this.container.contains(document.activeElement)) {
+      return;
+    }
+    // The focus was on a tile that went: on to the one in its place.
+    const next = this.container.children[Math.min(place, this.container.children.length - 1)];
+    if (next instanceof HTMLElement) {
+      next.focus();
     }
   }
 }

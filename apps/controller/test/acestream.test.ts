@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AcestreamClient } from "../src/acestream.ts";
+import { AcestreamClient, EngineError } from "../src/acestream.ts";
 
 function answer(body: unknown): void {
   vi.stubGlobal("fetch", () => Promise.resolve(Response.json(body)));
@@ -35,26 +35,6 @@ describe("AcestreamClient.stats", () => {
       downloaded: null,
       uploaded: null,
     });
-  });
-});
-
-describe("AcestreamClient.stats, the infohash", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("says what the session plays, in lower case", async () => {
-    answer({ response: { status: "dl", infohash: "ABCDEF0123456789ABCDEF0123456789ABCDEF01" }, error: null });
-    await expect(new AcestreamClient().stats("http://engine/stat")).resolves.toMatchObject({
-      infohash: "abcdef0123456789abcdef0123456789abcdef01",
-    });
-  });
-
-  it.each(["not-an-infohash", 12_345, null])("leaves out one that isn't 40 hex characters: %j", async (infohash) => {
-    answer({ response: { status: "dl", infohash }, error: null });
-    const stats = await new AcestreamClient().stats("http://engine/stat");
-    expect(stats).toMatchObject({ status: "dl" });
-    expect(stats).not.toHaveProperty("infohash");
   });
 });
 
@@ -172,12 +152,54 @@ describe("AcestreamClient.contentName", () => {
   });
 });
 
+describe("AcestreamClient.lookUp", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("asks get_media_files by the content ID or the infohash, and gives what it says of the content", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string) => {
+      asked.push(url);
+      return Promise.resolve(
+        Response.json({ result: { infohash: "C".repeat(40), name: "Channel One HD", transport_file_data: "QUI=" } }),
+      );
+    });
+    const client = new AcestreamClient();
+    const found = { infohash: "c".repeat(40), title: "Channel One HD", transportFile: "QUI=" };
+    await expect(client.lookUp("http://engine:6878", "content_id", "a".repeat(40), 1000)).resolves.toEqual(found);
+    await expect(client.lookUp("http://engine:6878", "infohash", "c".repeat(40), 1000)).resolves.toEqual(found);
+    const common = { api_version: "3", method: "get_media_files", dump_transport_file: "1" };
+    expect(asked.map((url) => Object.fromEntries(new URL(url).searchParams))).toEqual([
+      { ...common, content_id: "a".repeat(40) },
+      { ...common, infohash: "c".repeat(40) },
+    ]);
+  });
+
+  it("gives no transport file when the engine gave none", async () => {
+    answer({ result: { infohash: "c".repeat(40) } });
+    await expect(
+      new AcestreamClient().lookUp("http://engine:6878", "content_id", "a".repeat(40), 1000),
+    ).resolves.toEqual({ infohash: "c".repeat(40), title: undefined, transportFile: null });
+  });
+
+  it.each([
+    ["the engine's words when it finds none", { error: { code: 0, message: "cannot get transport file" } }],
+    ["an answer without a well-formed infohash", { result: { infohash: "none", name: "Channel One HD" } }],
+  ])("fails as the engine's own answer with %s", async (_case, body) => {
+    answer(body);
+    await expect(
+      new AcestreamClient().lookUp("http://engine:6878", "content_id", "a".repeat(40), 1000),
+    ).rejects.toBeInstanceOf(EngineError);
+  });
+});
+
 describe("AcestreamClient.startSession", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it("opens every session for several readers, whatever kind of identifier names the content", async () => {
+  it("opens a session by the infohash, for several readers", async () => {
     const asked: string[] = [];
     vi.stubGlobal("fetch", (url: string) => {
       asked.push(url);
@@ -189,16 +211,12 @@ describe("AcestreamClient.startSession", () => {
       return Promise.resolve(Response.json({ response, error: null }));
     });
     const client = new AcestreamClient();
-    const id = "a".repeat(40);
-    await client.startSession("http://engine:6878", id, "content-id", "p1");
-    await client.startSession("http://engine:6878", id, "infohash", "p2");
+    const infohash = "a".repeat(40);
+    await client.startSession("http://engine:6878", infohash, "p1");
     const queries = asked.map((url) => Object.fromEntries(new URL(url).searchParams));
     // The engine keeps the rule of the last session opened for a content: one open without it
     // would turn the next reader of every session of that content away again.
-    expect(queries).toEqual([
-      { id, format: "json", pid: "p1", allow_multiple_threads_reading: "1" },
-      { infohash: id, format: "json", pid: "p2", allow_multiple_threads_reading: "1" },
-    ]);
+    expect(queries).toEqual([{ infohash, format: "json", pid: "p1", allow_multiple_threads_reading: "1" }]);
   });
 });
 

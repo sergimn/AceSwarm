@@ -178,6 +178,11 @@ class App {
     if (this.snapshot === undefined || stream === undefined) {
       return;
     }
+    if (stream.infohash === null) {
+      // Nothing runs for it yet, and it gets another ID with its infohash.
+      toast(`${stream.name} can't play yet: ${stream.message ?? "its infohash is still to be looked up"}`);
+      return;
+    }
     this.player.open(stream);
     this.player.update(this.snapshot, this.pageClock.read());
   }

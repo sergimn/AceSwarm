@@ -102,17 +102,17 @@ function rig(): Rig {
       },
     },
     ace: {
-      startSession: (_baseUrl, aceId, kind): Promise<EngineSession> => {
-        calls.push(`open ${aceId} ${kind}`);
+      startSession: (_baseUrl, infohash): Promise<EngineSession> => {
+        calls.push(`open ${infohash}`);
         routedAtOpen.push(late.canary?.assignments());
-        const answer = answers.get(aceId) ?? "open";
+        const answer = answers.get(infohash) ?? "open";
         if (answer === "load-failed") {
           return Promise.reject(new EngineError(LOAD_FAILED));
         }
         if (answer === "other") {
           return Promise.reject(new EngineError("start session: empty response"));
         }
-        return Promise.resolve({ playbackUrl: "p", statUrl: "s", commandUrl: `stop ${aceId}` });
+        return Promise.resolve({ playbackUrl: "p", statUrl: "s", commandUrl: `stop ${infohash}` });
       },
       stopSession: (commandUrl) => {
         calls.push(commandUrl);
@@ -159,9 +159,9 @@ const content = (letter: string): string => letter.repeat(40);
 
 /** Stream `a` plays on the VPN, and its start on the direct path could not load its content: the direct path is suspect. */
 async function directSuspect(setup: Rig): Promise<void> {
-  setup.playing.push({ stream: "a", path: "wg:one", aceId: content("a"), kind: "content-id" });
+  setup.playing.push({ stream: "a", path: "wg:one", infohash: content("a") });
   await expect(
-    setup.opens.run({ stream: "a", engine: STREAM_ENGINE, aceId: content("a"), by: "stream" }, () =>
+    setup.opens.run({ stream: "a", engine: STREAM_ENGINE, infohash: content("a"), by: "stream" }, () =>
       Promise.reject(new EngineError(LOAD_FAILED)),
     ),
   ).rejects.toThrow();
@@ -181,7 +181,7 @@ async function tickAt(setup: Rig, ms: number): Promise<void> {
 describe("PathCanary", () => {
   it("does nothing while every path starts streams", async () => {
     const setup = rig();
-    setup.playing.push({ stream: "a", path: "wg:one", aceId: content("a"), kind: "content-id" });
+    setup.playing.push({ stream: "a", path: "wg:one", infohash: content("a") });
     await tickAt(setup, 0);
     await tickAt(setup, 10 * MINUTE);
     expect(setup.calls).toEqual([]);
@@ -210,7 +210,7 @@ describe("PathCanary", () => {
     expect(setup.calls).toEqual([
       "create direct",
       `assign ${CANARY_IP} direct`,
-      `open ${content("a")} content-id`,
+      `open ${content("a")}`,
       `stop ${content("a")}`,
       `unassign ${CANARY_IP}`,
       "remove test-engine-canary-direct checked",
@@ -250,14 +250,14 @@ describe("PathCanary", () => {
   it("tries a second stream that plays elsewhere before it says the path fails", async () => {
     const setup = rig();
     await directSuspect(setup);
-    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "infohash" });
+    setup.playing.push({ stream: "b", path: "wg:one", infohash: content("b") });
     setup.answers.set(content("a"), "load-failed");
     await tickAt(setup, 0);
     await tickAt(setup, MINUTE);
     // b's content loads: a's failure was a's.
     expect(setup.calls.filter((call) => call.startsWith("open "))).toEqual([
-      `open ${content("a")} content-id`,
-      `open ${content("b")} infohash`,
+      `open ${content("a")}`,
+      `open ${content("b")}`,
     ]);
     expect(direct(setup)).toBe("ok");
   });
@@ -265,7 +265,7 @@ describe("PathCanary", () => {
   it("says failing when neither of two streams that play elsewhere loads its content there", async () => {
     const setup = rig();
     await directSuspect(setup);
-    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "content-id" });
+    setup.playing.push({ stream: "b", path: "wg:one", infohash: content("b") });
     setup.answers.set(content("a"), "load-failed");
     setup.answers.set(content("b"), "load-failed");
     await tickAt(setup, 0);
@@ -299,7 +299,7 @@ describe("PathCanary", () => {
   it("does not run without a stream that plays on another path, and tries again later", async () => {
     const setup = rig();
     await directSuspect(setup);
-    setup.playing[0] = { stream: "a", path: "direct", aceId: content("a"), kind: "content-id" };
+    setup.playing[0] = { stream: "a", path: "direct", infohash: content("a") };
     await tickAt(setup, 0);
     await tickAt(setup, MINUTE);
     expect(setup.calls).toEqual([]);
@@ -351,12 +351,12 @@ describe("PathCanary", () => {
     const setup = rig();
     setup.canary.tick();
     expect(setup.canary.canCheck("direct")).toBe(false);
-    setup.playing.push({ stream: "a", path: "direct", aceId: content("a"), kind: "content-id" });
+    setup.playing.push({ stream: "a", path: "direct", infohash: content("a") });
     setup.canary.tick();
     // It needs a stream that loads elsewhere: one on the path itself may have loaded there before.
     expect(setup.canary.canCheck("direct")).toBe(false);
     expect(setup.canary.canCheck("wg:one")).toBe(true);
-    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "content-id" });
+    setup.playing.push({ stream: "b", path: "wg:one", infohash: content("b") });
     setup.canary.tick();
     expect(setup.canary.canCheck("direct")).toBe(true);
   });
@@ -385,7 +385,7 @@ describe("PathCanary", () => {
   it("counts another failure of the engine as an error, which says nothing about the path", async () => {
     const setup = rig();
     await directSuspect(setup);
-    setup.playing.push({ stream: "b", path: "wg:one", aceId: content("b"), kind: "content-id" });
+    setup.playing.push({ stream: "b", path: "wg:one", infohash: content("b") });
     setup.answers.set(content("a"), "other");
     await tickAt(setup, 0);
     await tickAt(setup, MINUTE);
@@ -411,9 +411,9 @@ describe("PathCanary", () => {
     setup.statuses.push(path("wg:two"));
     await directSuspect(setup);
     // b plays on the second VPN, and could not load its content on the first.
-    setup.playing.push({ stream: "b", path: "wg:two", aceId: content("b"), kind: "content-id" });
+    setup.playing.push({ stream: "b", path: "wg:two", infohash: content("b") });
     await expect(
-      setup.opens.run({ stream: "b", engine: VPN_ENGINE, aceId: content("b"), by: "standby" }, () =>
+      setup.opens.run({ stream: "b", engine: VPN_ENGINE, infohash: content("b"), by: "standby" }, () =>
         Promise.reject(new EngineError(LOAD_FAILED)),
       ),
     ).rejects.toThrow();
@@ -435,22 +435,19 @@ describe("PathCanary", () => {
 });
 
 describe("playingStreams", () => {
-  it("lists the streams that play, with their path and the kind of id their engine took", () => {
+  it("lists the streams that play, with their path and their infohash", () => {
     const view = {
       id: "a",
       state: "playing",
       path: "direct",
-      aceId: content("a"),
-      aceIdKind: "infohash",
+      infohash: content("a"),
     } as const;
     const views = [
       view,
       { ...view, id: "b", state: "stalled" },
       { ...view, id: "c", path: null },
-      { ...view, id: "d", aceIdKind: null },
+      { ...view, id: "d", infohash: null },
     ];
-    expect(playingStreams(views as never)).toEqual([
-      { stream: "a", path: "direct", aceId: content("a"), kind: "infohash" },
-    ]);
+    expect(playingStreams(views as never)).toEqual([{ stream: "a", path: "direct", infohash: content("a") }]);
   });
 });

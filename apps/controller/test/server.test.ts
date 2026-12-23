@@ -1,6 +1,7 @@
 import { createServer, get } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { BulkAddResponse, Settings } from "@aceswarm/shared/api-types";
+import { streamIdOf } from "@aceswarm/shared/ace-id";
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService } from "@aceswarm/shared/service";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -392,18 +393,23 @@ const ID_C = "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567";
 /** A server over an orchestrator that keeps its streams in a list: `ID_A` is in it from the start. */
 async function withStreams() {
   const service = createService({ name: "controller", logger: createLogger("test", "silent") });
-  const streams = [{ id: "aaaaaa", aceId: ID_A, name: "Sports", enabled: true }];
+  const streams = [{ id: "6d325cda6e", infohash: ID_A, name: "Sports", enabled: true }] as {
+    id: string;
+    infohash: string | null;
+    name: string;
+    enabled: boolean;
+  }[];
   /** What the orchestrator was asked to add, call by call. */
   const asked: NewStream[][] = [];
   const add = (input: NewStream) => {
-    const existing = streams.find((stream) => stream.aceId === input.aceId);
+    const id = streamIdOf(input.aceId);
+    const existing = streams.find((stream) => stream.id === id);
     if (existing !== undefined) {
       return { stream: existing, added: false };
     }
     const stream = {
-      id: `s${String(streams.length)}`.padEnd(6, "x"),
-      aceId: input.aceId,
-      aceIdKind: input.aceIdKind ?? null,
+      id,
+      infohash: input.isInfohash ? input.aceId : null,
       name: input.name ?? `Stream ${input.aceId.slice(0, 6)}`,
       enabled: input.enabled ?? true,
     };
@@ -459,19 +465,22 @@ test("a list of streams gets a result for every line, and one wrong line doesn't
     { line: 7, status: "invalid", aceId: null, repeatsLine: null },
   ]);
   // Every result names its line and, when the line has a stream, the stream that has it now.
-  expect(body.results[0]).toMatchObject({ text: `acestream://${ID_B}`, stream: { aceId: ID_B, enabled: true } });
+  expect(body.results[0]).toMatchObject({
+    text: `acestream://${ID_B}`,
+    stream: { id: ID_B.slice(0, 10), enabled: true },
+  });
   expect(body.results[1]).toMatchObject({ text: "not a stream", stream: null });
-  expect(body.results[2]).toMatchObject({ text: `Sports ${ID_A}`, stream: { id: "aaaaaa", name: "Sports" } });
+  expect(body.results[2]).toMatchObject({ text: `Sports ${ID_A}`, stream: { id: "6d325cda6e", name: "Sports" } });
   expect(body.results[4]?.stream).toEqual(body.results[0]?.stream);
   // A long line comes back cut.
   expect(body.results[6]?.text).toBe("x".repeat(200));
-  // The streams were asked for together, each once, with the kind its line said.
+  // The streams were asked for together, each once, and as infohashes where their line said so.
   expect(asked).toEqual([
     [
-      { aceId: ID_B, aceIdKind: null, enabled: true },
-      { aceId: ID_A, aceIdKind: null, enabled: true },
-      { aceId: ID_C, aceIdKind: "infohash", enabled: true },
-      { aceId: "d".repeat(40), aceIdKind: null, enabled: true },
+      { aceId: ID_B, isInfohash: false, enabled: true },
+      { aceId: ID_A, isInfohash: false, enabled: true },
+      { aceId: ID_C, isInfohash: true, enabled: true },
+      { aceId: "d".repeat(40), isInfohash: false, enabled: true },
     ],
   ]);
 });
@@ -481,9 +490,9 @@ test("a list can be added disabled, and a list without streams adds nothing", as
   const disabled = await post("/api/streams/bulk", { text: ID_B, enabled: false });
   expect(disabled.json<BulkAddResponse>()).toMatchObject({
     added: 1,
-    results: [{ status: "added", stream: { aceId: ID_B, enabled: false } }],
+    results: [{ status: "added", stream: { id: ID_B.slice(0, 10), enabled: false } }],
   });
-  expect(asked).toEqual([[{ aceId: ID_B, aceIdKind: null, enabled: false }]]);
+  expect(asked).toEqual([[{ aceId: ID_B, isInfohash: false, enabled: false }]]);
 
   const nothing = await post("/api/streams/bulk", { text: "#EXTM3U\n\nnot a stream\n" });
   expect(nothing.statusCode).toBe(200);
@@ -519,12 +528,12 @@ test("a single stream is read from untidy text too, and keeps the name it was gi
   const { post, asked } = await withStreams();
   const added = await post("/api/streams", { aceId: ` "Sports 2" - acestream://${ID_B}, `, name: "Two" });
   expect(added.statusCode).toBe(201);
-  expect(added.json()).toMatchObject({ aceId: ID_B, name: "Two" });
+  expect(added.json()).toMatchObject({ id: ID_B.slice(0, 10), infohash: null, name: "Two" });
   const magnet = await post("/api/streams", { aceId: `magnet:?xt=urn:btih:${ID_C}&dn=x` });
   expect(magnet.statusCode).toBe(201);
   expect(asked).toEqual([
-    [{ aceId: ID_B, aceIdKind: null, name: "Two" }],
-    [{ aceId: ID_C, aceIdKind: "infohash", name: undefined }],
+    [{ aceId: ID_B, isInfohash: false, name: "Two" }],
+    [{ aceId: ID_C, isInfohash: true, name: undefined }],
   ]);
 
   // In the list already, however it is written.
@@ -562,10 +571,10 @@ test("a single stream is still read from every text it was read from before list
     expect(response.statusCode, aceId).toBe(201);
   }
   expect(asked).toEqual([
-    [{ aceId: ID_B, aceIdKind: "content-id", name: undefined }],
-    [{ aceId: "000102030405060708090a0b0c0d0e0f10111213", aceIdKind: "infohash", name: undefined }],
-    [{ aceId: ID_C, aceIdKind: "infohash", name: undefined }],
-    [{ aceId: other, aceIdKind: "infohash", name: undefined }],
+    [{ aceId: ID_B, isInfohash: false, name: undefined }],
+    [{ aceId: "000102030405060708090a0b0c0d0e0f10111213", isInfohash: true, name: undefined }],
+    [{ aceId: ID_C, isInfohash: true, name: undefined }],
+    [{ aceId: other, isInfohash: true, name: undefined }],
   ]);
 });
 

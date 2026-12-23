@@ -23,6 +23,8 @@ const paths: PathStatus[] = [
 
 function stream(overrides: Partial<StreamView>): StreamView {
   return {
+    id: "6d325cda6e",
+    infohash: "6d325cda6ed591647ef5e91edd043147bce8be30",
     enabled: true,
     state: "playing",
     lastFrameAt: ago(2),
@@ -53,10 +55,11 @@ function behindLine(liveEdge: StreamView["liveEdge"], over: Partial<StreamView> 
 }
 
 describe("playerStats", () => {
-  it("lists a playing stream's state, last frame, peers, speed and path", () => {
+  it("lists a playing stream's ID, state, last frame, peers, speed and path", () => {
     expect(playerStats(stream({}), paths, LIVE)).toEqual({
       state: "playing",
       values: {
+        id: "6d325cda6e",
         state: "Live",
         "last-frame": "Now",
         peers: "9 sending · 14 connected",
@@ -89,7 +92,7 @@ describe("playerStats", () => {
     });
     expect(playerStats(disabled, paths, LIVE)).toEqual({
       state: "stopped",
-      values: { state: "Disabled", "last-frame": "3m ago" },
+      values: { id: "6d325cda6e", state: "Disabled", "last-frame": "3m ago" },
     });
   });
 

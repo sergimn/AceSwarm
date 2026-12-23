@@ -205,7 +205,7 @@ test("bars that count increases look back one scrape more than their width, not 
 
 // `query_result` prints a series with its labels in order, and their values as they are.
 const printed = (name: string, more = ""): string =>
-  `aceswarm_stream_info{ace_id="${"a".repeat(40)}",enabled="true",${more}name="${name}",service="controller",stream="s1abc"} 1 1763690000000`;
+  `aceswarm_stream_info{enabled="true",infohash="${"a".repeat(40)}",${more}name="${name}",service="controller",stream="s1abc"} 1 1763690000000`;
 
 test("the stream pickers read a stream's name and id from what Prometheus prints, whatever the name", () => {
   for (const file of ["aceswarm.json", "aceswarm-streams.json"]) {
@@ -232,6 +232,18 @@ test("the stream pickers read a stream's name and id from what Prometheus prints
       value: "s1abc",
     });
   }
+});
+
+test("the overview lists each stream's name, ID and infohash, and the streams that have none yet", () => {
+  const { panels } = dashboard("aceswarm.json");
+  const ids = panels.find(({ title }) => title === "Stream IDs")?.targets?.map(({ expr }) => expr) ?? [];
+  expect(ids).toEqual(['max by (name, stream, infohash, enabled) (aceswarm_stream_info{stream=~"$stream"})']);
+  const configured = panels.find(({ title }) => title === "Streams configured")?.targets ?? [];
+  expect(configured.map(({ expr }) => expr)).toContain("sum(aceswarm_streams_without_infohash) > 0");
+  const exported = controllerMetrics();
+  expect(["aceswarm_stream_info", "aceswarm_streams_without_infohash"].filter((name) => !exported.has(name))).toEqual(
+    [],
+  );
 });
 
 test("every panel of the per-stream dashboard says what it shows", () => {

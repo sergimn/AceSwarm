@@ -2,7 +2,8 @@ import type { PeerStats, PipelineStatus, StandbyView, StreamState, StreamView } 
 import type { EngineStats } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import { hlsUrls } from "./hls-urls.ts";
-import type { StreamConfig } from "./stream-store.ts";
+import type { LookupView } from "./infohash-lookup.ts";
+import { defaultStreamName, type PendingStream, type StreamConfig } from "./stream-store.ts";
 
 /** What a supervisor knows about a running stream. */
 export interface LiveStream {
@@ -29,8 +30,7 @@ export function newestFrame(a: string | null, b: string | null): string | null {
 export function streamView(stream: StreamConfig, viewers: number, live?: LiveStream): StreamView {
   return {
     id: stream.id,
-    aceId: stream.aceId,
-    aceIdKind: stream.aceIdKind,
+    infohash: stream.infohash,
     name: stream.name,
     enabled: stream.enabled,
     createdAt: stream.createdAt,
@@ -47,9 +47,35 @@ export function streamView(stream: StreamConfig, viewers: number, live?: LiveStr
   };
 }
 
+/**
+ * The API's view of a stream that waits for its infohash (see `InfohashLookup`): nothing runs for it
+ * yet. While it is off, or AceSwarm is `asleep`, it is stopped, like any other.
+ */
+export function pendingStreamView(stream: PendingStream, lookup: LookupView, asleep: boolean): StreamView {
+  const { id, infohash, enabled, createdAt } = stream;
+  const live = enabled && !asleep;
+  return {
+    ...stopped(stream),
+    id,
+    infohash,
+    // It gets its broadcast's title, with its infohash, when it was given no name.
+    name: stream.name ?? defaultStreamName(id),
+    enabled,
+    createdAt,
+    state: live ? (lookup.failed ? "error" : "starting") : "stopped",
+    stateSince: live ? new Date(lookup.since).toISOString() : createdAt,
+    message: asleep ? null : lookup.message,
+    path: null,
+    lastFrameAt: null,
+    transportFileKeptAt: null,
+    viewers: 0,
+    hls: hlsUrls(id, false),
+  };
+}
+
 type LiveFields = Omit<StreamView, keyof StreamConfig | "viewers" | "hls" | "transportFileKeptAt">;
 
-function stopped(stream: StreamConfig): LiveFields {
+function stopped(stream: Pick<StreamConfig, "createdAt">): LiveFields {
   return {
     state: "stopped",
     stateSince: stream.createdAt,

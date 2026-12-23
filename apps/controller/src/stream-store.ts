@@ -1,6 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { AceIdKind } from "@aceswarm/shared/ace-id";
+import { streamIdOf } from "@aceswarm/shared/ace-id";
 import { z } from "zod";
 import { Mutex, readJsonFile, writeJsonFile } from "./json-file.ts";
 import { newestFrame } from "./stream-view.ts";
@@ -11,12 +10,13 @@ export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 /** The longest stream name, in UTF-16 code units as zod and JavaScript count them. */
 export const STREAM_NAME_MAX_LENGTH = 80;
 
+const STREAM_ID = /^[0-9a-f]{10}$/;
+const HASH = /^[0-9a-f]{40}$/;
+
 const streamSchema = z.object({
-  id: z.string().regex(/^[a-z0-9]{6,32}$/),
-  /** Acestream content ID or infohash. */
-  aceId: z.string().regex(/^[0-9a-f]{40}$/),
-  /** What `aceId` is, once known (the engine accepted it as that kind). */
-  aceIdKind: z.enum(["content-id", "infohash"]).nullable(),
+  /** The first 10 characters of the infohash (see `streamIdOf`). */
+  id: z.string().regex(STREAM_ID),
+  infohash: z.string().regex(HASH),
   name: z.string().min(1).max(STREAM_NAME_MAX_LENGTH),
   enabled: z.boolean(),
   createdAt: z.string(),
@@ -44,39 +44,55 @@ const streamSchema = z.object({
    */
   transportFile: z
     .object({
-      infohash: z.string().regex(/^[0-9a-f]{40}$/),
       data: z.string().max(TRANSPORT_FILE_MAX_LENGTH).regex(BASE64),
       keptAt: z.string(),
     })
     .nullable(),
 });
 
+const pendingSchema = z.object({
+  /** The first 10 characters of `given`, until the stream has its infohash and the ID that goes with it. */
+  id: z.string().regex(STREAM_ID),
+  infohash: z.null(),
+  /** What the stream was added with: a content ID, or an infohash that nothing said was one. */
+  given: z.string().regex(HASH),
+  /** The name it was given, if any. */
+  name: z.string().min(1).max(STREAM_NAME_MAX_LENGTH).nullable(),
+  enabled: z.boolean(),
+  createdAt: z.string(),
+});
+
 const fileSchema = z.object({
   version: z.literal(1),
-  streams: z.array(streamSchema),
+  streams: z.array(z.union([streamSchema, pendingSchema])),
 });
 
 export type StreamConfig = z.infer<typeof streamSchema>;
 
 /**
+ * A stream in the list that waits for its infohash (see `InfohashLookup`). Nothing runs for it yet:
+ * it becomes a `StreamConfig`, in the same place of the list, once an engine gave the infohash.
+ */
+export type PendingStream = z.infer<typeof pendingSchema>;
+
+/**
  * A stream's transport file, as an engine that got it from Acestream's lookup gave it: `data` is
- * the file in base64, `infohash` the content it is for, which the file itself does not show. An
- * engine handed the file finds the content's peers without the lookup, also on a path where the
- * lookup is blocked. `keptAt` is when it was last taken from an engine.
+ * the file in base64. An engine handed the file finds the content's peers without the lookup, also
+ * on a path where the lookup is blocked. `keptAt` is when it was taken from an engine.
  */
 export type KeptTransportFile = NonNullable<StreamConfig["transportFile"]>;
 
-/** The name a stream gets when it is added without one. */
-export function defaultStreamName(aceId: string): string {
-  return `Stream ${aceId.slice(0, 6)}`;
+/** The name a stream gets when it is added without one, from its infohash (or its ID, which starts alike). */
+export function defaultStreamName(infohash: string): string {
+  return `Stream ${infohash.slice(0, 6)}`;
 }
 
 /**
  * Whether a stream still has the name it got for having none (see `defaultStreamName`). A stream
  * someone named that by hand counts as one without a name too: the name is the same.
  */
-export function isUnnamed(stream: Pick<StreamConfig, "aceId" | "name">): boolean {
-  return stream.name === defaultStreamName(stream.aceId);
+export function isUnnamed(stream: Pick<StreamConfig, "infohash" | "name">): boolean {
+  return stream.name === defaultStreamName(stream.infohash);
 }
 
 export class DuplicateStreamError extends Error {
@@ -87,8 +103,10 @@ export class DuplicateStreamError extends Error {
 }
 
 export interface NewStream {
+  /** A content ID or an infohash: 40 lower case hexadecimal characters. */
   aceId: string;
-  aceIdKind?: AceIdKind | null;
+  /** Whether `aceId` is known to be an infohash. Otherwise the stream waits for its infohash first. */
+  isInfohash: boolean;
   name?: string | undefined;
   /** Whether the stream starts as soon as it is added (the default), or waits to be enabled. */
   enabled?: boolean | undefined;
@@ -96,16 +114,40 @@ export interface NewStream {
 
 /** What became of a stream given to `addMany`: the stream that has its identifier, new or not. */
 export interface AddOutcome {
-  stream: StreamConfig;
+  stream: StreamConfig | PendingStream;
   added: boolean;
 }
 
 export type StreamPatch = Partial<
-  Pick<
-    StreamConfig,
-    "name" | "enabled" | "path" | "aceIdKind" | "ownEngine" | "session" | "lastFrameAt" | "transportFile"
-  >
+  Pick<StreamConfig, "name" | "enabled" | "path" | "ownEngine" | "session" | "lastFrameAt" | "transportFile">
 >;
+
+/** What an engine answered about a pending stream (see `InfohashLookup`). */
+export interface FoundStream {
+  infohash: string;
+  /** The name of its broadcast, for a stream that was given none; undefined when it has none. */
+  title: string | undefined;
+  transportFile: KeptTransportFile | null;
+}
+
+/**
+ * What became of a pending stream whose infohash was found: the stream it is now, or the other one
+ * in the list that has the infohash already (the pending one then stays as it is).
+ */
+export type Settled = { stream: StreamConfig } | { duplicateOf: StreamConfig | PendingStream };
+
+function newStream(infohash: string, from: Pick<StreamConfig, "name" | "enabled" | "createdAt">): StreamConfig {
+  return {
+    id: streamIdOf(infohash),
+    infohash,
+    ...from,
+    path: null,
+    ownEngine: null,
+    session: null,
+    lastFrameAt: null,
+    transportFile: null,
+  };
+}
 
 /**
  * Persists the list of streams in `<data>/streams.json`. The file is the source of truth, so
@@ -114,7 +156,7 @@ export type StreamPatch = Partial<
 export class StreamStore {
   private readonly path: string;
   private readonly mutex = new Mutex();
-  private streams: StreamConfig[] = [];
+  private entries: (StreamConfig | PendingStream)[] = [];
 
   constructor(dataDir: string) {
     this.path = join(dataDir, "streams.json");
@@ -122,19 +164,32 @@ export class StreamStore {
 
   async load(): Promise<void> {
     const raw = await readJsonFile(this.path);
-    this.streams = raw === undefined ? [] : fileSchema.parse(raw).streams;
+    this.entries = raw === undefined ? [] : fileSchema.parse(raw).streams;
   }
 
+  /** The streams that have their infohash, in the list's order. */
   list(): StreamConfig[] {
-    return this.streams.map((stream) => ({ ...stream }));
+    return this.entries.filter((entry) => entry.infohash !== null).map((stream) => ({ ...stream }));
   }
 
+  /** The whole list, with the streams that still wait for their infohash. */
+  listAll(): (StreamConfig | PendingStream)[] {
+    return this.entries.map((entry) => ({ ...entry }));
+  }
+
+  /** The stream with this ID, if it has its infohash. */
   get(id: string): StreamConfig | undefined {
-    const stream = this.streams.find((candidate) => candidate.id === id);
-    return stream === undefined ? undefined : { ...stream };
+    const entry = this.entries.find((candidate) => candidate.id === id);
+    return entry === undefined || entry.infohash === null ? undefined : { ...entry };
   }
 
-  async add(input: NewStream): Promise<StreamConfig> {
+  /** The stream with this ID while it waits for its infohash. */
+  getPending(id: string): PendingStream | undefined {
+    const entry = this.entries.find((candidate) => candidate.id === id);
+    return entry?.infohash === null ? { ...entry } : undefined;
+  }
+
+  async add(input: NewStream): Promise<StreamConfig | PendingStream> {
     const [outcome] = await this.addMany([input]);
     if (outcome?.added !== true) {
       throw new DuplicateStreamError(input.aceId);
@@ -145,63 +200,83 @@ export class StreamStore {
   /**
    * Adds the streams of a list that aren't in the store yet, with one write of the file: a long
    * list takes as long as one stream, and after a crash it is there whole or not at all. Says for
-   * each one, in the order given, whether it was added and which stream has its identifier.
+   * each one, in the order given, whether it was added and which stream has its identifier. Two
+   * identifiers that start alike count as one: IDs are only their first characters (see
+   * `streamIdOf`). A content ID of a stream that has its infohash looks new here; `settle` tells.
    */
   async addMany(inputs: readonly NewStream[]): Promise<AddOutcome[]> {
     return this.mutex.run(async () => {
-      const byAceId = new Map(this.streams.map((stream) => [stream.aceId, stream]));
-      const ids = new Set(this.streams.map((stream) => stream.id));
-      const next = [...this.streams];
+      const byId = new Map(this.entries.map((entry) => [entry.id, entry]));
+      const next = [...this.entries];
       const outcomes = inputs.map((input): AddOutcome => {
-        const existing = byAceId.get(input.aceId);
+        const id = streamIdOf(input.aceId);
+        const existing = byId.get(id);
         if (existing !== undefined) {
           return { stream: { ...existing }, added: false };
         }
-        let id: string;
-        do {
-          id = randomBytes(5).toString("hex");
-        } while (ids.has(id));
-        const name = input.name?.trim();
-        const stream: StreamConfig = {
-          id,
-          aceId: input.aceId,
-          aceIdKind: input.aceIdKind ?? null,
-          name: name === undefined || name.length === 0 ? defaultStreamName(input.aceId) : name,
-          enabled: input.enabled ?? true,
-          createdAt: new Date().toISOString(),
-          path: null,
-          ownEngine: null,
-          session: null,
-          lastFrameAt: null,
-          transportFile: null,
-        };
-        ids.add(id);
-        byAceId.set(stream.aceId, stream);
+        const given = input.name?.trim() ?? "";
+        const name = given === "" ? null : given;
+        const common = { enabled: input.enabled ?? true, createdAt: new Date().toISOString() };
+        const stream = input.isInfohash
+          ? newStream(input.aceId, { ...common, name: name ?? defaultStreamName(input.aceId) })
+          : { id, infohash: null, given: input.aceId, name, ...common };
+        byId.set(id, stream);
         next.push(stream);
         return { stream: { ...stream }, added: true };
       });
-      if (next.length > this.streams.length) {
+      if (next.length > this.entries.length) {
         await this.persist(next);
       }
       return outcomes;
     });
   }
 
-  async update(id: string, patch: StreamPatch): Promise<StreamConfig | undefined> {
+  /**
+   * Gives a pending stream the infohash an engine found for it, and with it its ID, its broadcast's
+   * title as its name when it has none, and its transport file. Undefined when the stream is gone.
+   */
+  async settle(id: string, found: FoundStream): Promise<Settled | undefined> {
     return this.mutex.run(async () => {
-      const index = this.streams.findIndex((stream) => stream.id === id);
-      const current = this.streams[index];
-      if (current === undefined) {
+      const index = this.entries.findIndex((entry) => entry.id === id && entry.infohash === null);
+      const pending = this.entries[index];
+      if (pending === undefined) {
         return;
       }
+      const { infohash, title, transportFile } = found;
+      const other = this.entries.find((entry) => entry !== pending && entry.id === streamIdOf(infohash));
+      if (other !== undefined) {
+        return { duplicateOf: { ...other } };
+      }
+      const { enabled, createdAt } = pending;
+      const name = pending.name ?? title ?? defaultStreamName(infohash);
+      const stream = streamSchema.parse({ ...newStream(infohash, { name, enabled, createdAt }), transportFile });
+      await this.persist(this.entries.with(index, stream));
+      return { stream: { ...stream } };
+    });
+  }
+
+  async update(id: string, patch: StreamPatch): Promise<StreamConfig | undefined> {
+    return this.replace(id, (current) => {
       // The last frame time only moves forward: whoever saves one may know less than the store does
       // (a run waiting for the one before it, say, which saves a newer one as it ends).
       const lastFrameAt =
         patch.lastFrameAt === undefined ? current.lastFrameAt : newestFrame(current.lastFrameAt, patch.lastFrameAt);
-      const updated = streamSchema.parse({ ...current, ...patch, lastFrameAt });
-      const next = [...this.streams];
-      next[index] = updated;
-      await this.persist(next);
+      return { ...current, ...patch, lastFrameAt };
+    });
+  }
+
+  async updatePending(
+    id: string,
+    patch: Partial<Pick<PendingStream, "name" | "enabled">>,
+  ): Promise<PendingStream | undefined> {
+    return this.mutex.run(async () => {
+      const index = this.entries.findIndex((entry) => entry.id === id && entry.infohash === null);
+      const current = this.entries[index];
+      if (current === undefined) {
+        return;
+      }
+      const updated = pendingSchema.parse({ ...current, ...patch });
+      await this.persist(this.entries.with(index, updated));
       return { ...updated };
     });
   }
@@ -212,24 +287,16 @@ export class StreamStore {
    * Gives the stream when it was named.
    */
   async nameIfUnnamed(id: string, name: string): Promise<StreamConfig | undefined> {
-    return this.mutex.run(async () => {
-      const index = this.streams.findIndex((stream) => stream.id === id);
-      const current = this.streams[index];
-      if (current === undefined || !isUnnamed(current) || current.name === name) {
-        return;
-      }
-      const updated = streamSchema.parse({ ...current, name });
-      const next = [...this.streams];
-      next[index] = updated;
-      await this.persist(next);
-      return { ...updated };
-    });
+    return this.replace(id, (current) =>
+      !isUnnamed(current) || current.name === name ? undefined : { ...current, name },
+    );
   }
 
+  /** Removes the stream, whether or not it has its infohash. */
   async remove(id: string): Promise<boolean> {
     return this.mutex.run(async () => {
-      const next = this.streams.filter((stream) => stream.id !== id);
-      if (next.length === this.streams.length) {
+      const next = this.entries.filter((entry) => entry.id !== id);
+      if (next.length === this.entries.length) {
         return false;
       }
       await this.persist(next);
@@ -237,8 +304,26 @@ export class StreamStore {
     });
   }
 
-  private async persist(streams: StreamConfig[]): Promise<void> {
-    await writeJsonFile(this.path, { version: 1, streams });
-    this.streams = streams;
+  /** Changes a stream that has its infohash, unless `change` gives nothing. */
+  private async replace(
+    id: string,
+    change: (current: StreamConfig) => StreamConfig | undefined,
+  ): Promise<StreamConfig | undefined> {
+    return this.mutex.run(async () => {
+      const index = this.entries.findIndex((entry) => entry.id === id);
+      const current = this.entries[index];
+      const changed = current === undefined || current.infohash === null ? undefined : change(current);
+      if (changed === undefined) {
+        return;
+      }
+      const updated = streamSchema.parse(changed);
+      await this.persist(this.entries.with(index, updated));
+      return { ...updated };
+    });
+  }
+
+  private async persist(entries: (StreamConfig | PendingStream)[]): Promise<void> {
+    await writeJsonFile(this.path, { version: 1, streams: entries });
+    this.entries = entries;
   }
 }

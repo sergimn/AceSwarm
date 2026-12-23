@@ -6,7 +6,6 @@ import type { TranscoderClient } from "./clients.ts";
 import type { EnginePaths } from "./engine-paths.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { ControllerMetrics } from "./metrics.ts";
-import { startSessionOfAnyKind } from "./playback.ts";
 import { SavedPlayback, type RunningPlayback } from "./saved-playback.ts";
 import { SessionBytes } from "./session-bytes.ts";
 import { failedOpenResult, type OpenBy, type SessionOpens } from "./session-opens.ts";
@@ -40,15 +39,13 @@ export interface StreamRecordDeps {
 interface FileStart {
   playbackUrl: string;
   engine: EngineHandle;
-  infohash: string;
-  /** The engine could not load the content by the stream's identifier just before. */
+  /** The engine could not load the content by the stream's infohash just before. */
   afterFailedLookup: boolean;
 }
 
 /**
  * A stream's config as its supervisor knows it. What the supervisor learns about the stream (the
- * path it plays on, the kind of identifier the engine accepted, the session it plays from, when
- * it last had video) is saved in the stream store.
+ * path it plays on, the session it plays from, when it last had video) is saved in the stream store.
  */
 export class StreamRecord {
   config: StreamConfig;
@@ -66,8 +63,8 @@ export class StreamRecord {
   private frameSavedAt: number | undefined;
   /** The stream's last start from its kept transport file, until video comes from it (see `openSession`). */
   private fileStart: FileStart | undefined;
-  /** The infohash of a kept file a start from which brought no video, until the stream plays again. */
-  private doubtedFile: string | undefined;
+  /** A start from the kept file brought no video, and the stream has not played again since. */
+  private fileDoubted = false;
   /**
    * How often the stream moved to another session (see `movedTo`): a start that opens from the
    * file after the stream moved meanwhile is no start of the stream's (a standby delivered first,
@@ -81,7 +78,7 @@ export class StreamRecord {
     this.savedFrameAt = config.lastFrameAt;
     this.playback = new SavedPlayback(config.id, deps, deps.logger);
     this.bytes = new SessionBytes(config.id, deps.metrics?.sessionBytes);
-    this.transportFile = new TransportFileKeeper(config.id, {
+    this.transportFile = new TransportFileKeeper(config, {
       ace: deps.ace,
       store: deps.store,
       logger: deps.logger,
@@ -89,7 +86,7 @@ export class StreamRecord {
         this.config = { ...this.config, transportFile };
       },
     });
-    this.title = new StreamTitle(config.id, {
+    this.title = new StreamTitle(config, {
       ace: deps.ace,
       store: deps.store,
       logger: deps.logger,
@@ -99,18 +96,9 @@ export class StreamRecord {
     });
   }
 
-  /**
-   * Takes the config the user changed (its name, say), keeping the newer last frame time and the
-   * kind of identifier the engine accepted. Only this record saves that kind, and the change may
-   * have read the store just before it did: an older kind back with a newer last frame time would
-   * leave the stream asking for a kind no engine took (see `openById`).
-   */
+  /** Takes the config the user changed (its name, say), keeping the newer last frame time. */
   update(config: StreamConfig): void {
-    this.config = {
-      ...config,
-      aceIdKind: this.config.aceIdKind,
-      lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt),
-    };
+    this.config = { ...config, lastFrameAt: newestFrame(config.lastFrameAt, this.config.lastFrameAt) };
   }
 
   /**
@@ -125,13 +113,17 @@ export class StreamRecord {
     source?: { engine: EngineHandle; stats: EngineStats | undefined },
   ): Promise<void> {
     if (source !== undefined) {
-      this.transportFile.saw(source.engine, source.stats?.infohash, this.keptFile());
+      const file = this.keptFile();
       this.takeStoredTitle();
-      this.title.saw(source.engine, source.stats?.infohash);
+      if (source.stats !== undefined) {
+        // The engine answers for the session, so it has the content, and can say more about it.
+        this.transportFile.saw(source.engine, file);
+        this.title.saw(source.engine);
+      }
       const fileStart = this.fileStart;
       if (fileStart !== undefined && pipeline?.source === fileStart.playbackUrl && pipeline.lastFrameAt !== null) {
         this.fileStart = undefined;
-        this.doubtedFile = undefined;
+        this.fileDoubted = false;
         this.deps.opens?.playedFromFile(fileStart.engine, fileStart.afterFailedLookup);
       }
     }
@@ -203,11 +195,10 @@ export class StreamRecord {
   /**
    * The stream's next session can open from its kept transport file, so a path whose lookup fails
    * starts it too (see `openSession`): not while a start from it has brought no video yet, nor
-   * once one brought none, until the stream plays again or keeps another file.
+   * once one brought none, until the stream plays again.
    */
   readonly opensFromFile = (): boolean => {
-    const file = this.keptFile();
-    return file !== null && this.fileStart === undefined && file.infohash !== this.doubtedFile;
+    return this.keptFile() !== null && this.fileStart === undefined && !this.fileDoubted;
   };
 
   /** Whether sessions start on a path, for any stream (see `SessionOpens.startHealth`). */
@@ -217,13 +208,12 @@ export class StreamRecord {
    * Starts an engine session. `by` says what the session is for, which the count of tries per
    * network path keeps apart.
    *
-   * A session opens by the stream's identifier, which the engine looks up. A stream with a kept
+   * A session opens by the stream's infohash, which the engine looks up. A stream with a kept
    * transport file opens from it, which needs no lookup, when the engine could not load the
    * content that way, and first where the lookup may fail (see `SessionOpens.lookupMayFail`), by
-   * its identifier then only when the engine refuses the file. A file can stop working, as when
-   * the broadcast started over under another infohash: so after a start from it that never brought
-   * video, the stream's next start goes by its identifier alone, and the file is replaced once the
-   * stream plays a new infohash. Meanwhile the stream doesn't count on the file to choose its path.
+   * its infohash then only when the engine refuses the file. An engine takes a file whose broadcast
+   * is gone too: so after a start from it that never brought video, the stream's next start goes by
+   * its infohash alone, and meanwhile the stream doesn't count on the file to choose its path.
    *
    * When the stream's own session fails, `failedToOpen` is told the path the engine had as the open
    * began (a standby that started the stream meanwhile took the engine over), and whether the engine
@@ -247,16 +237,16 @@ export class StreamRecord {
     const unplayed = by === "stream" ? this.fileStart : undefined;
     if (unplayed !== undefined) {
       this.fileStart = undefined;
-      this.doubtedFile = unplayed.infohash;
+      this.fileDoubted = true;
     }
     if (file === null || unplayed !== undefined) {
-      return this.openById(engine, by);
+      return this.openByInfohash(engine, by);
     }
     if (this.deps.opens?.lookupMayFail(engine) === true) {
-      return (await this.openFromFile(engine, { by, moves }, file, false)) ?? (await this.openById(engine, by));
+      return (await this.openFromFile(engine, { by, moves }, file, false)) ?? (await this.openByInfohash(engine, by));
     }
     try {
-      return await this.openById(engine, by);
+      return await this.openByInfohash(engine, by);
     } catch (error) {
       const loadFailed = failedOpenResult(error) === "load-failed";
       const session = loadFailed ? await this.openFromFile(engine, { by, moves }, file, true) : undefined;
@@ -269,7 +259,7 @@ export class StreamRecord {
 
   /**
    * A session from the kept transport file; undefined when the engine refused it.
-   * `afterFailedLookup` when the engine could not load the content by the stream's identifier.
+   * `afterFailedLookup` when the engine could not load the content by the stream's infohash.
    * `moves`: how often the stream had moved when the open began (see `moves`).
    */
   private async openFromFile(
@@ -278,46 +268,30 @@ export class StreamRecord {
     file: KeptTransportFile,
     afterFailedLookup: boolean,
   ): Promise<EngineSession | undefined> {
-    const { id: stream, aceId } = this.config;
+    const { id: stream, infohash } = this.config;
     const open = async (): Promise<EngineSession> =>
       this.deps.ace.startSessionFromFile(engine.baseUrl, file.data, randomUUID());
     try {
-      const session = await (this.deps.opens?.run({ stream, aceId, engine, by, via: "kept-file" }, open) ?? open());
+      const session = await (this.deps.opens?.run({ stream, infohash, engine, by, via: "kept-file" }, open) ?? open());
       if (by === "stream" && moves === this.moves) {
-        this.fileStart = { playbackUrl: session.playbackUrl, engine, infohash: file.infohash, afterFailedLookup };
+        this.fileStart = { playbackUrl: session.playbackUrl, engine, afterFailedLookup };
       }
       return session;
     } catch (error) {
       if (!(error instanceof EngineError)) {
         throw error;
       }
-      this.deps.logger.info(
-        { err: error, infohash: file.infohash },
-        "the engine did not open the stream's kept transport file",
-      );
+      this.deps.logger.info({ err: error }, "the engine did not open the stream's kept transport file");
       return undefined;
     }
   }
 
-  /**
-   * A session by the stream's identifier; remembers which kind of identifier the engine accepted.
-   * A stream that had video was started by an identifier of the kind saved, so an engine took it:
-   * it is not asked for the other kind when it can't load the content. One that never played has
-   * a kind only what was pasted says, if any, which an engine may refuse as the wrong one.
-   */
-  private async openById(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
-    const { id, aceId, aceIdKind, lastFrameAt } = this.config;
-    const open = async (): ReturnType<typeof startSessionOfAnyKind> =>
-      startSessionOfAnyKind(this.deps.ace, engine.baseUrl, aceId, aceIdKind, lastFrameAt !== null);
-    const { session, kind } = await (this.deps.opens?.run({ stream: id, aceId, engine, by }, open) ?? open());
+  private async openByInfohash(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
+    const { id: stream, infohash } = this.config;
+    const open = async (): Promise<EngineSession> => this.deps.ace.startSession(engine.baseUrl, infohash, randomUUID());
+    const session = await (this.deps.opens?.run({ stream, infohash, engine, by }, open) ?? open());
     if (by === "stream") {
-      // It plays whatever the engine found: the infohash its kept file is replaced with, if another.
-      this.doubtedFile = undefined;
-    }
-    if (this.config.aceIdKind !== kind) {
-      this.deps.logger.info({ kind }, "engine accepted the stream identifier");
-      this.config = { ...this.config, aceIdKind: kind };
-      await this.deps.store.update(this.config.id, { aceIdKind: kind });
+      this.fileDoubted = false;
     }
     return session;
   }
@@ -332,7 +306,7 @@ export class StreamRecord {
     this.bytes.playing(session, opened);
     this.moves += 1;
     this.fileStart = undefined;
-    this.doubtedFile = undefined;
+    this.fileDoubted = false;
     await this.playback.save(session);
   }
 
@@ -343,7 +317,7 @@ export class StreamRecord {
   async takeOver(engine: EngineHandle, now: number): Promise<RunningPlayback | undefined> {
     const running = await this.playback.takeOver(engine, now);
     if (running !== undefined) {
-      this.deps.opens?.tookOver({ engine, aceId: this.config.aceId });
+      this.deps.opens?.tookOver({ engine, infohash: this.config.infohash });
     }
     return running;
   }
