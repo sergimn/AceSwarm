@@ -103,8 +103,8 @@ describe("the transcoder's metrics", () => {
   }
 
   test("a stream has a frame rate only while its ffmpeg runs, so a stopped one leaves a gap", async () => {
-    await manager.start("s1", "http://e1/play", false);
-    await manager.start("s2", "http://e2/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    await manager.start("s2", { source: "http://e2/play", inFull: true }, false);
     expect((await scrape())("aceswarm_pipeline_fps", "s1")).toBeUndefined();
 
     // Both start on a buffered window, which ffmpeg reads much faster than real time.
@@ -128,7 +128,7 @@ describe("the transcoder's metrics", () => {
     expect(ended("aceswarm_pipeline_running", "s2")).toBe("1");
 
     // A new run of the first one reports its own.
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     expect((await scrape())("aceswarm_pipeline_fps", "s1")).toBeUndefined();
     await progress(2, "frame=50\nfps=25\nprogress=continue\n");
     expect((await scrape())("aceswarm_pipeline_fps", "s1")).toBe("25");
@@ -136,7 +136,7 @@ describe("the transcoder's metrics", () => {
 
   test("says how each stream's ffmpeg decodes, with one series per way and 1 for the current one", async () => {
     expect(await decodings()).toEqual({});
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     // Video mode decodes every frame, as the settings want.
     expect(await decodings()).toEqual({
       "key-frames": "0",
@@ -167,7 +167,7 @@ describe("the transcoder's metrics", () => {
 
   test("says what each stream's full output does with the video, and the codec its source carries", async () => {
     expect(await seriesOf("aceswarm_pipeline_full_mode", "mode")).toEqual({});
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     // Neither the tables nor ffmpeg told of the video yet.
     expect(await seriesOf("aceswarm_pipeline_full_mode", "mode")).toEqual({ copy: "1", transcode: "0" });
     expect(await seriesOf("aceswarm_pipeline_video_codec", "codec")).toEqual({});
@@ -185,7 +185,7 @@ describe("the transcoder's metrics", () => {
   });
 
   test("counts the layout changes ffmpeg follows, by kind and by run, from zero", async () => {
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     // Every series is there from the start, so that Prometheus sees the first change as an increase.
     const none = {
@@ -227,7 +227,7 @@ describe("the transcoder's metrics", () => {
   }
 
   test("says how long players waited for video at each layout change, from zero", async () => {
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     expect(await waits()).toEqual({ "": "0" });
     await layoutGapEnds();
@@ -238,7 +238,7 @@ describe("the transcoder's metrics", () => {
   });
 
   test("keeps what it counted of a stream's layout gaps when the stream stops and starts again", async () => {
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     await layoutGapEnds();
     expect(await waits()).toEqual({ "": "1" });
@@ -246,7 +246,7 @@ describe("the transcoder's metrics", () => {
 
     // The pipeline is made again after each stop (a restart, a disable and enable): it counts on from there.
     await manager.stop("s1");
-    await manager.start("s1", "http://e1/play", false);
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
     expect(await waits()).toEqual({ "": "1" });
     expect(await waited()).toEqual(before);
   });

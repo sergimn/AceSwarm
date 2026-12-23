@@ -44,7 +44,7 @@ const standby = (path: string, state: StandbyView["state"], reason: string | nul
 
 /** A live edge that the engine serves `behindSeconds` behind. */
 function edge(behindSeconds: number | null): StreamView["liveEdge"] {
-  return { state: "live", edgeAt: ago(10), advancedAt: ago(1), quietSince: ago(1), behindSeconds };
+  return { state: "live", staleBecause: null, edgeAt: ago(10), advancedAt: ago(1), quietSince: ago(1), behindSeconds };
 }
 
 /** What the stats window says of how far behind live the engine serves the stream, if anything. */
@@ -114,7 +114,14 @@ describe("playerStats", () => {
   });
 
   it("only uses keys the stats window has a line for", () => {
-    const live = { state: "live", edgeAt: ago(5), advancedAt: ago(1), quietSince: ago(1), behindSeconds: 4 } as const;
+    const live = {
+      state: "live",
+      staleBecause: null,
+      edgeAt: ago(5),
+      advancedAt: ago(1),
+      quietSince: ago(1),
+      behindSeconds: 4,
+    } as const;
     const { values } = playerStats(stream({ standbys: [standby("direct", "hot")], liveEdge: live }), paths, LIVE);
     expect(Object.keys(values)).toEqual(Object.keys(PLAYER_STATS));
   });

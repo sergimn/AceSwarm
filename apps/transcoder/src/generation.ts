@@ -73,6 +73,7 @@ export function statusWithoutRun(
     exitCode: null,
     error: "not started",
     liveEdge: null,
+    original: false,
     ...rest,
   };
 }

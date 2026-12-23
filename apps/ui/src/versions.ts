@@ -28,7 +28,7 @@ export interface VersionText {
 
 /** A part's build in words a user understands. */
 function say(build: BuildInfo): string {
-  return build.version === "unknown" ? "a version from before Ace Swarm showed versions" : buildLabel(build);
+  return build.version === "unknown" ? "an unknown version" : buildLabel(build);
 }
 
 function capitalize(text: string): string {
@@ -130,7 +130,7 @@ export class VersionNotice {
     try {
       this.render(await api.versions());
     } catch {
-      // A controller from before versions has no /api/versions; one that restarts answers later.
+      // A controller that restarts answers later.
     }
   }
 }

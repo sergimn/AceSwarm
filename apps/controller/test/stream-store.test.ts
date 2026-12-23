@@ -108,21 +108,7 @@ describe("StreamStore", () => {
     expect(file.streams).toHaveLength(10);
   });
 
-  it("loads files written before aceIdKind existed", async () => {
-    const directory = await tempDirectory();
-    const store = new StreamStore(directory);
-    await store.load();
-    const stream = await store.add({ aceId: ID_A });
-    const legacy = { ...stream } as Partial<typeof stream>;
-    delete legacy.aceIdKind;
-    const { writeJsonFile } = await import("../src/json-file.ts");
-    await writeJsonFile(join(directory, "streams.json"), { version: 1, streams: [legacy] });
-    const reloaded = new StreamStore(directory);
-    await reloaded.load();
-    expect(reloaded.get(stream.id)?.aceIdKind).toBeNull();
-  });
-
-  it("keeps the session a stream plays from, and loads files written before it was kept", async () => {
+  it("keeps the session a stream plays from", async () => {
     const directory = await tempDirectory();
     const store = new StreamStore(directory);
     await store.load();
@@ -137,17 +123,9 @@ describe("StreamStore", () => {
     const reloaded = new StreamStore(directory);
     await reloaded.load();
     expect(reloaded.get(stream.id)?.session).toEqual(session);
-
-    const legacy = { ...stream } as Partial<typeof stream>;
-    delete legacy.session;
-    const { writeJsonFile } = await import("../src/json-file.ts");
-    await writeJsonFile(join(directory, "streams.json"), { version: 1, streams: [legacy] });
-    const older = new StreamStore(directory);
-    await older.load();
-    expect(older.get(stream.id)?.session).toBeNull();
   });
 
-  it("keeps when a stream last had video, and loads files written before it was kept", async () => {
+  it("keeps when a stream last had video", async () => {
     const directory = await tempDirectory();
     const store = new StreamStore(directory);
     await store.load();
@@ -158,17 +136,9 @@ describe("StreamStore", () => {
     const reloaded = new StreamStore(directory);
     await reloaded.load();
     expect(reloaded.get(stream.id)).toMatchObject({ enabled: false, lastFrameAt });
-
-    const legacy = { ...stream } as Partial<typeof stream>;
-    delete legacy.lastFrameAt;
-    const { writeJsonFile } = await import("../src/json-file.ts");
-    await writeJsonFile(join(directory, "streams.json"), { version: 1, streams: [legacy] });
-    const older = new StreamStore(directory);
-    await older.load();
-    expect(older.get(stream.id)?.lastFrameAt).toBeNull();
   });
 
-  it("keeps a stream's transport file, and loads files written before it was kept", async () => {
+  it("keeps a stream's transport file", async () => {
     const directory = await tempDirectory();
     const store = new StreamStore(directory);
     await store.load();
@@ -183,14 +153,6 @@ describe("StreamStore", () => {
     const reloaded = new StreamStore(directory);
     await reloaded.load();
     expect(reloaded.get(stream.id)?.transportFile).toEqual(transportFile);
-
-    const legacy = { ...stream } as Partial<typeof stream>;
-    delete legacy.transportFile;
-    const { writeJsonFile } = await import("../src/json-file.ts");
-    await writeJsonFile(join(directory, "streams.json"), { version: 1, streams: [legacy] });
-    const older = new StreamStore(directory);
-    await older.load();
-    expect(older.get(stream.id)?.transportFile).toBeNull();
   });
 
   it("names a stream after its broadcast only while it has the name it got for having none", async () => {

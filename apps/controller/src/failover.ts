@@ -17,6 +17,8 @@ export interface FailoverHost {
   gateway: EnginePaths;
   standbys: StreamStandbys;
   transcoder: TranscoderClient;
+  /** Whether the stream runs in full (see `PipelineRequest.inFull`). */
+  inFull: () => boolean;
   ace: AcestreamClient;
   shared: SharedEngines | undefined;
   /** Saves the engine the stream plays from, for a restarted controller. */
@@ -64,7 +66,8 @@ export async function failOverTo(host: FailoverHost, failover: EngineFailover): 
   const { standby } = failover;
   let pipeline: PipelineStatus;
   try {
-    pipeline = await handOverTo(host.transcoder, host.streamId, standby.session, false, failover.handover);
+    const target = { session: standby.session, reused: false, inFull: host.inFull };
+    pipeline = await handOverTo(host.transcoder, host.streamId, target, failover.handover);
   } catch (error) {
     // The stream had no source of its own to keep: the transcoder's only one was the standby's.
     const stop = failover.start !== undefined && failover.session === undefined;

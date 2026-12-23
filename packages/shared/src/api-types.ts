@@ -249,11 +249,8 @@ export type ContainerRuntime = "docker" | "podman";
 export interface EnginesNetworkView {
   /** The runtime; null until its API answered, or when the answer names neither. */
   runtime: ContainerRuntime | null;
-  /**
-   * The engines network is internal, as ACESWARM_ENGINES_INTERNAL says; null when compose.yaml
-   * doesn't pass the controller the setting (an older one doesn't), which then isn't checked.
-   */
-  internal: boolean | null;
+  /** The engines network is internal, as ACESWARM_ENGINES_INTERNAL says. */
+  internal: boolean;
   /** What is wrong and how to fix it, in words; null while nothing is known to be wrong. */
   problem: string | null;
 }
@@ -364,10 +361,10 @@ export interface PipelineRequest {
   /**
    * Whether the stream runs in full: someone watches it, or every stream does in Hyperactive (see
    * `ActivityMode`). Only then is a broadcast in another codec than H.264 re-encoded for browsers;
-   * otherwise its full output copies it as it is, and the page's playlist waits for video. Missing
-   * means true. `PUT /pipelines/:id/in-full` changes it for a stream that has a pipeline.
+   * otherwise its full output copies it as it is, and the page's playlist waits for video.
+   * `PUT /pipelines/:id/in-full` changes it for a stream that has a pipeline.
    */
-  inFull?: boolean;
+  inFull: boolean;
 }
 
 /**
@@ -393,11 +390,8 @@ export interface LiveEdgeView {
    *   threshold; the time an edge was first seen, which `quietSince` can be, doesn't count), but
    *   the engine serves it more than the threshold behind its live edge. That is this session's
    *   start, not the broadcast: a new one usually starts close to the edge.
-   *
-   * Absent from a transcoder that doesn't tell: the controller then waits for the broadcast, as for
-   * "quiet".
    */
-  staleBecause?: "quiet" | "behind" | null;
+  staleBecause: "quiet" | "behind" | null;
   /** The broadcast's newest data the engine knows of, by the broadcaster's clock (can be off). */
   edgeAt: string | null;
   /** When that edge last moved (or was first seen), by the transcoder's clock. */
@@ -442,9 +436,9 @@ export interface PipelineStatus {
    * ffmpeg reads where they are doesn't count.
    * Only a change after a run that showed video counts here (for a run that reads on over moves:
    * video since its last one): changes over a stream that has no video move nothing, so they
-   * can't keep it from being taken for stalled. A transcoder older than this field doesn't send it.
+   * can't keep it from being taken for stalled.
    */
-  layoutChangedAt?: string | null;
+  layoutChangedAt: string | null;
   exitCode: number | null;
   error: string | null;
   /** Source waiting to take over (make-before-break handover), if any. */
@@ -458,29 +452,26 @@ export interface PipelineStatus {
   /**
    * When the transcoder last started the stream's ffmpeg again by itself, because its run went on
    * but was stuck: its full output wrote nothing while it still made video, or its memory kept
-   * growing. Null if it never did (and missing from a transcoder older than this field). Until the
-   * new run has video of its own, `lastFrameAt` is the old run's last frame, and the controller
-   * gives the new run its startup grace from this moment (see its `evaluateHealth`): a re-encode
-   * of the full stream can take it a minute.
+   * growing. Null if it never did. Until the new run has video of its own, `lastFrameAt` is the old
+   * run's last frame, and the controller gives the new run its startup grace from this moment (see
+   * its `evaluateHealth`): a re-encode of the full stream can take it a minute.
    */
-  restartedAt?: string | null;
+  restartedAt: string | null;
   /**
    * Whether the stream's ffmpeg also writes the broadcast's own video and audio tracks as they
    * are, next to the full output that re-encodes the video for browsers: players outside the page
    * get them from the stream's `original` playlist (see `StreamView.hls`). True too where the active
    * run's full output copies video browsers can't play (while the stream doesn't run in full, or
    * until a run in the other mode takes over), unless the original video is turned off
-   * (`ORIGINAL_VIDEO=false`): that copy is the original, and fills
-   * that playlist alone. False where the full output copies video
-   * browsers play (it is the original then), and missing from a transcoder older than this field.
+   * (`ORIGINAL_VIDEO=false`): that copy is the original, and fills that playlist alone. False where
+   * the full output copies video browsers play (it is the original then).
    */
-  original?: boolean;
+  original: boolean;
   /**
    * Whether the stream runs in full as far as the transcoder was told (see `PipelineRequest.inFull`):
-   * only then is a broadcast in another codec than H.264 re-encoded for browsers. Missing from a
-   * transcoder older than this field, which always re-encodes it.
+   * only then is a broadcast in another codec than H.264 re-encoded for browsers.
    */
-  inFull?: boolean;
+  inFull: boolean;
 }
 
 /** One standby session the transcoder reads to keep it pulling the stream (`PUT /standbys/:id`). */
@@ -580,14 +571,14 @@ export interface VersionsView {
   /** The commit the controller was built from; empty when unknown. */
   commit: string;
   /**
-   * Each service's version and commit (empty when unknown): `unknown` for a service from before
-   * versions, null while it hasn't answered since the controller started.
+   * Each service's version and commit (empty when unknown); null while it hasn't answered since the
+   * controller started.
    */
   services: { service: VersionedService; version: string | null; commit: string }[];
   /**
    * The engine image the controller starts engines from (ENGINE_IMAGE), by its version and commit:
-   * `unknown` for an image that doesn't say (one of the admin's own, or from before versions). Null
-   * while there is no image of that name (the controller pulls it for the next engine).
+   * `unknown` for an image that doesn't say (one of the admin's own). Null while there is no image of
+   * that name (the controller pulls it for the next engine).
    */
   engineImage: { version: string; commit: string } | null;
   /**

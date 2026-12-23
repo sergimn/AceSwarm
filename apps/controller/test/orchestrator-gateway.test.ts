@@ -57,6 +57,7 @@ async function orchestratorWithGateway(answer: PathStatus[]) {
     wireguard,
     policy: new NetworkPolicyStore(wireguard.directory),
     settingsStore: new SettingsStore(dataDir),
+    enginesNetwork: () => ({ runtime: "docker", internal: false, problem: null }),
     shared: new SharedEngines({
       engines,
       netgw,

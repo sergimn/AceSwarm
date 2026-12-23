@@ -588,6 +588,7 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
     // last new data more than two minutes ago.
     liveEdge: {
       state: "waiting",
+      staleBecause: null,
       edgeAt: ago(147_000),
       advancedAt: ago(13_000),
       quietSince: ago(127_000),
@@ -621,7 +622,14 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   // The next retry's session has no live position yet, and still says since when.
   current = {
     ...waiting,
-    liveEdge: { state: "waiting", edgeAt: null, advancedAt: null, quietSince: ago(187_000), behindSeconds: null },
+    liveEdge: {
+      state: "waiting",
+      staleBecause: null,
+      edgeAt: null,
+      advancedAt: null,
+      quietSince: ago(187_000),
+      behindSeconds: null,
+    },
   };
   expect(await quiet()).toBeGreaterThanOrEqual(187);
   expect(await seconds("aceswarm_stream_live_edge_unchanged_seconds")).toBeUndefined();
@@ -631,7 +639,7 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   current = {
     ...waiting,
     state: "playing",
-    liveEdge: { state: "live", edgeAt: live, advancedAt: live, quietSince: live, behindSeconds: 4 },
+    liveEdge: { state: "live", staleBecause: null, edgeAt: live, advancedAt: live, quietSince: live, behindSeconds: 4 },
   };
   expect(await quiet()).toBeGreaterThanOrEqual(1);
   expect(await quiet()).toBeLessThan(11);
@@ -639,7 +647,14 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   const ahead = new Date(Date.now() + 5000).toISOString();
   current = {
     ...current,
-    liveEdge: { state: "live", edgeAt: ahead, advancedAt: ahead, quietSince: ahead, behindSeconds: 4 },
+    liveEdge: {
+      state: "live",
+      staleBecause: null,
+      edgeAt: ahead,
+      advancedAt: ahead,
+      quietSince: ahead,
+      behindSeconds: 4,
+    },
   };
   expect(await quiet()).toBe(0);
 
@@ -647,7 +662,14 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   // one, and a stream without a session.
   current = {
     ...waiting,
-    liveEdge: { state: "none", edgeAt: null, advancedAt: null, quietSince: null, behindSeconds: null },
+    liveEdge: {
+      state: "none",
+      staleBecause: null,
+      edgeAt: null,
+      advancedAt: null,
+      quietSince: null,
+      behindSeconds: null,
+    },
   };
   expect(await quiet()).toBeUndefined();
   current = { ...waiting, enabled: false, state: "stopped", path: null, liveEdge: null };
@@ -710,7 +732,7 @@ test("exports how far behind live the engine serves and its session's status, wh
   const now = new Date().toISOString();
   let current: StreamView = {
     ...streamOnSharedEngine("s1"),
-    liveEdge: { state: "live", edgeAt: now, advancedAt: now, quietSince: now, behindSeconds: 7.5 },
+    liveEdge: { state: "live", staleBecause: null, edgeAt: now, advancedAt: now, quietSince: now, behindSeconds: 7.5 },
     engineStatus: "dl",
   };
   new ControllerMetrics(registry, () => ({ streams: [current], paths: [] }));

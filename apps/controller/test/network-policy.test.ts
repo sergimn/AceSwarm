@@ -59,6 +59,7 @@ async function setup() {
     wireguard,
     policy,
     settingsStore: new SettingsStore(dataDir),
+    enginesNetwork: () => ({ runtime: "docker", internal: false, problem: null }),
     shared: new SharedEngines({
       engines: {} as unknown as EngineManager,
       netgw,

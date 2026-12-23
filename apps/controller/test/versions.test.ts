@@ -169,15 +169,15 @@ describe("VersionCheck", () => {
     ]);
   });
 
-  it("keeps a service's last answer while it doesn't answer, and says unknown for one without /version", async () => {
+  it("keeps a service's last answer while it doesn't answer, or answers with an error", async () => {
     const { check, answers } = setUp([], { "http://transcoder": "1.2.0", "http://netgw": "1.2.0" });
     await check.check();
     answers["http://transcoder"] = new Error("connection refused");
-    answers["http://netgw"] = new HttpError("not found", "http://netgw/version", { status: 404 });
+    answers["http://netgw"] = new HttpError("unavailable", "http://netgw/version", { status: 503 });
     await check.check();
     expect(check.view().services.slice(1)).toEqual([
       { service: "transcoder", version: "1.2.0", commit: "" },
-      { service: "netgw", version: "unknown", commit: "" },
+      { service: "netgw", version: "1.2.0", commit: "" },
     ]);
   });
 

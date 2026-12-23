@@ -199,13 +199,13 @@ describe("stopping a stream, and starting it again", () => {
       spawner,
       openSource: fakeSources().open,
     });
-    await manager.start("stream1", "http://engine/play", false);
+    await manager.start("stream1", { source: "http://engine/play", inFull: true }, false);
     // The removal takes a while, as when it has to try again for files ffmpeg wrote as it died.
     removal.slow.add(join(hlsDir, "stream1"));
     const stopped = manager.stop("stream1");
 
     // The controller starts the stream again while the old pipeline still stops.
-    await manager.start("stream1", "http://engine/play", false);
+    await manager.start("stream1", { source: "http://engine/play", inFull: true }, false);
 
     expect(removal.order).toEqual(["ffmpeg started", "removed", "ffmpeg started"]);
     expect(await stopped).toBe(true);

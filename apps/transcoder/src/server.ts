@@ -1,5 +1,5 @@
 import { rm } from "node:fs/promises";
-import type { PipelineStatus, StandbyReaderStatus, StandbySource } from "@aceswarm/shared/api-types";
+import type { PipelineRequest, PipelineStatus, StandbyReaderStatus, StandbySource } from "@aceswarm/shared/api-types";
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Service } from "@aceswarm/shared/service";
@@ -283,11 +283,9 @@ export class PipelineManager {
     return this.pipelines.get(id);
   }
 
-  /**
-   * Starts the stream's pipeline on `source`, or hands it over there. `inFull`: whether the stream
-   * runs in full (see `PipelineRequest.inFull`), true unless said otherwise.
-   */
-  async start(id: string, source: string, handover: boolean, stat?: string, inFull = true): Promise<PipelineStatus> {
+  /** Starts the stream's pipeline on the source of `request`, or hands it over there. */
+  async start(id: string, request: PipelineRequest, handover: boolean): Promise<PipelineStatus> {
+    const { source, stat, inFull } = request;
     await this.stopping.get(id);
     let pipeline = this.pipelines.get(id);
     if (pipeline === undefined) {
@@ -373,12 +371,10 @@ export class PipelineManager {
    * standbys of a stream that starts race its own start (the controller tells which one won by
    * starting the pipeline on it).
    */
-  setStandbys(id: string, sources: readonly (string | StandbySource)[]): StandbyReaderStatus[] {
+  setStandbys(id: string, sources: readonly StandbySource[]): StandbyReaderStatus[] {
     const status = this.pipelines.get(id)?.status();
     const read = new Set([status?.source, status?.pendingSource, this.takeovers.taking(id)]);
-    const wanted = sources
-      .map((source) => (typeof source === "string" ? { source } : source))
-      .filter(({ source }) => !read.has(source));
+    const wanted = sources.filter(({ source }) => !read.has(source));
     let readers = this.standbys.get(id);
     if (readers === undefined) {
       if (wanted.length === 0) {

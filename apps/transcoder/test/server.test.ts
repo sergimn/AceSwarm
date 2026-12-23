@@ -127,7 +127,7 @@ describe("the transcoder's playlists", () => {
     // No slate here (ffmpeg could not make it, say): as for the page, no playlist before the first segment.
     expect((await get(external)).json()).toEqual({ error: "no segments yet" });
 
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     const early = await get(external);
     expect(early.statusCode).toBe(404);
@@ -202,7 +202,7 @@ describe("the transcoder's playlists", () => {
     }
 
     // The stream starts: the slate goes on until its first segment, which comes behind a discontinuity.
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     expect(listed((await get(external)).body).every((uri) => uri.startsWith("../slate/"))).toBe(true);
     expect((await get("/hls/stream1/full/index.m3u8")).json()).toEqual({ error: "no segments yet" });
@@ -216,7 +216,7 @@ describe("the transcoder's playlists", () => {
 
   test("players outside the page get the slate again when a stream's video stops coming, which is counted", async () => {
     await manager.prepareSlate(fakeSlate);
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     await writeSegments();
     const now = Date.now();
@@ -259,7 +259,7 @@ describe("the transcoder's playlists", () => {
     }
 
     // The broadcast is HEVC: the run that re-encodes it for browsers also writes it as it is.
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256, 0x24));
     expect(manager.get("stream1")?.status()).toMatchObject({ mode: "transcode", original: true });
     await writeSegments(1, 2, ["full", "preview", "original"]);
@@ -303,7 +303,7 @@ describe("the transcoder's playlists", () => {
 
   test("the second address has what the first has for a broadcast that is H.264, or with ORIGINAL_VIDEO off", async () => {
     const original = "/hls/stream1/original/index.m3u8";
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     expect(manager.get("stream1")?.status()).toMatchObject({ mode: "copy", original: false });
     await writeSegments();
@@ -322,7 +322,7 @@ describe("the transcoder's playlists", () => {
       openSource: sources.open,
     });
     try {
-      await off.start("stream1", "http://e1/play", false);
+      await off.start("stream1", { source: "http://e1/play", inFull: true }, false);
       sources.opened[0]?.layout(layoutOf(256, 0x24));
       expect(off.get("stream1")?.status()).toMatchObject({ mode: "transcode", original: false });
       expect(runs).toHaveLength(2);
@@ -335,7 +335,7 @@ describe("the transcoder's playlists", () => {
 
   test("an outage counts once at each address a player asks at", async () => {
     await manager.prepareSlate(fakeSlate);
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     opened[0]?.layout(layoutOf(256));
     await writeSegments();
     const now = Date.now();
@@ -362,7 +362,7 @@ describe("the transcoder's playlists", () => {
     const now = Date.now();
     const sequenceOf = async (stream: string, at: number) => mediaSequence(await manager.externalPlaylist(stream, at));
     expect(await sequenceOf("waiting1", now)).toBe(0);
-    await manager.start("stream1", "http://e1/play", false);
+    await manager.start("stream1", { source: "http://e1/play", inFull: true }, false);
     expect(await sequenceOf("stream1", now)).toBe(0);
     // Some 40 seconds of slate later, both lists moved on: 23 segments so far, of which the last
     // nine are listed (a discontinuity stays listed for 20 seconds, with the segment before it).
@@ -421,7 +421,7 @@ describe("the transcoder's playlists", () => {
     try {
       vi.useFakeTimers({ toFake: ["Date"] });
       await clocked.prepareSlate(fakeSlate);
-      await clocked.start("stream1", "http://e1/play", false);
+      await clocked.start("stream1", { source: "http://e1/play", inFull: true }, false);
       sources.opened[0]?.layout(layoutOf(256));
       await writeSegments(1);
       expect(await at(0)).toEqual(["../g1/full/seg_000000.ts"]);
@@ -458,7 +458,7 @@ describe("the transcoder's playlists", () => {
     };
     try {
       await clocked.prepareSlate(fakeSlate);
-      await clocked.start("stream1", "http://e1/play", false);
+      await clocked.start("stream1", { source: "http://e1/play", inFull: true }, false);
       sources.opened[0]?.layout(layoutOf(256));
       await writeSegments(1);
       expect(await at(0)).toEqual(["../g1/full/seg_000000.ts"]);
@@ -522,10 +522,10 @@ describe("the transcoder's API for whether a stream runs in full", () => {
 
   const put = async (url: string, payload: object) => service.app.inject({ method: "PUT", url, payload });
 
-  test("a pipeline runs in full unless its start says otherwise, and the flag can change at any time", async () => {
-    expect((await put("/pipelines/stream1?handover=false", { source: "http://e1/play" })).json()).toMatchObject({
-      inFull: true,
-    });
+  test("a pipeline runs in full as its start says, and the flag can change at any time", async () => {
+    expect(
+      (await put("/pipelines/stream1?handover=false", { source: "http://e1/play", inFull: true })).json(),
+    ).toMatchObject({ inFull: true });
     expect((await put("/pipelines/stream1/in-full", { inFull: false })).statusCode).toBe(204);
     expect(manager.get("stream1")?.status().inFull).toBe(false);
 
@@ -540,7 +540,8 @@ describe("the transcoder's API for whether a stream runs in full", () => {
 
   test("refuses a stream without a pipeline, and a body without the flag", async () => {
     expect((await put("/pipelines/stream1/in-full", { inFull: true })).statusCode).toBe(404);
-    await put("/pipelines/stream1?handover=false", { source: "http://e1/play" });
+    expect((await put("/pipelines/stream1?handover=false", { source: "http://e1/play" })).statusCode).toBe(400);
+    await put("/pipelines/stream1?handover=false", { source: "http://e1/play", inFull: true });
     expect((await put("/pipelines/stream1/in-full", {})).statusCode).toBe(400);
     expect((await put("/pipelines/stream1/in-full", { inFull: "yes" })).statusCode).toBe(400);
   });
