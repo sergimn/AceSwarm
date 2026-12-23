@@ -176,6 +176,8 @@ describe("the jobs that make up the mesh", () => {
       const last = job.split(/^ {6}- /m).at(-1);
       expect(last).toContain("mesh.sh leave");
       expect(last).toContain("if: always()");
+      // Tests that passed must not fail over it.
+      expect(last).toContain("continue-on-error: true");
     }
   });
 });

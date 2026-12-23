@@ -31,27 +31,33 @@ describe("mesh.sh", () => {
     mkdirSync(join(directory, "bin"));
     // Stand-ins for what needs a real runner: the tailnet, the interface and the other runners. From its
     // second look on, `tailscale status` shows the devices of later.json, if a test wrote one. With
-    // ANSWER_AFTER, nobody answers a ping before the VXLAN has that peer too.
+    // ANSWER_AFTER, nobody answers a ping before the VXLAN has that peer too. Signing in waits for tailscaled,
+    // which `prepare` starts in the background.
     const programs = {
       sudo: 'exec env "$@"',
       tailscale: `case "$1" in
         status) cat status.json; [[ ! -e later.json ]] || mv later.json status.json ;;
         ip) echo 100.64.0.7 ;;
         netcheck) echo '{"MappingVariesByDestIP": true}' ;;
-        up) echo "$*" >up.log; echo "$TAILSCALE_SAYS"; [[ -z "$TAILSCALE_SAYS" ]] ;;
+        up)
+          echo "$*" >up.log
+          timeout 10 bash -c 'until [[ -s tailscaled.args ]]; do sleep 0.02; done'
+          echo "$TAILSCALE_SAYS"
+          [[ -z "$TAILSCALE_SAYS" ]]
+          ;;
       esac`,
       ip: 'echo "$*" >>ip.log',
       bridge: 'echo "$*" >>bridge.log',
       ping: 'grep -qxF "${!#}" answering && grep -q "dst ${ANSWER_AFTER:-}" bridge.log',
       curl: `case "$*" in
-        *DELETE*) echo "\${!#}" >>deleted.log; [[ -z "\${REFUSED:-}" ]] ;;
+        *DELETE*) echo "\${!#}" >>deleted.log; [[ "\${!#}" != */"\${REFUSED:-}" ]] ;;
         */oauth/token-exchange) echo '{"access_token": "the-access-token"}' ;;
-        */tailnet/-/devices) cat api.json ;;
+        */tailnet/-/devices) [[ -z "\${NO_LIST:-}" ]] && cat api.json ;;
         *) echo '{"value": "the-token"}' ;;
       esac`,
       docker: "",
       install: "",
-      tailscaled: "",
+      tailscaled: 'echo "$*" >tailscaled.args',
       python3: "",
     };
     for (const [name, script] of Object.entries(programs)) {
@@ -67,7 +73,7 @@ describe("mesh.sh", () => {
 
   function writeDevices(file: string, devices: Record<string, unknown>[]): void {
     const peers = Object.fromEntries(devices.map((peer, index) => [`key${String(index)}`, peer]));
-    writeFileSync(join(directory, file), JSON.stringify({ Self: { ID: "own" }, Peer: peers }));
+    writeFileSync(join(directory, file), JSON.stringify({ Peer: peers }));
   }
 
   function run(args: string[], devices: Record<string, unknown>[], answering: string[], env = {}) {
@@ -190,7 +196,13 @@ describe("mesh.sh", () => {
     expect(result.status).toBe(0);
     const up = readFileSync(join(directory, "up.log"), "utf8");
     expect(up).toContain("--client-id=client?ephemeral=false&preauthorized=true --id-token=the-token");
-    expect(up).toContain("--hostname=aceswarm-e2e-77-2-source --accept-dns=false --accept-routes=false");
+    expect(up).toContain("--advertise-tags=tag:ci --hostname=aceswarm-e2e-77-2-source");
+    expect(up).toContain("--accept-dns=false --accept-routes=false");
+    expect(result.output).toContain("::add-mask::the-token\n");
+    // By this name, `leave` finds the device.
+    expect(readFileSync(join(directory, "name"), "utf8")).toBe("aceswarm-e2e-77-2-source\n");
+    // With `--state=mem:`, the device would be ephemeral all the same.
+    expect(readFileSync(join(directory, "tailscaled.args"), "utf8")).toBe("\n");
     expect(result.output).toContain("joined the tailnet as source (its NAT picks a port per destination: true)");
     const interfaceLog = readFileSync(join(directory, "ip.log"), "utf8");
     expect(interfaceLog).toMatch(/^link add e2e-mesh address 02:00:c0:00:02:02 type vxlan .* nolearning$/m);
@@ -209,12 +221,14 @@ describe("mesh.sh", () => {
   describe("leave", () => {
     beforeEach(() => {
       const devices = [
-        { nodeId: "own", hostname: "aceswarm-e2e-77-2-wg", created: hoursAgo(1) },
-        { nodeId: "running", hostname: "aceswarm-e2e-78-1-wg", created: hoursAgo(1.5) },
         { nodeId: "crashed", hostname: "aceswarm-e2e-70-1-wg", created: hoursAgo(3) },
+        { nodeId: "running", hostname: "aceswarm-e2e-78-1-wg", created: hoursAgo(1.5) },
+        { nodeId: "nameless", hostname: "", created: hoursAgo(1000) },
+        { nodeId: "own", hostname: "aceswarm-e2e-77-2-wg", created: hoursAgo(1) },
         { nodeId: "laptop", hostname: "laptop", created: hoursAgo(1000) },
       ];
       writeFileSync(join(directory, "api.json"), JSON.stringify({ devices }));
+      writeFileSync(join(directory, "name"), "aceswarm-e2e-77-2-wg\n");
     });
 
     it("removes this runner and those of runs that must be over, and nothing else", () => {
@@ -222,16 +236,43 @@ describe("mesh.sh", () => {
       expect(result.status).toBe(0);
       expect(deleted()).toEqual(["own", "crashed"]);
       expect(result.output).toContain("left the tailnet");
+      expect(result.output).toContain("::add-mask::the-token\n::add-mask::the-access-token\n");
       // The tokens are only there for GitHub to mask them.
       expect(result.output.replaceAll(/^::add-mask::.*$/gm, "")).not.toMatch(/token|laptop|crashed/);
     });
 
-    it("warns when it can't remove this runner", () => {
-      const result = run(["leave"], [], [], { ...IDENTITY, REFUSED: "yes" });
+    it("does the same for the others if this runner never joined", () => {
+      rmSync(join(directory, "name"));
+      const result = run(["leave"], [], [], IDENTITY);
+      expect(result.status).toBe(0);
+      expect(deleted()).toEqual(["crashed"]);
+      expect(result.output).toContain("this runner was not in the tailnet");
+    });
+
+    it("doesn't mind when another job removed an old one first", () => {
+      const result = run(["leave"], [], [], { ...IDENTITY, REFUSED: "crashed" });
+      expect(result.status).toBe(0);
+      expect(result.output).toContain("left the tailnet");
+      expect(result.output).not.toContain("::warning");
+    });
+
+    it.each([
+      ["remove this runner", { REFUSED: "own" }],
+      ["read which devices there are", { NO_LIST: "yes" }],
+    ])("warns when it can't %s", (_, env) => {
+      const result = run(["leave"], [], [], { ...IDENTITY, ...env });
       expect(result.status).toBe(1);
-      expect(deleted()).toEqual(["own"]);
+      expect(result.output).not.toContain("left the tailnet");
       expect(result.output).toContain("::warning title=Still in the tailnet::");
     });
+  });
+
+  it("explains itself in full when it gets no command", () => {
+    const result = run([], [], []);
+    expect(result.status).toBe(2);
+    expect(result.output).toMatch(
+      /^# Joins the GitHub-hosted runners.*\bprints an address or a name of the tailnet\.\n$/s,
+    );
   });
 
   it("says why it can't join the tailnet without an identity", () => {

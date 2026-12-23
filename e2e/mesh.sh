@@ -27,10 +27,9 @@
 # on rootless Podman) and stack-arm64 (the same on Docker on an arm64 runner). The stacks share the
 # other two.
 #
-# `prepare` and `leave` need sudo, jq, TS_CLIENT_ID and TS_AUDIENCE (the tailnet's federated identity for
-# this repository, which may add and remove devices) and a job with `id-token: write`; `prepare` also needs
-# docker. This repository's logs are public, so nothing here
-# prints an address or a name of the tailnet.
+# `prepare` and `leave` need jq, TS_CLIENT_ID and TS_AUDIENCE (the tailnet's federated identity for this
+# repository, which may add and remove devices) and a job with `id-token: write`. `prepare` also needs sudo
+# and docker. This repository's logs are public, so nothing here prints an address or a name of the tailnet.
 set -euo pipefail
 
 MESH_DIR="${MESH_DIR:-${RUNNER_TEMP:-/tmp}/mesh}"
@@ -115,7 +114,7 @@ has_identity() {
 
 # Prints the identity token that GitHub gives this job.
 identity_token() {
-  curl -sSf -m 20 --retry 2 -G --data-urlencode "audience=$TS_AUDIENCE" \
+  curl -sSf -m 20 --retry 2 --retry-max-time 30 -G --data-urlencode "audience=$TS_AUDIENCE" \
     -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er .value
 }
 
@@ -136,6 +135,7 @@ prepare() {
   ip="$(mesh_ip "$role")"
   has_identity
   mkdir -p "$MESH_DIR/share"
+  node_name "$role" >"$MESH_DIR/name"
   retry install_tailscale
   # Under sudo: `sudo -E` keeps no environment on Ubuntu 26.04. Its log names the tailnet, so it stays here.
   # It keeps its state on disk, because with `--state=mem:` the device would be an ephemeral one.
@@ -246,27 +246,33 @@ leave() {
 }
 
 remove_devices() {
-  local api=https://api.tailscale.com/api/v2 own token devices device
-  own="$(sudo tailscale status --json 2>/dev/null | jq -r '.Self.ID // empty')" || own=""
+  local api=https://api.tailscale.com/api/v2 name="" token devices id own failed=0
+  # By name, so that it also works when tailscaled is gone, or registered this runner and then failed.
+  [[ ! -e "$MESH_DIR/name" ]] || name="$(<"$MESH_DIR/name")"
   token="$(identity_token)" || return 1
   echo "::add-mask::$token"
-  token="$(curl -sSf -m 20 --retry 2 --data-urlencode "client_id=$TS_CLIENT_ID" --data-urlencode "jwt=$token" \
-    "$api/oauth/token-exchange" | jq -er .access_token)" || return 1
+  token="$(curl -sSf -m 20 --retry 2 --retry-max-time 30 --data-urlencode "client_id=$TS_CLIENT_ID" \
+    --data-urlencode "jwt=$token" "$api/oauth/token-exchange" | jq -er .access_token)" || return 1
   echo "::add-mask::$token"
-  if [[ -n "$own" ]]; then
-    curl -sSf -m 20 --retry 2 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$own" || return 1
-    log "left the tailnet"
-  else
-    log "this runner was not in the tailnet"
-  fi
-  devices="$(curl -sSf -m 20 --retry 2 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
-    jq -r --arg before "$(date -u -d '-2 hours' +%FT%TZ)" \
-      '.devices[] | select((.hostname | startswith("aceswarm-e2e-")) and .created < $before) | .nodeId')" || return 0
-  for device in $devices; do
-    log "removing a runner that an earlier run left in the tailnet"
-    # Another job may have been faster.
-    curl -sf -m 20 -o /dev/null -X DELETE -H "Authorization: Bearer $token" "$api/device/$device" || true
-  done
+  devices="$(curl -sSf -m 20 --retry 2 --retry-max-time 30 -H "Authorization: Bearer $token" "$api/tailnet/-/devices" |
+    jq -r --arg name "$name" --arg before "$(date -u -d '-2 hours' +%FT%TZ)" '
+      [.devices[] | {id: .nodeId, host: (.hostname // ""), created} | .own = (.host != "" and .host == $name)
+        | select(.own or ((.host | startswith("aceswarm-e2e-")) and .created < $before))]
+      | sort_by(.own | not)[] | "\(.id) \(.own)"')" || return 1
+  [[ "$devices" == *" true"* ]] || log "this runner was not in the tailnet"
+  while read -r id own; do
+    [[ -n "$id" ]] || continue
+    if ! curl -sSf -m 20 --retry 2 --retry-max-time 30 -o /dev/null -X DELETE -H "Authorization: Bearer $token" \
+      "$api/device/$id"; then
+      # Another job may have been faster with an old one.
+      [[ "$own" == false ]] || failed=1
+    elif [[ "$own" == true ]]; then
+      log "left the tailnet"
+    else
+      log "removed a runner that an earlier run left in the tailnet"
+    fi
+  done <<<"$devices"
+  return "$failed"
 }
 
 share() {
@@ -372,7 +378,7 @@ case "${1:-}" in
   wait-all) wait_all "${@:2}" ;;
   wait-fetched) wait_fetched "${@:2}" ;;
   *)
-    sed -n '2,32p' "$0" >&2
+    sed -n '2,/^set /{/^#/p}' "$0" >&2
     exit 2
     ;;
 esac
