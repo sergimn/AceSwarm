@@ -40,6 +40,9 @@ These numbers come from runs with VLC 3.0.20, mpv 0.37 and ffmpeg 6.1. The unit 
 - The slate also shows during short pauses that a player would have played through from its buffer. A source that delivers its video in lots more than 5 seconds apart gets the slate between them.
 - A stream that makes up for a pause slowly (below about 1.4 times real time) skips a segment every so often while it does.
 - VLC stands still for a moment when the slate takes over.
+- The playlist can only tell how far a stream is behind from the video that came. So the count can end while the stream still makes up for a pause: 2 of 20,000 simulated streams were then further ahead than those 4 seconds, by 0.1 and 0.2 seconds.
+- A segment that came in its own time can be left out all the same: right behind the slate, and in the half minute after the stream delivered faster than in real time. Apart from that, 8 of 20,000 simulated streams lost one, such as a stream that came back late and stayed so.
+- On a broadcast with long segments, the slate's short ones make the playlist break two rules of RFC 8216 (section 6.2.2) for a while: it lasts less than three times its target duration, and the target duration changes.
 
 `aceswarm_pipeline_slates_total` counts how often the slate took the place of a stream's video while a player asked.
 

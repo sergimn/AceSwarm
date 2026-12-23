@@ -52,7 +52,7 @@ const SLATE_SEGMENTS_AHEAD = 2;
  * discontinuity that came and left the list meanwhile it never sees, and the video behind it ends
  * its playing. This covers a player that plays this far behind the newest segment: VLC 3.0.20
  * asked for the second segment behind a discontinuity up to 16 seconds after the first, as long
- * as it had to play, and up to 19 seconds after the playlist listed it (see the notes' limits).
+ * as it had to play, and up to 19 seconds after the playlist listed it.
  * The segments whose files ffmpeg deleted go sooner (see `gone`), as a run that writes faster than
  * in real time deletes them sooner, but the discontinuity stays, with the segments behind it.
  */
@@ -106,11 +106,11 @@ const RUNS_REMEMBERED = 8;
  * behind (see `ExternalPlaylist.behind`): from then on the playlist is never more than that ahead
  * of the time that passed (see `Count.owed`), and what it listed although it didn't fit (see
  * `Count.overdraft`), whatever the stream delivers, as far as the count can tell how far it is
- * behind (see the notes' limits). One that makes up for its pause slowly
- * delivers more than the time that passed for minutes, and may pause again meanwhile, more than
- * once. One that never makes up for it (it came back late and stays so) is counted on, through the
- * slates that follow too, which costs it next to nothing: in its own time it fits (see the notes'
- * limits).
+ * behind. One that makes up for its pause slowly delivers more than the time that passed for
+ * minutes, and may pause again meanwhile, more than once. One that never makes up for it (it came
+ * back late and stays so) is counted on, through the slates that follow too, which costs it next to
+ * nothing: in its own time it fits. For what goes wrong with both now and then, see "Limits of the
+ * slate" in docs/architecture/external-players.md.
  */
 const SETTLED_MS = 30_000;
 

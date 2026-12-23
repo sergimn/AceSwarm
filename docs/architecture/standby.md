@@ -4,7 +4,7 @@ Every stream that [runs in full](engines.md#modes) keeps a standby on each other
 
 ## Keeping it hot
 
-An engine only downloads a stream that someone reads. Asking for a session's stats keeps the session alive, but its live position then stands still while its stats still say `dl`: such a standby looks alive and goes cold. So the transcoder reads every standby (`PUT /standbys/<stream>`, sent on every check). A standby is **hot** while its last data is at most 10 seconds old and its live edge moves.
+An engine only downloads a stream that someone reads. Asking for a session's stats keeps the session alive (an engine ends one 15 to 25 seconds after the last request of any kind), but its live position then stands still while its stats still say `dl`: such a standby looks alive and goes cold. So the transcoder reads every standby (`PUT /standbys/<stream>`, sent on every check). A standby is **hot** while its last data is at most 10 seconds old and its live edge moves.
 
 Only video counts as data, because an engine can send bytes that aren't video:
 

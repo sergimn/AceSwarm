@@ -1,6 +1,6 @@
 # Metrics and logs
 
-Every service exposes `/metrics`, and each metric's help text says what it counts. This page has what the help texts and panels can't say: why something is measured the way it is, and what it leaves out. [Monitoring](../monitoring.md) explains the dashboards and how to run them.
+The controller, the transcoder and the gateway expose `/metrics`, and each metric's help text says what it counts. This page has what the help texts and panels can't say: why something is measured the way it is, and what it leaves out. [Monitoring](../monitoring.md) explains the dashboards and how to run them.
 
 ## Conventions
 
@@ -48,7 +48,7 @@ A page that was loaded before an update keeps its own code. It remembers the con
 Alloy reads the containers of this stack only, through a socket proxy of its own that allows no changes, and ships their logs to Loki with labels for the service, role, stream and level.
 
 - **Levels.** The services log JSON with a level. The engine leaves the level out of its format, so `engine/sitecustomize.py`, which Python loads before the engine's code, adds it. Alloy joins the lines of a traceback into one entry.
-- **How much engines log.** `ENGINE_LOG_LEVEL` is `debug` by default, so that what an engine was doing when a stream failed is in its log already. That is about 3 MB an hour on x86_64 and 19 MB on arm64, without measurable CPU. The arm64 engine logs at debug unless it is told otherwise, so `info` is passed on explicitly.
+- **How much engines log.** `ENGINE_LOG_LEVEL` is `debug` by default, so that what an engine was doing when a stream failed is in its log already. That is about 3 MB an hour on x86_64 and 19 MB on arm64, without measurable CPU. The arm64 engine logs at debug unless it is told otherwise, so `info` is passed on explicitly. `debug` passes `--log-debug 1`, because the 355 that the arm64 engine's own configuration has doubles the log and prints every request header.
 - **Retention.** Loki keeps the engines' debug lines for `LOKI_ENGINE_DEBUG_RETENTION` (72h) and everything else for `LOKI_RETENTION` (720h).
 
 ## Per-stream dashboard

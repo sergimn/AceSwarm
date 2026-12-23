@@ -33,11 +33,11 @@ A stream that doesn't run in full plays from its network path's engine, `<stack>
 - **Recovery** never restarts the engine, since that would interrupt every other stream on it. The shared engines replace it when:
   - the failing stream is being watched,
   - more than `SHARED_ENGINE_MAX_FAILURES` (2) of its streams failed within `SHARED_ENGINE_FAILURE_WINDOW_SECONDS` (60),
-  - every stream on it is failing,
+  - a stream reached the [ladder's](streams.md#recovery-ladder) step that restarts the engine, and every other stream on it failed within that time too (so also for a stream alone on its engine),
   - it is gone or doesn't answer, or
   - someone pressed **Restart** on one of its streams.
 
-  Only streams that had played from the engine count, since a broadcast that is down fails on any engine. Apart from **Restart**, a path's engine is replaced at most once per window.
+  For the first two, only streams that had played from the engine count, since a broadcast that is down fails on any engine. For the first three, a path's engine is replaced at most once within that time, and not while the path is down or can't start streams, or while the failing stream waits for its broadcast.
 
 - **Replacing** is make-before-break too. New sessions go to the new engine once it answers, each stream moves on its next check, and the old engine goes with its last stream, or after twice `HANDOVER_TIMEOUT_SECONDS` plus a minute.
 - **One session per content.** An engine ends every session of a content when one of them is stopped. So a move that ends on the engine the stream already plays from opens nothing and keeps the session it has. One limit stays: a stream that left a shared engine while its session there still opened stops that session once it has opened, which would end a new one it opened there in between.
@@ -58,7 +58,7 @@ The entrypoint runs as root only to set the default route through the gateway (`
 
 The arm64 engine is an Android build, and its Linux wrapper lacks things it needs. `engine/arm64-shim.py` runs the engine and fills them in:
 
-- **Host names in socket calls.** Android's C library looks names up through a system service that isn't there. The base image replaces Python's own lookups, but a call such as `sock.connect((name, port))` looks the name up in C and failed for every name. The engine's check whether it is online and its announces to UDP trackers are such calls. The shim looks the name up through the wrapper's resolver and makes the call again. It covers `connect`, `connect_ex` and `sendto`.
+- **Host names in socket calls.** Android's C library looks names up through a system service that isn't there. The base image replaces Python's own lookups, but a call such as `sock.connect((name, port))` looks the name up in C and failed for every name. The engine's check whether it is online and its announces to UDP trackers are such calls. The shim looks the name up through the wrapper's resolver and makes the call again. It covers `connect`, `connect_ex` and `sendto`. One more thing works with it: like the x86_64 engine, the arm64 one then reports the state of Acestream's servers to Acestream's analytics.
 - **The free space of the cache folder**, which the wrapper doesn't answer.
 - **The type of the stream cache.** The engine picks it from the machine's memory and ignores `--live-cache-type disk` on a machine with as much as a Raspberry Pi. While the options ask for disk, the shim makes `/proc/meminfo` show it 512 MB.
 
@@ -66,7 +66,7 @@ The arm64 engine is an Android build, and its Linux wrapper lacks things it need
 
 By default engines keep their cache in memory, capped by `ENGINE_MEMORY_CACHE_MB`, and have a memory limit, `ENGINE_MEMORY_MB`. Without the cap an engine grows for over an hour, to about 1.7 GB. With it, an engine levels off at about the cap plus 150 MB. The controller refuses a limit that leaves less than 256 MB besides the cap, or under which a full cache would set off the 85% memory alert.
 
-Engines don't report how full their memory cache is, so the controller estimates it: the engine's memory above its lowest reading once it has run for 20 seconds, at most the cap.
+Engines don't report how full their memory cache is, so the controller estimates it: the engine's memory above its idle memory, at most the cap. The idle memory is its lowest reading once it has run for 20 seconds, or 145 MiB if that is lower, as for an engine that already had a full cache when the controller restarted.
 
 ### Cache on disk
 

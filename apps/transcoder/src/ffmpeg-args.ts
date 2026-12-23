@@ -127,7 +127,8 @@ function hlsOutput(plan: FfmpegPlan, output: "full" | "preview" | "original"): s
  * frame, and then ffmpeg 9's scheduler can deadlock for good (every thread waits, nothing is read
  * or written, ffmpeg never exits). `select` never repeats a frame, and the frame rate on the output
  * (see `previewFrameRate`) repeats it after the graph. The details are in
- * docs/architecture/transcoder.md ("ffmpeg and gaps in the video's timestamps"), and `test/ffmpeg-gaps.test.ts` runs the real ffmpeg.
+ * docs/architecture/transcoder.md ("ffmpeg and gaps in the video's timestamps"), and
+ * `test/ffmpeg-gaps.test.ts` runs the real ffmpeg.
  */
 function previewFilter(plan: FfmpegPlan): string {
   const scale = `scale=-2:${String(plan.previewHeight)}`;

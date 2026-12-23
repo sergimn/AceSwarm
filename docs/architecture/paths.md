@@ -6,7 +6,7 @@ A path is a way out for an engine's traffic: the direct connection, or one WireG
 
 - **`sticky-best`** (the default) combines the gateway's probe score with the stream's own history on each path. A stream only moves when recovery asks for it, and then to the best other path that is up, even one whose probes score lower: a path can answer pings and still fail a stream, for example when the connection blocks the stream's peers. After such a move it stays for at least `PATH_MIN_DWELL_SECONDS`, unless its path goes down or can't start streams. A failover to a [standby](standby.md) and a move to the [favourite path](#favourite-path) don't wait for that.
 - **`round-robin`** spreads new streams over the paths that are up.
-- **A start that fails on a path** sends the stream's next start to its other paths first, so it tries each in turn. Once every path failed within 10 minutes, the stream stays where it is: the broadcast is probably off, and moving would only replace its standbys.
+- **A start that fails on a path** sends the stream's next start to its other paths first, so it tries each in turn. Once every path failed within 10 minutes, the stream stays where it is: the broadcast is probably off, and moving would only replace its standbys. After those 10 minutes it tries its paths again.
 
 A stream whose paths are all down waits with a message instead of starting an engine.
 
@@ -30,17 +30,17 @@ A new engine that doesn't deliver in time may be about to: it may have found som
 
 A path can answer its probes and carry peers while the engines' content lookup is blocked on it: streams that play there play on, and no new session opens. The probes can't tell, so the controller counts every try to open a session on each path (`PathStartHealth`).
 
-| State        | Meaning                                                                                        |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `ok`         | nothing counts against the path                                                                |
-| `suspect`    | one stream's content did not load there, and loads on another path                             |
-| `failing`    | a second stream, or a canary engine, could not load its content there either                   |
-| `known-only` | as `failing`, but streams with a kept [transport file](streams.md#transport-files) start there |
+| State        | Meaning                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------ |
+| `ok`         | nothing counts against the path                                                                        |
+| `suspect`    | one stream's content did not load there, and loads on another path                                     |
+| `failing`    | a second stream, or a canary engine, could not load its content there either                           |
+| `known-only` | as `failing`, but a stream has played there from its kept [transport file](streams.md#transport-files) |
 
 - **What counts against a path** is only an engine's answer that it could not load the content, and only when the same stream loads on another path within 2 minutes. A stream whose source is gone fails everywhere, and that is not the path's doing.
-- **What clears it** is a session that opens there with a content the engine had not loaded before. An engine that already loaded a content opens it again without the lookup, so that says nothing.
+- **What clears it** is a session that opens there by the infohash, on an engine that had not loaded the content before, or the path going down. An engine that already loaded a content opens it again without the lookup, and a session from a kept transport file needs none, so neither says anything about the path.
 - **The canary.** Nothing else may try a failing path, so after `PATH_CANARY_DELAY_SECONDS` (60) the controller checks it with an engine of its own (`PathCanary`), which opens a session of a stream that plays on another path right now. It checks again after waits that double up to `PATH_CANARY_MAX_WAIT_SECONDS` (600). There is one canary at a time for the whole stack. `PATH_CANARY_DELAY_SECONDS=0` turns it off.
-- **What a `failing` path is spared.** Starts, moves, the favourite path and standbys leave it out while another usable path is up, and while the canary checks it. Without a canary, a failing path is chosen like any other, since nothing would find out that it works again. Streams that play there play on, and one that stalls there switches paths without waiting for `PATH_MIN_DWELL_SECONDS`.
+- **What a `failing` or `known-only` path is spared.** Starts, moves, the favourite path and standbys leave it out while another usable path is up, and while the canary checks it. A stream that can open from its kept transport file needs no lookup, so it uses the path like any other. Without a canary, every stream does, since nothing would find out that the path works again. Streams that play there play on, and one that stalls there switches paths without waiting for `PATH_MIN_DWELL_SECONDS`.
 
 The count is kept in memory, so a controller restart starts it over. The **Network** dialog shows each path's state, and since when.
 
