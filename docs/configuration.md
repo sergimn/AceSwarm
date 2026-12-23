@@ -16,6 +16,20 @@ All settings live in `.env`. [`.env.example`](../.env.example) explains each one
 | `ACESWARM_ENGINES_INTERNAL` | `false`                | Set to `true` on Podman. The UI says when it doesn't suit Docker or Podman.                                      |
 | `HLS_TMPFS_SIZE`            | `1g`                   | Memory for the video the transcoder serves: about 45 MB per 8 Mbit/s stream.                                     |
 
+## Versions and builds
+
+- **A release:** every release has a tag, `vX.Y.Z`, and images for x86_64 and arm64 with its version. A checkout of the tag runs that release's images. Leave `ACESWARM_VERSION` unset in `.env`: the parts of Ace Swarm (the controller with the UI, the transcoder, the network gateway and the engine) only work with parts of the same version.
+- **The newest build of `main`:** stay on `main` instead of checking out a tag, and set `ACESWARM_VERSION=edge` in `.env`. It is ahead of the releases.
+- **Your own build:** run `docker compose --profile build build` in place of the two `pull` commands of the [Quick start](../README.md#quick-start).
+
+`docker compose --profile build pull engine` pulls the engine's image. The controller only pulls it by itself when it has no image of that name, so without this command one that is there already, such as a locally built engine or an older `edge` one, would stay.
+
+After an update, a running engine goes on with its image until the controller replaces it with a new one. When the old engines must not run on, the release's notes tell you to run `docker compose down` first.
+
+The bottom of Ace Swarm's page shows the version it runs, and the top warns when its parts run different versions, as after an update of only some of them.
+
+Versions follow [semantic versioning](https://semver.org): a new major version can need you to change your settings, a minor version adds features, and a patch only fixes. [RELEASING.md](../RELEASING.md) says how releases are made.
+
 ## Raspberry Pi 5
 
 - The arm64 engine is the Android build of Acestream. It needs a kernel with 4 KB memory pages. Add `kernel=kernel8.img` to `/boot/firmware/config.txt` and reboot. `getconf PAGESIZE` should then print `4096`.
