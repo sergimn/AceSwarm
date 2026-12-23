@@ -168,6 +168,21 @@ describe("Router.reapply", () => {
     expect([...firewall.allowed]).toEqual(["172.31.250.10>eth1"]);
     expect(runner.calls.filter((call) => call.startsWith("conntrack -D"))).toEqual(["conntrack -D -s 172.31.250.11"]);
   });
+
+  it("still cuts the other engines off when one of them fails", async () => {
+    const { router, firewall } = setup();
+    await router.assign("172.31.250.10", "wg:a");
+    await router.assign("172.31.250.11", "direct");
+    const allow = firewall.allow.bind(firewall);
+    firewall.allow = (ip, iface) =>
+      ip === "172.31.250.10" ? Promise.reject(new Error("iptables is busy")) : allow(ip, iface);
+    router.setDirectAllowed(false);
+
+    await expect(router.reapply()).rejects.toThrow("iptables is busy");
+
+    expect(router.pathOf("172.31.250.11")).toBeUndefined();
+    expect([...firewall.allowed]).toEqual([]);
+  });
 });
 
 describe("Router.sync", () => {
