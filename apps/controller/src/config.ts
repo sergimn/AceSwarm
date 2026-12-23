@@ -3,6 +3,20 @@ import { buildInfo, isReleaseVersion } from "@aceswarm/shared/version";
 import { z } from "zod";
 import { parseInternal } from "./engines-network.ts";
 
+// What the stack fixes: compose.yaml, the images and the other services rely on these.
+export const PORT = 8080;
+export const DATA_DIR = "/data";
+export const UI_DIR = new URL("../public", import.meta.url).pathname;
+export const ENGINE_HTTP_PORT = 6878;
+/** Names that exist only on the backend network, so these calls never cross the engines network. */
+export const TRANSCODER_URL = "http://transcoder-api:8081";
+export const NETGW_URL = "http://netgw-api:8082";
+
+/** How often engine memory is sampled for the metrics. */
+export const ENGINE_STATS_SECONDS = 15;
+/** How long a new engine's API may take to answer. */
+export const ENGINE_READY_TIMEOUT_SECONDS = 90;
+
 /**
  * The engine image of the controller's own version, which compose.yaml also names: a release's
  * engine, or main's newest (`edge`) for any other build.
@@ -79,9 +93,6 @@ export type EngineLogLevel = (typeof ENGINE_LOG_LEVELS)[number];
 
 const schema = z
   .object({
-    PORT: envInt(8080),
-    DATA_DIR: z.string().default("/data"),
-    UI_DIR: z.string().default(new URL("../public", import.meta.url).pathname),
     DOCKER_HOST: dockerHost,
     STACK_NAME: stackName,
     // Unset, the engine of the controller's own version: see loadConfig.
@@ -100,7 +111,6 @@ const schema = z
      * address is outside the range, because published ports can arrive through it.
      */
     ENGINE_IP_RANGE: z.cidrv4().default("172.31.250.128/25"),
-    ENGINE_HTTP_PORT: envInt(6878),
     /** Memory limit of each engine container; 0 sets none. */
     ENGINE_MEMORY_MB: envInt(512),
     /**
@@ -127,8 +137,6 @@ const schema = z
      * place (the engine's `--disk-cache-limit`). The engine gives every stream it plays at least 50 MB.
      */
     ENGINE_DISK_CACHE_MB: z.coerce.number().int().min(MIN_ENGINE_DISK_CACHE_MB).max(1_048_576).default(256),
-    /** How often engine memory is sampled for the metrics. */
-    ENGINE_STATS_SECONDS: envInt(15),
     /**
      * How much each engine logs: `debug` (all it has to say), `info` (the x86_64 engine's own
      * default) or `error`. Every line says its level (engine/sitecustomize.py). Engines started after
@@ -138,25 +146,25 @@ const schema = z
     ENGINE_EXTRA_FLAGS: z.string().default(""),
     /** DNS servers for engines, reached through the gateway like the rest of their traffic. */
     ENGINE_DNS: z.string().default("1.1.1.1,9.9.9.9"),
-    ENGINE_READY_TIMEOUT_SECONDS: envInt(90),
-    /** Names that exist only on the backend network, so these calls never cross the engines network. */
-    TRANSCODER_URL: z.string().default("http://transcoder-api:8081"),
-    NETGW_URL: z.string().default("http://netgw-api:8082"),
     PATH_STRATEGY: z.enum(["sticky-best", "round-robin"]).default("sticky-best"),
     /** After a path switch, wait this long before another switch unless the path goes down. */
     PATH_MIN_DWELL_SECONDS: envInt(300),
+    /** How often each stream's supervisor looks at it. Only the E2E stack sets it, to test faster. */
     TICK_MS: envInt(2000),
     STALL_SECONDS: envInt(20),
     STARTUP_GRACE_SECONDS: envInt(90),
+    /**
+     * The first wait of a stream that keeps failing, which doubles up to RECOVERY_MAX_DELAY_SECONDS.
+     * Only the E2E stack sets it, to test faster.
+     */
     RECOVERY_BASE_DELAY_SECONDS: envInt(5),
-    RECOVERY_MAX_DELAY_SECONDS: envInt(300),
+    RECOVERY_MAX_DELAY_SECONDS: z.coerce.number().int().min(1).default(300),
     /**
      * While a stream's broadcast sends nothing new (the transcoder found its live edge stale, see
      * STALE_SOURCE_SECONDS there), the first wait before the next new engine. It doubles
      * up to RECOVERY_MAX_DELAY_SECONDS, and the stream keeps trying until the broadcast is back.
      */
     STALE_SOURCE_RETRY_SECONDS: z.coerce.number().int().min(1).default(30),
-    HANDOVER_TIMEOUT_SECONDS: envInt(120),
     /**
      * How many streams at once may keep the new engine of a failed move, to try again on it rather
      * than on a new one that starts from no peers. Each is an engine more; 0 turns this off.
@@ -211,11 +219,8 @@ const schema = z
     LOW_CPU_PREVIEWS: envBool(false),
     /** Settings in the UI may turn Hyperactive mode on; the controller refuses it otherwise. */
     ALLOW_HYPERACTIVE_MODE: envBool(true),
-    /**
-     * Minutes after Hyperactive mode was last asked for that it goes back to Normal; 0 never does.
-     * HYPERACTIVE_TIMEOUT is read too, when this one is not set (see `loadConfig`).
-     */
-    HIPERACTIVE_TIMEOUT: minutes(10),
+    /** Minutes after Hyperactive mode was last asked for that it goes back to Normal; 0 never does. */
+    HYPERACTIVE_TIMEOUT: minutes(10),
     /** Minutes with nobody watching any stream after which Normal mode falls asleep; 0 never does. */
     NORMAL_TIMEOUT: minutes(20),
   })
@@ -259,26 +264,8 @@ const schema = z
 
 export type Config = z.infer<typeof schema>;
 
-/** The timeouts' variables that compose passes empty when `.env` doesn't set them (see compose.yaml). */
-const TIMEOUT_VARIABLES = new Set(["HIPERACTIVE_TIMEOUT", "HYPERACTIVE_TIMEOUT", "NORMAL_TIMEOUT"]);
-
-/**
- * The same variables, with an empty timeout left out (so that it has its default, where a number
- * read from "" would be 0, which never times out), and HYPERACTIVE_TIMEOUT taken for
- * HIPERACTIVE_TIMEOUT when only that is set: the mode's name has a "y".
- */
-function withAliases(env: Record<string, string | undefined>): Record<string, string | undefined> {
-  const set = Object.fromEntries(
-    Object.entries(env).filter(([name, value]) => !TIMEOUT_VARIABLES.has(name) || value?.trim() !== ""),
-  );
-  set["HIPERACTIVE_TIMEOUT"] ??= set["HYPERACTIVE_TIMEOUT"];
-  return set;
-}
-
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
-  const set = withAliases(env);
-  set["ENGINE_IMAGE"] ??= defaultEngineImage(buildInfo(env).version);
-  return parseEnv(schema, set);
+  return parseEnv(schema, { ...env, ENGINE_IMAGE: env["ENGINE_IMAGE"] ?? defaultEngineImage(buildInfo(env).version) });
 }
 
 const cleanupSchema = z.object({ DOCKER_HOST: dockerHost, STACK_NAME: stackName });

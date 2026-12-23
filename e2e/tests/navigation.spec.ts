@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import type { PathView, Snapshot, ViewerView } from "../../packages/shared/src/api-types.ts";
+import type { PathView, Snapshot, StreamView, ViewerView } from "../../packages/shared/src/api-types.ts";
 import {
   addStreamList,
   iptvEntries,
@@ -15,6 +15,20 @@ import {
 import { broadcasts } from "./mesh.ts";
 
 test.describe.configure({ mode: "serial" });
+
+/** Gives the page these snapshots instead of the controller's, until its routes are taken away. */
+async function routeSnapshots(page: Page, current: () => Snapshot | Promise<Snapshot>): Promise<void> {
+  await page.route("**/api/snapshot", async (route) => {
+    await route.fulfill({ json: await current() });
+  });
+  await page.route("**/api/events", async (route) => {
+    // One snapshot, then the browser opens the stream again a second later, as after a dropped one.
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify(await current())}\n\n`,
+    });
+  });
+}
 
 test.beforeAll(async ({ request }) => {
   await resetStack(request);
@@ -685,16 +699,7 @@ test("shows thumbnails only while the admin allows nothing else, whatever the br
     ...(await snapshot(request)),
     tilePreviews: { thumbnailsOnly },
   });
-  await page.route("**/api/snapshot", async (route) => {
-    await route.fulfill({ json: await current() });
-  });
-  await page.route("**/api/events", async (route) => {
-    // One snapshot, then the browser opens the stream again a second later, as after a dropped one.
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify(await current())}\n\n`,
-    });
-  });
+  await routeSnapshots(page, current);
   // This browser chose Live video before the admin restricted it. Every later write of its choice
   // is kept in `choiceWrites`, even one that writes the same choice again.
   await page.addInitScript(() => {
@@ -828,16 +833,7 @@ test("the favourite path's choice that has the focus keeps it while paths come a
     const now = await snapshot(request);
     return { ...now, paths: [...now.paths, ...profiles.map((label) => vpn(label))] };
   };
-  await page.route("**/api/snapshot", async (route) => {
-    await route.fulfill({ json: await current() });
-  });
-  await page.route("**/api/events", async (route) => {
-    // One snapshot, then the browser opens the stream again a second later, as after a dropped one.
-    await route.fulfill({
-      contentType: "text/event-stream",
-      body: `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify(await current())}\n\n`,
-    });
-  });
+  await routeSnapshots(page, current);
   await openApp(page);
   await page.getByRole("button", { name: "Settings", exact: true }).focus();
   await page.keyboard.press("Enter");
@@ -861,6 +857,113 @@ test("the favourite path's choice that has the focus keeps it while paths come a
   profiles = ["alpha"];
   await expect(choices).toHaveText(["None", "Direct", "alpha"]);
   await expect(favourite.getByRole("button", { name: "None", exact: true })).toBeFocused();
+  // The page asks for snapshots until it closes, after the test's own request context is gone.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("goes row by row through the tiles, and keeps its place when a stream is disabled elsewhere", async ({
+  page,
+  request,
+}) => {
+  // More streams than the stack has: the page gets snapshots with copies of one of them.
+  const real = await snapshot(request);
+  const disabled = new Set(["Off 1", "Off 2", "Off 3", "Off 4"]);
+  const names = ["On 1", "Off 1", "On 2", "On 3", "Off 2", "On 4", "On 5", "Off 3", "Off 4"];
+  const ids = new Map(names.map((name, index) => [name, `copy00000${String(index)}`]));
+  const current = (): Snapshot => ({
+    ...real,
+    generatedAt: new Date().toISOString(),
+    streams: names.map((name) => ({
+      ...real.streams[0]!,
+      id: ids.get(name)!,
+      name,
+      enabled: !disabled.has(name),
+    })),
+  });
+  await routeSnapshots(page, current);
+  // Four tiles in a row: the last stream that plays has a row of its own, above the disabled ones.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openApp(page);
+  const tileNames = page.locator(".tile .tile-name");
+  await expect(tileNames).toHaveText(["On 1", "On 2", "On 3", "On 4", "On 5", "Off 1", "Off 2", "Off 3", "Off 4"]);
+  const tile = (name: string) => page.locator(".tile", { hasText: name });
+  const press = async (key: string, name: string): Promise<void> => {
+    await page.keyboard.press(key);
+    await expect(tile(name)).toBeFocused();
+  };
+
+  // From the last column, where that row has no tile, it isn't skipped, either way.
+  await tile("On 4").focus();
+  await press("ArrowDown", "On 5");
+  await press("ArrowDown", "Off 1");
+  await press("ArrowRight", "Off 2");
+  await press("ArrowRight", "Off 3");
+  await press("ArrowRight", "Off 4");
+  await press("ArrowUp", "On 5");
+  await press("ArrowUp", "On 1");
+
+  // Disabled from another device under the remote: its tile goes, and the next one has the focus.
+  await press("ArrowRight", "On 2");
+  disabled.add("On 2");
+  await expect(tileNames).toHaveText(["On 1", "On 3", "On 4", "On 5", "Off 1", "On 2", "Off 2", "Off 3", "Off 4"]);
+  await expect(tile("On 3")).toBeFocused();
+
+  // The infohash of that one was looked up, which gives it another ID: its new tile has the place
+  // and the focus of the old one.
+  ids.set("On 3", "found00003");
+  await expect(tile("On 3")).toHaveAttribute("data-stream", "found00003");
+  await expect(tile("On 3")).toBeFocused();
+  await expect(tileNames).toHaveText(["On 1", "On 3", "On 4", "On 5", "Off 1", "On 2", "Off 2", "Off 3", "Off 4"]);
+  // The page asks for snapshots until it closes, after the test's own request context is gone.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("a stream's row stays where it is while the Streams dialog is open, also when it gets another ID", async ({
+  page,
+  request,
+}) => {
+  const real = await snapshot(request);
+  const streams = ["A", "B", "C", "D"].map((name, index): StreamView => ({
+    ...real.streams[0]!,
+    id: `copy00000${String(index)}`,
+    infohash: null,
+    name,
+    enabled: name === "A" || name === "B",
+  }));
+  await routeSnapshots(page, () => ({ ...real, generatedAt: new Date().toISOString(), streams }));
+  await page.route("**/api/streams/*", async (route) => {
+    const stream = streams.find(({ id }) => route.request().url().endsWith(id))!;
+    stream.enabled = (route.request().postDataJSON() as { enabled: boolean }).enabled;
+    await route.fulfill({ json: stream });
+  });
+  await openApp(page);
+  await page.getByRole("button", { name: "Streams", exact: true }).click();
+  const list = page.getByRole("dialog", { name: "Streams" });
+  const names = list.locator(".row .row-title");
+  const row = (name: string) => list.locator(".row", { has: page.locator(".row-title", { hasText: name }) });
+  await expect(names).toHaveText(["A", "B", "C", "D"]);
+
+  // One is disabled and another enabled. Then their infohashes are looked up, which gives them
+  // other IDs, and so new rows: each in the place of the old one, with its focus.
+  for (const [index, name, press, then] of [
+    [0, "A", "Disable", "Enable"],
+    [2, "C", "Enable", "Restart"],
+  ] as const) {
+    await row(name).getByRole("button", { name: press }).focus();
+    await page.keyboard.press("Enter");
+    await expect(row(name).getByRole("button", { name: then })).toBeVisible();
+    const infohash = String(index).repeat(40);
+    Object.assign(streams[index]!, { id: infohash.slice(0, 10), infohash });
+    await expect(row(name)).toContainText(infohash);
+    await expect(names).toHaveText(["A", "B", "C", "D"]);
+    await expect(row(name).getByRole("button", { name: then })).toBeFocused();
+  }
+
+  // Opened again, it has each of them in its group.
+  await page.goBack();
+  await expect(list).toBeHidden();
+  await page.getByRole("button", { name: "Streams", exact: true }).click();
+  await expect(names).toHaveText(["B", "C", "A", "D"]);
   // The page asks for snapshots until it closes, after the test's own request context is gone.
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

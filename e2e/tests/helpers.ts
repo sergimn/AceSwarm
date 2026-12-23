@@ -150,7 +150,7 @@ export async function waitForSteadyPlaying(
  * Removes every stream and WireGuard profile, turns Hyperactive mode on and leaves no favourite
  * path, so each spec starts from an empty stack with one engine per stream: with the direct path
  * alone, there is nowhere for a hot standby. compose.e2e.yaml keeps Hyperactive on until a spec
- * turns it off (HIPERACTIVE_TIMEOUT 0). It returns once the controller has removed every engine,
+ * turns it off (HYPERACTIVE_TIMEOUT 0). It returns once the controller has removed every engine,
  * so the spec's first request doesn't run into a removal.
  */
 export async function resetStack(request: APIRequestContext): Promise<void> {

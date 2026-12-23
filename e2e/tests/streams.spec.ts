@@ -564,17 +564,31 @@ test("disables a stream, says how long ago it had video, and plays it again once
   page,
   request,
 }) => {
-  const target = (await snapshot(request)).streams.find((stream) => stream.infohash === bc[1]!.infohash);
+  const listed = (await snapshot(request)).streams;
+  const target = listed.find((stream) => stream.infohash === bc[1]!.infohash);
   expect(target).toBeDefined();
   const id = target!.id;
+  // Not the last stream of the list, or the order would be the same with it at the end.
+  const reordered = [...listed.filter((stream) => stream.id !== id), target!];
+  expect(reordered.map((stream) => stream.id)).not.toEqual(listed.map((stream) => stream.id));
   const playing = await waitForPlaying(request, id);
   expect(playing.lastFrameAt).not.toBeNull();
   expect(playing.path).toBe("direct");
 
   await openApp(page);
+  const expectTiles = async (order: typeof listed) => {
+    for (const [index, stream] of order.entries()) {
+      await expect(page.locator(".tile").nth(index)).toHaveAttribute("data-stream", stream.id);
+    }
+  };
+  const heading = page.locator("#grid").getByRole("heading", { name: "Disabled" });
+  await expectTiles(listed);
+  await expect(heading).toBeHidden();
   const streams = page.getByRole("button", { name: "Streams", exact: true });
   await streams.click();
-  const row = page.getByRole("dialog", { name: "Streams" }).locator(".row", { hasText: target!.infohash! });
+  const list = page.getByRole("dialog", { name: "Streams" });
+  const rowIds = list.locator(".row .row-sub");
+  const row = list.locator(".row", { hasText: target!.infohash! });
   const restart = row.getByRole("button", { name: "Restart" });
   const disable = row.getByRole("button", { name: "Disable" });
   const enable = row.getByRole("button", { name: "Enable" });
@@ -631,8 +645,16 @@ test("disables a stream, says how long ago it had video, and plays it again once
   expect(metricValue(off, "aceswarm_stream_state", `stream="${id}",state="stopped"`)).toBe(1);
   expect(metricValue(off, "aceswarm_stream_up", `stream="${id}"`)).toBeUndefined();
 
-  // The tile says so: "Disabled", no path, the age of its last video (not "Never"), no peers.
+  // The row stayed where it was while the list was open, though the page knows by now.
+  await expect(page.locator("#summary")).toContainText("1 disabled");
+  await expect(rowIds).toContainText(listed.map((stream) => stream.infohash!));
+  await expect(list.getByRole("heading", { name: "Disabled" })).toBeHidden();
+
+  // Its tile is the last one, under a heading, and says so: "Disabled", no path, the age of its
+  // last video (not "Never"), no peers.
   await page.goBack();
+  await expect(heading).toBeVisible();
+  await expectTiles(reordered);
   const tile = page.locator(`.tile[data-stream="${id}"]`);
   await expect(tile).toHaveAttribute("data-state", "stopped");
   await expect(tile.locator(".badge").first()).toHaveText("Disabled");
@@ -661,8 +683,11 @@ test("disables a stream, says how long ago it had video, and plays it again once
   await page.keyboard.press("Escape");
   await expect(player).toBeHidden();
 
-  // Enabled from the same row, Restart and Disable are back, and it plays again, with new video.
+  // The list, opened again, has it at the end too. Enabled from there, Restart and Disable are back,
+  // and it plays again, with new video.
   await streams.click();
+  await expect(list.getByRole("heading", { name: "Disabled" })).toBeVisible();
+  await expect(rowIds).toContainText(reordered.map((stream) => stream.infohash!));
   await enable.click();
   await expect(disable).toBeFocused();
   await expect(restart).toBeVisible();
@@ -672,6 +697,9 @@ test("disables a stream, says how long ago it had video, and plays it again once
     .poll(async () => Date.parse((await streamById(request, id))?.lastFrameAt ?? ""), { timeout: 30_000 })
     .toBeGreaterThan(Date.parse(stopped!.lastFrameAt!));
   await expect(tile).toHaveAttribute("data-state", "playing");
+  // Its tile is back where it was.
+  await expect(heading).toBeHidden();
+  await expectTiles(listed);
   await expect(page.locator("#summary")).not.toContainText("disabled");
   await expect
     .poll(async () => metricValue(await (await request.get("/metrics")).text(), "aceswarm_stream_up", `stream="${id}"`))

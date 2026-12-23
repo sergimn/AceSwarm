@@ -99,6 +99,27 @@ export function pickNext(from: Box, candidates: readonly Box[], direction: Direc
   return best;
 }
 
+/**
+ * Indexes of the boxes in the row next to `from`, above or below it, among boxes laid out in rows as
+ * the grid's tiles are; none at the first or the last row. That row can be too short to have a box in
+ * the column of `from`. By distance alone, a box two rows away in that column would then be nearer
+ * than those of the short row, and the row would be skipped.
+ *
+ * Rows are told apart by their centres, which stay where they are while a focused tile is drawn scaled.
+ */
+export function nextRow(from: Box, candidates: readonly Box[], direction: "up" | "down"): number[] {
+  const centre = (box: Box): number => (box.top + box.bottom) / 2;
+  const away = candidates.map((box) => (direction === "down" ? 1 : -1) * (centre(box) - centre(from)));
+  const nearest = Math.min(...away.filter((distance) => distance > EPSILON));
+  const row: number[] = [];
+  for (const [index, distance] of away.entries()) {
+    if (distance > EPSILON && distance - nearest <= EPSILON) {
+      row.push(index);
+    }
+  }
+  return row;
+}
+
 const KEY_DIRECTIONS: Record<string, Direction | undefined> = {
   ArrowUp: "up",
   ArrowDown: "down",

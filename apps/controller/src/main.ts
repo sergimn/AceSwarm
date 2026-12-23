@@ -1,9 +1,20 @@
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService, runService } from "@aceswarm/shared/service";
+import { HANDOVER_TIMEOUT_SECONDS } from "@aceswarm/shared/settings";
 import { buildInfo } from "@aceswarm/shared/version";
 import { AcestreamClient } from "./acestream.ts";
 import { NetgwClient, TranscoderClient } from "./clients.ts";
-import { loadConfig } from "./config.ts";
+import {
+  DATA_DIR,
+  ENGINE_HTTP_PORT,
+  ENGINE_READY_TIMEOUT_SECONDS,
+  ENGINE_STATS_SECONDS,
+  loadConfig,
+  NETGW_URL,
+  PORT,
+  TRANSCODER_URL,
+  UI_DIR,
+} from "./config.ts";
 import { DockerClient } from "./docker.ts";
 import { CONNECTION_CHECK_MS, EngineConnections } from "./engine-connections.ts";
 import { EngineResourceMonitor } from "./engine-resources.ts";
@@ -34,8 +45,8 @@ const service = createService({
 
 const docker = new DockerClient(config.DOCKER_HOST);
 const ace = new AcestreamClient();
-const transcoder = new TranscoderClient(config.TRANSCODER_URL);
-const netgw = new NetgwClient(config.NETGW_URL);
+const transcoder = new TranscoderClient(TRANSCODER_URL);
+const netgw = new NetgwClient(NETGW_URL);
 // How long each engine ran and why it was restarted or removed: a histogram, and a log line with
 // the stream, the engine's role and its path. The metrics and the places exist by the time one ends.
 const engineRuns = new EngineRuns({
@@ -53,7 +64,7 @@ const engines = new EngineManager(
     image: config.ENGINE_IMAGE,
     network: config.ENGINE_NETWORK,
     gatewayIp: config.ENGINE_GATEWAY_IP,
-    httpPort: config.ENGINE_HTTP_PORT,
+    httpPort: ENGINE_HTTP_PORT,
     memoryMb: config.ENGINE_MEMORY_MB,
     memoryCacheMb: config.ENGINE_MEMORY_CACHE_MB,
     cacheDir: config.ENGINE_CACHE_DIR,
@@ -61,7 +72,7 @@ const engines = new EngineManager(
     logLevel: config.ENGINE_LOG_LEVEL,
     extraFlags: config.ENGINE_EXTRA_FLAGS,
     dns: config.ENGINE_DNS,
-    readyTimeoutMs: config.ENGINE_READY_TIMEOUT_SECONDS * 1000,
+    readyTimeoutMs: ENGINE_READY_TIMEOUT_SECONDS * 1000,
   },
   logger,
   engineRuns,
@@ -84,7 +95,7 @@ const engineResources: EngineResourceMonitor = new EngineResourceMonitor(
 const peerTraffic = new PeerTrafficMonitor(netgw);
 
 // Whether each engine says it is connected to the Internet, which only the metrics show.
-const engineConnections = new EngineConnections(ace, config.ENGINE_HTTP_PORT);
+const engineConnections = new EngineConnections(ace, ENGINE_HTTP_PORT);
 
 // What each engine container is for, which the engine gauges carry as labels and the log says of
 // an engine that is restarted or removed.
@@ -114,7 +125,7 @@ const sharedEngines = new SharedEngines({
     failureWindowMs: config.SHARED_ENGINE_FAILURE_WINDOW_SECONDS * 1000,
     // Every stream gets a handover's time to leave a replaced engine, plus a minute to retry.
     // Long enough for a stream whose first handover timed out to try a second time.
-    retireTimeoutMs: (2 * config.HANDOVER_TIMEOUT_SECONDS + 60) * 1000,
+    retireTimeoutMs: (2 * HANDOVER_TIMEOUT_SECONDS + 60) * 1000,
     // Long enough for a stream whose move to the engine failed to try again on it.
     idleTimeoutMs: 120_000,
   },
@@ -128,13 +139,13 @@ const enginesNetwork = new EnginesNetworkCheck({
   registry: service.registry,
 });
 enginesNetwork.start();
-const wireguard = new WireguardStore(config.DATA_DIR);
+const wireguard = new WireguardStore(DATA_DIR);
 const viewers = new Viewers({ pingMs: config.VIEWER_PING_SECONDS * 1000 });
 const orchestrator: Orchestrator = new Orchestrator({
-  store: new StreamStore(config.DATA_DIR),
+  store: new StreamStore(DATA_DIR),
   wireguard,
   policy: new NetworkPolicyStore(wireguard.directory),
-  settingsStore: new SettingsStore(config.DATA_DIR),
+  settingsStore: new SettingsStore(DATA_DIR),
   shared: sharedEngines,
   viewers,
   engines,
@@ -153,7 +164,7 @@ const orchestrator: Orchestrator = new Orchestrator({
   enginesNetwork: () => enginesNetwork.view(),
   modes: {
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
-    hyperactiveTimeoutMs: Math.round(config.HIPERACTIVE_TIMEOUT * 60_000),
+    hyperactiveTimeoutMs: Math.round(config.HYPERACTIVE_TIMEOUT * 60_000),
     normalTimeoutMs: Math.round(config.NORMAL_TIMEOUT * 60_000),
   },
   standby: {
@@ -176,7 +187,7 @@ const orchestrator: Orchestrator = new Orchestrator({
     recoveryBaseDelayMs: config.RECOVERY_BASE_DELAY_SECONDS * 1000,
     recoveryMaxDelayMs: config.RECOVERY_MAX_DELAY_SECONDS * 1000,
     staleSourceRetryMs: config.STALE_SOURCE_RETRY_SECONDS * 1000,
-    handoverTimeoutMs: config.HANDOVER_TIMEOUT_SECONDS * 1000,
+    handoverTimeoutMs: HANDOVER_TIMEOUT_SECONDS * 1000,
     pathStrategy: config.PATH_STRATEGY,
     pathMinDwellMs: config.PATH_MIN_DWELL_SECONDS * 1000,
   },
@@ -189,8 +200,8 @@ const started = orchestrator.start();
 const versions = new VersionCheck({
   own: buildInfo(),
   services: [
-    { service: "transcoder", url: config.TRANSCODER_URL },
-    { service: "netgw", url: config.NETGW_URL },
+    { service: "transcoder", url: TRANSCODER_URL },
+    { service: "netgw", url: NETGW_URL },
   ],
   engineImage: config.ENGINE_IMAGE,
   docker,
@@ -200,8 +211,8 @@ const versions = new VersionCheck({
 });
 versions.start();
 await registerRoutes(service, orchestrator, {
-  uiDir: config.UI_DIR,
-  transcoderUrl: config.TRANSCODER_URL,
+  uiDir: UI_DIR,
+  transcoderUrl: TRANSCODER_URL,
   ready: started,
   versions: () => versions.view(),
   pagePlaylist: (stream) => {
@@ -230,7 +241,7 @@ const sampleEngines = (): void => {
     });
 };
 sampleEngines();
-const engineResourceTimer = setInterval(sampleEngines, config.ENGINE_STATS_SECONDS * 1000);
+const engineResourceTimer = setInterval(sampleEngines, ENGINE_STATS_SECONDS * 1000);
 // A request gives up before the next one is due, so they never pile up.
 const peerTrafficTimer = setInterval(() => {
   void peerTraffic.sample().catch((error: unknown) => {
@@ -242,7 +253,7 @@ const peerTrafficTimer = setInterval(() => {
 const engineConnectionTimer = setInterval(() => {
   void engineConnections.sample(engineResources.latest());
 }, CONNECTION_CHECK_MS);
-await runService(service, config.PORT, logger, async () => {
+await runService(service, PORT, logger, async () => {
   clearInterval(engineResourceTimer);
   clearInterval(peerTrafficTimer);
   clearInterval(engineConnectionTimer);
@@ -253,12 +264,12 @@ await runService(service, config.PORT, logger, async () => {
 await started;
 logger.info(
   {
-    port: config.PORT,
+    port: PORT,
     strategy: config.PATH_STRATEGY,
     lowCpuPreviews: config.LOW_CPU_PREVIEWS,
     mode: orchestrator.modes.mode,
     hyperactiveAllowed: config.ALLOW_HYPERACTIVE_MODE,
-    hyperactiveTimeoutMinutes: config.HIPERACTIVE_TIMEOUT,
+    hyperactiveTimeoutMinutes: config.HYPERACTIVE_TIMEOUT,
     normalTimeoutMinutes: config.NORMAL_TIMEOUT,
     // Where the engines started from now on keep their stream cache.
     engineCache: config.ENGINE_CACHE_DIR === "" ? "memory" : config.ENGINE_CACHE_DIR,

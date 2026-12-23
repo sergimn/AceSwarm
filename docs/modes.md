@@ -11,8 +11,8 @@ Ace Swarm decides by itself which engines each stream gets, so that the streams 
 
 **Hyperactive** runs every stream in full, as if someone watched them all. Every stream then has an engine of its own and fails over to a standby within seconds, which takes much more memory and download. Every broadcast that is not H.264 is re-encoded too, so it opens at once, which takes much more CPU.
 
-- **Turn on**, at the bottom of **Settings**, starts it, and says **On** while it is on. Nothing in the page turns it off: Ace Swarm goes back to Normal once nobody pressed the button for `HIPERACTIVE_TIMEOUT` minutes (10). Pressing it while it is on starts that time over. `HYPERACTIVE_TIMEOUT` works too.
-- `HIPERACTIVE_TIMEOUT=0` keeps it on until it is turned off through the API: `PATCH /api/settings` with `{"mode":"normal"}`.
+- **Turn on**, at the bottom of **Settings**, starts it, and says **On** while it is on. Nothing in the page turns it off: Ace Swarm goes back to Normal once nobody pressed the button for `HYPERACTIVE_TIMEOUT` minutes (10). Pressing it while it is on starts that time over.
+- `HYPERACTIVE_TIMEOUT=0` keeps it on until it is turned off through the API: `PATCH /api/settings` with `{"mode":"normal"}`.
 - `ALLOW_HYPERACTIVE_MODE=false` greys the button out, and the controller refuses Hyperactive mode. If it was on, Ace Swarm goes back to Normal.
 
 **Asleep** runs no engine at all, so nothing can be watched. Ace Swarm falls asleep once nobody watched a stream in Normal mode for `NORMAL_TIMEOUT` minutes (20), and `NORMAL_TIMEOUT=0` keeps it awake (a restart with it wakes Ace Swarm up). A night asleep is no outage on the dashboard: the "Delivering new frames" timeline shows it as "Asleep".

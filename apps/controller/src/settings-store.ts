@@ -15,7 +15,7 @@ const fileSchema = z.object({
 export interface StoredSettings extends Settings {
   /**
    * While the mode is Hyperactive, when it goes back to Normal unless asked for again (epoch
-   * milliseconds); null when it never does by itself (HIPERACTIVE_TIMEOUT=0), or in Normal.
+   * milliseconds); null when it never does by itself (HYPERACTIVE_TIMEOUT=0), or in Normal.
    */
   hyperactiveUntil: number | null;
 }

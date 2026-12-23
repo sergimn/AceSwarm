@@ -1,6 +1,17 @@
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService, runService } from "@aceswarm/shared/service";
-import { loadConfig, previewMode } from "./config.ts";
+import { HANDOVER_TIMEOUT_SECONDS } from "@aceswarm/shared/settings";
+import {
+  AUDIO_BITRATE_KBPS,
+  HLS_DIR,
+  INPUT_TIMEOUT_SECONDS,
+  loadConfig,
+  PLAYLIST_SIZE,
+  PORT,
+  previewMode,
+  SEGMENT_SECONDS,
+  THUMBNAIL_INTERVAL_SECONDS,
+} from "./config.ts";
 import { DEFAULT_LIVE_EDGE_SETTINGS } from "./live-edge.ts";
 import { registerRoutes } from "./routes.ts";
 import { PipelineManager } from "./server.ts";
@@ -12,9 +23,9 @@ const service = createService({ name: "transcoder", logger, blockedClients: [con
 const manager = new PipelineManager(
   service,
   {
-    hlsDir: config.HLS_DIR,
-    ffmpegPath: config.FFMPEG_PATH,
-    handoverTimeoutMs: config.HANDOVER_TIMEOUT_SECONDS * 1000,
+    hlsDir: HLS_DIR,
+    ffmpegPath: "ffmpeg",
+    handoverTimeoutMs: HANDOVER_TIMEOUT_SECONDS * 1000,
     liveEdge: { ...DEFAULT_LIVE_EDGE_SETTINGS, staleAfterMs: config.STALE_SOURCE_SECONDS * 1000 },
     stuck: {
       fullOutputStallMs: config.FULL_OUTPUT_STALL_SECONDS * 1000,
@@ -26,12 +37,12 @@ const manager = new PipelineManager(
       previewHeight: config.PREVIEW_HEIGHT,
       previewFps: config.PREVIEW_FPS,
       previewBitrateKbps: config.PREVIEW_BITRATE_KBPS,
-      audioBitrateKbps: config.AUDIO_BITRATE_KBPS,
+      audioBitrateKbps: AUDIO_BITRATE_KBPS,
       originalAudio: config.ORIGINAL_AUDIO_TRACKS,
-      segmentSeconds: config.SEGMENT_SECONDS,
-      playlistSize: config.PLAYLIST_SIZE,
-      thumbnailIntervalSeconds: config.THUMBNAIL_INTERVAL_SECONDS,
-      inputTimeoutSeconds: config.INPUT_TIMEOUT_SECONDS,
+      segmentSeconds: SEGMENT_SECONDS,
+      playlistSize: PLAYLIST_SIZE,
+      thumbnailIntervalSeconds: THUMBNAIL_INTERVAL_SECONDS,
+      inputTimeoutSeconds: INPUT_TIMEOUT_SECONDS,
     },
   },
   logger,
@@ -39,7 +50,7 @@ const manager = new PipelineManager(
 
 await manager.clean();
 registerRoutes(service, manager);
-await runService(service, config.PORT, logger, () => manager.stopAll());
-logger.info({ port: config.PORT, previewMode: previewMode(config) }, "transcoder ready");
+await runService(service, PORT, logger, () => manager.stopAll());
+logger.info({ port: PORT, previewMode: previewMode(config) }, "transcoder ready");
 // After the old output is gone, and without holding the start up: it takes ffmpeg a few seconds.
 await manager.prepareSlate();

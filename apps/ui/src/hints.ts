@@ -3,7 +3,7 @@ import type { FavouriteOption } from "./paths.ts";
 
 /**
  * What the "Hyperactive mode" setting says. It doesn't say that Hyperactive ends by itself, which
- * only matters to whoever runs the server (HIPERACTIVE_TIMEOUT).
+ * only matters to whoever runs the server (HYPERACTIVE_TIMEOUT).
  */
 export function hyperactiveHint(mode: ActivityMode | undefined, standby: HotStandbyView | undefined): string {
   const paths =

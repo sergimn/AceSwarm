@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { directionalDistance, isBackKey, keyDirection, pickNext, type Box } from "../src/spatial.ts";
+import { directionalDistance, isBackKey, keyDirection, nextRow, pickNext, type Box } from "../src/spatial.ts";
 
 function box(column: number, row: number): Box {
   // A 3 column grid of 100x60 tiles with 20px gaps.
@@ -42,6 +42,37 @@ describe("pickNext", () => {
     expect(directionalDistance(wide, offset, "right")).toBe(40);
     expect(directionalDistance(offset, wide, "left")).toBe(40);
     expect(directionalDistance(wide, offset, "left")).toBeUndefined();
+  });
+});
+
+describe("nextRow", () => {
+  // Four streams that play, the last in a row of its own, and three disabled ones under a heading.
+  const disabled = [0, 1, 2].map((column) => {
+    const tile = box(column, 2);
+    return { ...tile, top: tile.top + 40, bottom: tile.bottom + 40 };
+  });
+  const tiles = [box(0, 0), box(1, 0), box(2, 0), box(0, 1), ...disabled];
+
+  it("is the row next to it, however short it is", () => {
+    // By distance alone, the tile two rows away in the same column would be next.
+    expect(pickNext(tiles[2]!, tiles, "down")).toBe(6);
+    expect(nextRow(tiles[2]!, tiles, "down")).toEqual([3]);
+    expect(pickNext(tiles[6]!, tiles, "up")).toBe(2);
+    expect(nextRow(tiles[6]!, tiles, "up")).toEqual([3]);
+  });
+
+  it("is empty at the first and the last row", () => {
+    expect(nextRow(tiles[1]!, tiles, "up")).toEqual([]);
+    expect(nextRow(tiles[5]!, tiles, "down")).toEqual([]);
+  });
+
+  it("leaves out the tiles beside a focused one that is drawn scaled", () => {
+    for (const noise of [-0.4, 0.4]) {
+      const from = focusedBox(tiles[1]!, noise);
+      expect(nextRow(from, tiles, "up")).toEqual([]);
+      expect(nextRow(from, tiles, "down")).toEqual([3]);
+      expect(nextRow(focusedBox(tiles[5]!, noise), tiles, "down")).toEqual([]);
+    }
   });
 });
 
