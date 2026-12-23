@@ -22,6 +22,8 @@ const SWAP_SETTLE_MS = 500;
 
 interface Row {
   element: HTMLElement;
+  /** Its stream's place in the list, as of the last snapshot. */
+  index: number;
   name: HTMLElement;
   infohash: HTMLElement;
   state: HTMLElement;
@@ -86,19 +88,25 @@ export class ManageDialog {
     const ids = new Set(snapshot.streams.map((stream) => stream.id));
     const shown = this.shownRows();
     const place = shown.findIndex((row) => row.contains(document.activeElement));
+    /** The groups of the rows that went, by their streams' places in the list. */
+    const left = new Map<number, HTMLElement>();
     for (const [id, row] of this.rows) {
       if (!ids.has(id)) {
+        left.set(row.index, this.disabled.contains(row.element) ? this.disabled : this.enabled);
         row.element.remove();
         this.rows.delete(id);
       }
     }
-    for (const stream of snapshot.streams) {
+    for (const [index, stream] of snapshot.streams.entries()) {
       let row = this.rows.get(stream.id);
       if (row === undefined) {
         row = this.createRow(stream);
         this.rows.set(stream.id, row);
-        (stream.enabled ? this.enabled : this.disabled).append(row.element);
+        // The group of the old row, if there was one: the stream may have been disabled or enabled
+        // since the dialog opened.
+        (left.get(index) ?? (stream.enabled ? this.enabled : this.disabled)).append(row.element);
       }
+      row.index = index;
       this.renderRow(row, stream);
     }
     // Each row stays in the group it is in, and a new one goes to its place there.
@@ -225,6 +233,6 @@ export class ManageDialog {
       state,
       h("div", { className: "row-actions" }, [pair, remove]),
     ]);
-    return { element, name, infohash, state, pair, restart, disable, enable, swap };
+    return { element, index: -1, name, infohash, state, pair, restart, disable, enable, swap };
   }
 }
