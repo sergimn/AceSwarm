@@ -145,9 +145,7 @@ export class Generation {
   exitCode: number | null = null;
   error: string | null = null;
   readonly stderrTail: string[] = [];
-  /** How many more times the source is opened again, by a new run, when this one fails before any video. */
-  reopens = 0;
-  /** When the handover this run is for began: the first run's start, for a run that reopened. */
+  /** When the handover this run is for began: the first run's start, for one that took another's place. */
   handoverSince: number;
   /** Stopped for good: another generation took its place, or none is needed any more. */
   retired = false;
@@ -181,7 +179,7 @@ export class Generation {
    * Goes on where `old` is in its source, in the middle of the stream: the connection feeds this
    * run from here on, and it is the same attempt on the same session. So it gets what belongs to
    * the session rather than to one ffmpeg run: the live edge's watch, the handover it is part of,
-   * the tries left, and the last frame players got (until its own first one, the stream's last
+   * and the last frame players got (until its own first one, the stream's last
    * frame is still that one, which `old` moves on while it writes out what it has: see
    * `SourceFeeds.drain`). Where `old` could already publish, all of this run's output can:
    * everything it reads comes after what was published.
@@ -196,7 +194,6 @@ export class Generation {
     }
     this.watch = old.watch;
     old.watch = undefined;
-    this.reopens = old.reopens;
     this.handoverSince = old.handoverSince;
     this.publishedFrameAt = old.publishedFrameAt;
     if (old.publishingSince === undefined) {
@@ -348,12 +345,6 @@ export class Generation {
     // A session with no live position has output published as it comes, and nothing to tell either.
     const edge = this.watch?.edge;
     return edge === undefined || edge.state() === "none" || edge.movedWithin(EDGE_FRESH_MS);
-  }
-
-  /** Whether its ffmpeg failed before any video, and a new run opens the source again. */
-  willReopen(): boolean {
-    // A stale source is not opened again: it would only serve the same old window.
-    return this.state === "exited" && this.frames === 0 && this.reopens > 0 && !this.retired && !this.staleStopped;
   }
 }
 

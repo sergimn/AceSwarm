@@ -268,7 +268,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("waits for the source's live edge to move, and counts from then", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     // The engine serves what it has, but its live edge has not moved.
     await instance.sync();
@@ -302,7 +302,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("does not start a source it stopped reading as stale again", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -320,9 +320,9 @@ describe("Pipeline decoding key frames only", () => {
 
   it("decodes every frame of a handover's source whose first source shows nothing either", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     expect(instance.status().pendingSource).toBe("http://e2/play");
     await opened(1);
     live(1);
@@ -381,11 +381,11 @@ describe("Pipeline decoding key frames only", () => {
 
   it("starts the run of a source that began before the broadcast was known to need every frame at once", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     await opened(1);
     moves(15);
     live(1);
@@ -433,7 +433,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("waits the patience again when the data stops coming for a while", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -501,7 +501,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("takes no frame for a sign of key frames from the last block of a source it stopped as stale", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -512,7 +512,7 @@ describe("Pipeline decoding key frames only", () => {
     expect(children[0]?.killed).toBe(true);
     await nextTurn();
 
-    await instance.start("http://e2/play", false, 0, "http://e2/stat");
+    await instance.start("http://e2/play", false, "http://e2/stat");
     await opened(1);
     live(1);
     await instance.sync();
@@ -524,7 +524,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("counts a session without a live position, whose output is published as it comes", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     for (let poll = 0; poll < 10; poll += 1) {
       edges[0]?.edge.observe({ status: "dl", downloaded: 100, last: undefined, pos: undefined });
@@ -538,7 +538,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("does not start the wait over for a short pause of the live edge", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -552,7 +552,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("does not count a session whose live edge moves but is not verified as live yet", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     // The edge moves, but the session downloads nothing: it may serve an old window.
     for (let step = 0; step < 12; step += 1) {
@@ -567,11 +567,11 @@ describe("Pipeline decoding key frames only", () => {
 
   it("swaps a handover's run that began before the change at once, though the run that replaced the active one has frames", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     await opened(1);
     moves(15);
     live(1);
@@ -593,7 +593,7 @@ describe("Pipeline decoding key frames only", () => {
   it("counts a live edge that moved 20 seconds ago, not one that moved a moment longer ago", async () => {
     // The data comes for the patience, with the last move of the edge exactly that long before.
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -608,7 +608,7 @@ describe("Pipeline decoding key frames only", () => {
     children.length = 0;
     edges.length = 0;
     const other = start();
-    await other.start("http://e1/play", false, 0, "http://e1/stat");
+    await other.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await other.sync();
@@ -680,7 +680,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("counts the data that came for runs the controller started again, for a broadcast whose data starts late", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -688,7 +688,7 @@ describe("Pipeline decoding key frames only", () => {
     await instance.sync();
     await noMoreRuns(1);
     // The controller found no video within its grace period and starts the stream again.
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await runsStarted(2);
     await opened(1);
     live(1);
@@ -705,7 +705,7 @@ describe("Pipeline decoding key frames only", () => {
 
   it("counts the data that came for a run that ended before the controller started the stream again", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
@@ -714,7 +714,7 @@ describe("Pipeline decoding key frames only", () => {
     // The controller stops the session first: the run ends, and a sync sees that before the restart.
     exit(children[0]);
     await instance.sync();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await runsStarted(2);
     await opened(1);
     live(1);
@@ -730,17 +730,17 @@ describe("Pipeline decoding key frames only", () => {
 
   it("keeps what an earlier run saw when a later run, that saw nothing, ends", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
     moves(30);
     await instance.sync();
     // The second run never gets as far as knowing its video.
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await runsStarted(2);
     await instance.sync();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await runsStarted(3);
     await opened(2);
     live(2);
@@ -756,13 +756,13 @@ describe("Pipeline decoding key frames only", () => {
 
   it("starts the wait over for the runs that follow when the data stops coming for a while", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
     moves(35);
     await instance.sync();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await runsStarted(2);
     await opened(1);
     live(1);
@@ -782,12 +782,12 @@ describe("Pipeline decoding key frames only", () => {
 
   it("swaps a handover's run that flowed only a few seconds as soon as the stream is known to need every frame", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
     moves(36);
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     await opened(1);
     live(1);
     await instance.sync();
@@ -801,31 +801,34 @@ describe("Pipeline decoding key frames only", () => {
     expect(reasons).toEqual(["start", "handover", "all-frames", "all-frames"]);
   });
 
-  it("opens the source again when the run that decodes every frame fails before any video", async () => {
+  it("follows the session's live edge with the run that decodes every frame, and says when it failed", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     await opened();
     live();
     await instance.sync();
     moves(KEY_FRAMES_PATIENCE_MS / 1000);
     await instance.sync();
     await runsStarted(2);
-    // The new run follows the session's live edge again.
     expect(edges).toHaveLength(2);
     expect(instance.status().liveEdge).not.toBeNull();
+    exit(children[1]);
+    await instance.sync();
+    await noMoreRuns(2);
+    expect(instance.status()).toMatchObject({ source: "http://e1/play", state: "exited" });
+  });
 
-    // It fails before any video, as when the engine is still letting go of the reader it replaces.
-    for (const run of [1, 2, 3, 4, 5]) {
-      exit(children[run]);
-      expect(instance.status()).toMatchObject({ source: "http://e1/play", state: "starting" });
-      clock.now += 1000;
-      await instance.sync();
-      await runsStarted(run + 2);
-      expect(skipsFrames(runs[run + 1])).toBe(false);
-      expect(reasons.at(-1)).toBe("reopen");
-    }
-    // Five more tries, as for a standby that becomes the source (see `REOPENS_AFTER_RELEASE`).
-    exit(children[6]);
-    expect(instance.status().state).toBe("exited");
+  it("leaves one ffmpeg running when the stream starts on another source while it falls back", async () => {
+    const instance = start();
+    await instance.start("http://e1/play", false);
+    await opened();
+    await instance.sync();
+    clock.now += KEY_FRAMES_PATIENCE_MS;
+    await Promise.all([instance.start("http://e2/play", false), instance.sync()]);
+    // The fallback's run on the old source creates its directories before it would start ffmpeg.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const running = children.filter((child) => !child.killed);
+    expect(running.map((child) => readers[children.indexOf(child)]?.request.source)).toEqual(["http://e2/play"]);
+    expect(instance.status().source).toBe("http://e2/play");
   });
 });

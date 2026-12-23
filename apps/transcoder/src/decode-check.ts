@@ -125,8 +125,8 @@ interface Waiting {
 
 /**
  * Checks that a standby's data holds video that ffmpeg can decode, the way it would after a
- * failover, without a reader of its own on the engine's session (not every session takes more
- * than one): the standby's reader feeds the check the data it reads anyway.
+ * failover, without a reader of its own on the engine's session: the standby's reader feeds the
+ * check the data it reads anyway.
  */
 export function createDecodeChecker(settings: DecodeCheckSettings, options: DecodeCheckerOptions = {}): DecodeChecker {
   const { spawner = defaultSpawner, now = Date.now } = options;

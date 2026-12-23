@@ -740,19 +740,10 @@ export function engineRunsEnded(streamId: string): EngineRunEnded[] {
  */
 export interface StandbyTakeover {
   stream: string;
-  /**
-   * How the session changed readers: the standby's reader read on until the stream's reader had the
-   * stream (`overlap`), or it let go first because the engine turned the stream's reader away (`released`).
-   */
-  how: "overlap" | "released";
   /** How long no reader got anything of the session, in ms. */
   gapMs: number | null;
   /** How much of the broadcast reached no reader, in ms of its own clock; below zero, how much came twice. */
   streamJumpMs: number | null;
-  /** How many times the engine answered the pipeline's reader with text in place of video. */
-  textAnswers: number;
-  /** How many of the pipeline's readers ended without a byte of the stream, each with its ffmpeg run. */
-  failedOpens: number;
 }
 
 /** The takeovers of the stream's standby sessions so far, oldest first, from the transcoder's log. */

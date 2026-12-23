@@ -102,7 +102,6 @@ describe("Generation.takeOver", () => {
     const edge = new LiveEdge({ staleAfterMs: 60_000, noLiveAfterPolls: 10 }, () => 0);
     const watch = { edge, stop: () => undefined };
     old.watch = watch;
-    old.reopens = 3;
     old.handoverSince = 500;
     old.publishedFrameAt = 900;
     const next = generation(2);
@@ -114,7 +113,7 @@ describe("Generation.takeOver", () => {
     expect(old.connection).toBeUndefined();
     expect(next.watch).toBe(watch);
     expect(old.watch).toBeUndefined();
-    expect(next).toMatchObject({ reopens: 3, handoverSince: 500, publishedFrameAt: 900, published: false });
+    expect(next).toMatchObject({ handoverSince: 500, publishedFrameAt: 900, published: false });
 
     // The old run's end leaves the source alone; the new run's does not.
     old.halt();

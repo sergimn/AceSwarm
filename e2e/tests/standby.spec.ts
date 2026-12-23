@@ -40,11 +40,10 @@ import { broadcasts, remoteWireguardProfile, setBroadcastInput, type Broadcast }
  * Each move to a standby is a change of reader on the standby's session: the transcoder read it
  * and threw the data away, and now reads it for the stream. Every session is opened for several
  * readers, so the standby's reader reads on until the stream's reader has the stream: the spec
- * checks that each change went so, without a time when no reader got anything and without a run
- * of ffmpeg lost, notes where in the broadcast the new reader began and how long the new source
- * took, and checks that an engine serves a second reader of a session that has one. The
- * arm64 leg of the E2E workflow runs the cases tagged `@arm64`, so all of it holds for the arm64
- * engine too.
+ * checks that each change went so, without a time when no reader got anything, notes where in the
+ * broadcast the new reader began and how long the new source took, and checks that an engine serves
+ * a second reader of a session that has one. The arm64 leg of the E2E workflow runs the cases tagged
+ * `@arm64`, so all of it holds for the arm64 engine too.
  */
 test.describe.configure({ mode: "serial" });
 
@@ -135,19 +134,16 @@ async function noteTakeover(what: string, seen: ReturnType<typeof movesTold>): P
   const takeover = standbyTakeovers(run.streamId)[seen.takeovers]!;
   const handover = await nextHandover(seen.handovers);
   const said = [
-    `the readers changed by ${takeover.how}`,
     `no reader got anything for ${String(takeover.gapMs)} ms`,
     `${String(takeover.streamJumpMs)} ms of the broadcast reached no reader (below zero: came twice)`,
-    `the engine answered the new reader with text ${String(takeover.textAnswers)} times`,
-    `${String(takeover.failedOpens)} of its opens ended without a byte`,
     `the new source took ${String(handover)} ms from the start of its first run to its first segment`,
   ];
   const description = `${what} (${process.arch}): ${said.join(", ")}`;
   test.info().annotations.push({ type: "standby takeover", description });
   process.stdout.write(`[standby takeover] ${description}\n`);
   // The session was opened for several readers: the standby's reader read on until the stream's
-  // had the stream, so the engine turned no reader away, and no run of ffmpeg was lost to that.
-  expect(takeover).toMatchObject({ how: "overlap", gapMs: 0, textAnswers: 0, failedOpens: 0 });
+  // had the stream.
+  expect(takeover.gapMs).toBe(0);
   // The metrics count it on top of the ones before: a stream's series don't start over when its
   // standbys come back, which they did since the last takeover.
   const measured = standbyTakeovers(run.streamId).filter(({ gapMs }) => gapMs !== null).length;

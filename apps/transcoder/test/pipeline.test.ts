@@ -49,8 +49,6 @@ describe("Pipeline", () => {
   const children: ChildProcess[] = [];
   /** The source each run opened, in the same order: every run of these tests reads its own. */
   let opened: FakeSource[] = [];
-  /** The source a run reads. */
-  const sourceOf = (run: number): string | undefined => opened[run]?.request.source;
   /** How long a run's reader waits for data, in milliseconds. */
   const inputTimeout = (run: number): number | undefined => opened[run]?.request.idleTimeoutMs;
   const streamLogger = createLogger("test", "silent");
@@ -148,36 +146,7 @@ describe("Pipeline", () => {
     expect(inputTimeout(1)).toBe(60_000);
   });
 
-  it("opens a handover's source again when ffmpeg fails before any video, as often as asked", async () => {
-    const clock = { now: 1000 };
-    const instance = start(120, () => clock.now);
-    await instance.start("http://engine-1/play", false);
-    // The engine has just lost the standby's reader of this session, and refuses ffmpeg at first.
-    await instance.start("http://engine-2/play", true, 2);
-    exit(children[1]);
-    await instance.sync();
-    expect(runs).toHaveLength(2);
-    expect(instance.status().pendingSource).toBe("http://engine-2/play");
-
-    for (const run of [2, 3]) {
-      clock.now += 1000;
-      await instance.sync();
-      await vi.waitFor(() => {
-        expect(runs).toHaveLength(run + 1);
-      });
-      expect(sourceOf(run)).toBe("http://engine-2/play");
-      expect(inputTimeout(run)).toBe(120_000);
-      expect(instance.status().pendingSource).toBe("http://engine-2/play");
-      exit(children[run]);
-    }
-
-    clock.now += 1000;
-    await instance.sync();
-    expect(runs).toHaveLength(4);
-    expect(instance.status()).toMatchObject({ source: "http://engine-1/play", pendingSource: null });
-  });
-
-  it("gives up on a handover at once when ffmpeg fails and no reopen was asked", async () => {
+  it("gives up on a handover at once when ffmpeg fails before any video", async () => {
     const instance = start(120);
     await instance.start("http://engine-1/play", false);
     await instance.start("http://engine-2/play", true);
@@ -185,20 +154,6 @@ describe("Pipeline", () => {
     await instance.sync();
     expect(instance.status().pendingSource).toBeNull();
     expect(runs).toHaveLength(2);
-  });
-
-  it("does not open the source again once ffmpeg delivered video from it", async () => {
-    const clock = { now: 1000 };
-    const instance = start(120, () => clock.now);
-    await instance.start("http://engine-1/play", false);
-    await instance.start("http://engine-2/play", true, 2);
-    (children[1]?.stdout as PassThrough).write("frame=12\nfps=25\nprogress=continue\n");
-    await new Promise((resolve) => setImmediate(resolve));
-    exit(children[1], 1);
-    clock.now += 1000;
-    await instance.sync();
-    expect(runs).toHaveLength(2);
-    expect(instance.status().pendingSource).toBeNull();
   });
 
   it("reports ffmpeg's frame rate only while ffmpeg runs", async () => {
@@ -272,54 +227,38 @@ describe("Pipeline", () => {
     );
   });
 
-  it("says a restart that failed before any video is still starting until ffmpeg opens it again", async () => {
-    const clock = { now: 1000 };
-    const instance = start(120, () => clock.now);
+  it("starts a new source at once when no picture is left to keep, and says when its run failed", async () => {
+    const instance = start(120);
     await instance.start("http://engine-1/play", false);
     exit(children[0], 1);
-    // No picture is left to keep, so the new source starts at once instead of a handover.
-    await instance.start("http://engine-2/play", true, 1);
-    exit(children[1]);
-    expect(instance.status()).toMatchObject({ source: "http://engine-2/play", state: "starting" });
-
-    clock.now += 1000;
-    await instance.sync();
-    await vi.waitFor(() => {
-      expect(runs).toHaveLength(3);
+    await instance.start("http://engine-2/play", true);
+    expect(instance.status()).toMatchObject({
+      source: "http://engine-2/play",
+      state: "starting",
+      pendingSource: null,
     });
-    expect(sourceOf(2)).toBe("http://engine-2/play");
-    exit(children[2]);
+    exit(children[1]);
+    await instance.sync();
     expect(instance.status()).toMatchObject({ source: "http://engine-2/play", state: "exited" });
+    expect(runs).toHaveLength(2);
   });
 
-  it("leaves one ffmpeg running when a sync opens a source again while a restart starts", async () => {
-    const clock = { now: 1000 };
-    const instance = start(120, () => clock.now);
-    await instance.start("http://engine-1/play", false, 2);
-    exit(children[0]);
-    clock.now += 1000;
-    await Promise.all([instance.start("http://engine-2/play", false), instance.sync()]);
-    // The sync's run of the old source creates its directories before it would start ffmpeg.
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const running = children.filter((child) => child.exitCode === null && !child.killed);
-    expect(running.map((child) => sourceOf(children.indexOf(child)))).toEqual(["http://engine-2/play"]);
-    expect(instance.status().source).toBe("http://engine-2/play");
-  });
-
-  it("gives up on a handover whose source keeps failing once the handover timeout passed", async () => {
+  it("gives up on a handover once its timeout passed, counted from its first run", async () => {
     const clock = { now: 1000 };
     const instance = start(120, () => clock.now);
     await instance.start("http://engine-1/play", false);
-    await instance.start("http://engine-2/play", true, 5);
-    exit(children[1]);
+    await instance.start("http://engine-2/play", true);
     clock.now += 60_000;
-    await instance.sync();
+    // ffmpeg finds another codec than the run was started for: one in the other mode takes its place.
+    (children[1]?.stderr as PassThrough).write("  Stream #0:0: Video: hevc (Main), yuv420p, 1920x1080\n");
     await vi.waitFor(() => {
       expect(runs).toHaveLength(3);
     });
-    exit(children[2]);
-    // The reopened run started a minute later, but the handover began two minutes ago.
-    clock.now += 61_000;
+    clock.now += 59_000;
+    await instance.sync();
+    expect(instance.status().pendingSource).toBe("http://engine-2/play");
+    // That run started a minute later, but the handover began two minutes ago.
+    clock.now += 2000;
     await instance.sync();
     expect(runs).toHaveLength(3);
     expect(instance.status().pendingSource).toBeNull();
@@ -529,7 +468,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("publishes a new source only once its live edge moves, and only what it wrote after that", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     expect(edges.map((watch) => watch.url)).toEqual(["http://e1/stat"]);
     // The engine serves what it has, but its live edge has not moved yet.
     stat(0, 5000, 100);
@@ -602,7 +541,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("stops reading a source whose live edge stops, and drops its segments once they are old", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     await instance.sync();
     await wrote(1, 2);
@@ -645,7 +584,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("reports no frame rate once it stopped reading a stale source", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     frames(50);
     await nextTurn();
@@ -662,7 +601,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("finds a new session that only has the same old window stale at once", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     await instance.sync();
     clock.now += 61_000;
@@ -670,7 +609,7 @@ describe("Pipeline with a source's live edge", () => {
     expect(instance.status().liveEdge?.state).toBe("stale");
 
     // A new session gets the old window from peers that still have it.
-    await instance.start("http://e1/play-2", false, 0, "http://e1/stat-2");
+    await instance.start("http://e1/play-2", false, "http://e1/stat-2");
     stat(1, 5003, 2_000_000);
     await wrote(2, 3);
     await instance.sync();
@@ -679,7 +618,7 @@ describe("Pipeline with a source's live edge", () => {
     expect(await playlist(instance)).toBeUndefined();
 
     // The broadcast is back: the next session's edge is newer than any the stream had, and moves.
-    await instance.start("http://e1/play-3", false, 0, "http://e1/stat-3");
+    await instance.start("http://e1/play-3", false, "http://e1/stat-3");
     live(2, 5400);
     await instance.sync();
     await wrote(3, 1);
@@ -689,7 +628,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("does not publish a new session that only knows of a slightly later end of the old window", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     await instance.sync();
     clock.now += 61_000;
@@ -697,7 +636,7 @@ describe("Pipeline with a source's live edge", () => {
 
     // Another engine had a few more seconds of the window, and it serves them: its edge is newer
     // than the stream's and it downloads, but the edge never moves again.
-    await instance.start("http://e2/play", false, 0, "http://e2/stat");
+    await instance.start("http://e2/play", false, "http://e2/stat");
     stat(1, 5006, 100);
     for (let poll = 1; poll <= 61; poll += 1) {
       clock.now += 1000;
@@ -713,7 +652,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("goes on counting how long the broadcast sent nothing new through retries on slightly newer windows", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     const lastNewData = clock.now;
     await instance.sync();
@@ -722,7 +661,7 @@ describe("Pipeline with a source's live edge", () => {
     // The broadcast stopped. Ten minutes later another engine knows of a few more seconds of the
     // old window than the stream's session did, and its edge never moves again.
     clock.now += 600_000;
-    await instance.start("http://e2/play", false, 0, "http://e2/stat");
+    await instance.start("http://e2/play", false, "http://e2/stat");
     // Before the new session has a live position of its own, it already says since when.
     expect(instance.status().liveEdge).toMatchObject({
       state: "waiting",
@@ -740,7 +679,7 @@ describe("Pipeline with a source's live edge", () => {
     });
 
     // The next retry starts from that one, and still counts from the last new data.
-    await instance.start("http://e3/play", false, 0, "http://e3/stat");
+    await instance.start("http://e3/play", false, "http://e3/stat");
     stat(2, 5008, 100);
     clock.now += 61_000;
     await instance.sync();
@@ -749,18 +688,18 @@ describe("Pipeline with a source's live edge", () => {
 
   it("counts the quiet time from the last time any session of the stream was live, whichever had the newest edge", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 9000);
     // The next session is far behind it, as after the broadcaster's clock jumped back, and moves on its own.
     clock.now += 100_000;
-    await instance.start("http://e2/play", false, 0, "http://e2/stat");
+    await instance.start("http://e2/play", false, "http://e2/stat");
     live(1, 5000);
     const lastNewData = clock.now;
 
     // The first session has the newest edge, but the second one was live later. A retry on a
     // slightly newer window than the second one's starts from both.
     clock.now += 100_000;
-    await instance.start("http://e3/play", false, 0, "http://e3/stat");
+    await instance.start("http://e3/play", false, "http://e3/stat");
     stat(2, 5006, 100);
     clock.now += 61_000;
     await instance.sync();
@@ -769,17 +708,17 @@ describe("Pipeline with a source's live edge", () => {
 
   it("knows that the broadcast goes on from the last session that saw new data, whichever had the newest edge", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 9000);
     // The next session is far behind it, as after the broadcaster's clock jumped back, and moves on its own.
     clock.now += 100_000;
-    await instance.start("http://e2/play", false, 0, "http://e2/stat");
+    await instance.start("http://e2/play", false, "http://e2/stat");
     live(1, 5000);
 
     // Ten seconds later a new engine serves 103 s behind the edge. The first session has the
     // newest edge, and saw new data long ago, but the second one's is what says the broadcast goes on.
     clock.now += 10_000;
-    await instance.start("http://e3/play", false, 0, "http://e3/stat");
+    await instance.start("http://e3/play", false, "http://e3/stat");
     edges[2]?.edge.observe({ status: "dl", downloaded: 100, last: 5020, pos: 4917 });
     await instance.sync();
     expect(instance.status().liveEdge).toMatchObject({ state: "stale", staleBecause: "behind", behindSeconds: 103 });
@@ -787,12 +726,12 @@ describe("Pipeline with a source's live edge", () => {
 
   it("does not hand over to a source whose live edge does not move, and gives up once it is stale", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     await wrote(1, 1);
     await instance.sync();
 
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     stat(1, 4990, 1_000_000);
     await wrote(2, 3);
     for (let step = 0; step < 6; step += 1) {
@@ -811,13 +750,13 @@ describe("Pipeline with a source's live edge", () => {
 
   it("hands over once the new source's live edge moves and it wrote a segment since", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     live(0, 5000);
     await instance.sync();
     await wrote(1, 2);
     await instance.sync();
 
-    await instance.start("http://e2/play", true, 0, "http://e2/stat");
+    await instance.start("http://e2/play", true, "http://e2/stat");
     stat(1, 5003, 100);
     await wrote(2, 1);
     for (const last of [5004, 5005, 5006]) {
@@ -845,7 +784,7 @@ describe("Pipeline with a source's live edge", () => {
 
   it("only shows a thumbnail written while the source's output is published, and only while recent", async () => {
     const instance = start();
-    await instance.start("http://e1/play", false, 0, "http://e1/stat");
+    await instance.start("http://e1/play", false, "http://e1/stat");
     const thumbnail = join(hlsDir, "s1", "g1", "thumbnail.jpg");
     await mkdir(join(hlsDir, "s1", "g1"), { recursive: true });
     await writeFile(thumbnail, "old window");
