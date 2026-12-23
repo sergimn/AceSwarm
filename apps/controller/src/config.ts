@@ -171,9 +171,9 @@ const schema = z
     PATH_CANARY_DELAY_SECONDS: envInt(60),
     PATH_CANARY_MAX_WAIT_SECONDS: z.coerce.number().int().min(1).default(600),
     /**
-     * Hot standby (a switch in the UI, on by default) keeps an engine on every other path that
-     * already pulls each stream. This limits how many other paths each stream keeps one on, best
-     * first; 0 means all of them.
+     * A stream that runs in full keeps an engine that already pulls it (a hot standby) on every other
+     * path. This limits how many other paths each stream keeps one on, best first; 0 means all of
+     * them.
      */
     STANDBY_MAX_PATHS: envInt(0),
     /**

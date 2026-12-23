@@ -483,7 +483,7 @@ describe("the transcoder's playlists", () => {
   });
 });
 
-describe("the transcoder's API for whether a stream runs in full", () => {
+describe("the transcoder's API for the controller", () => {
   let hlsDir: string;
   let service: Service;
   let manager: PipelineManager;
@@ -544,5 +544,14 @@ describe("the transcoder's API for whether a stream runs in full", () => {
     await put("/pipelines/stream1?handover=false", { source: "http://e1/play", inFull: true });
     expect((await put("/pipelines/stream1/in-full", {})).statusCode).toBe(400);
     expect((await put("/pipelines/stream1/in-full", { inFull: "yes" })).statusCode).toBe(400);
+  });
+
+  test("takes a stream's standbys as sources with an address each, and nothing else", async () => {
+    const source = "http://e1/play";
+    expect((await put("/standbys/stream1", { sources: [{ source }] })).json()).toEqual([
+      expect.objectContaining({ source }),
+    ]);
+    expect((await put("/standbys/stream1", { sources: [source] })).statusCode).toBe(400);
+    expect((await put("/standbys/stream1", {})).statusCode).toBe(400);
   });
 });

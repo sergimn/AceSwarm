@@ -2716,6 +2716,26 @@ describe("sharing one engine per path", () => {
     expect(fake.instance.view().engine?.name).toBe(replacement.name);
   });
 
+  test("tells the transcoder whether it runs in full when it moves before it plays", async () => {
+    const pool = sharedEngines();
+    const sharing = { on: true };
+    const hotStandby = { on: false };
+    const fake = supervisor([direct], { shared: pool.shared, sharing, hotStandby });
+    await fake.instance.tick();
+    pool.state.current = { ...sharedEngine, containerId: "shared-2", name: "aceswarm-engine-shared-direct-2" };
+    await fake.instance.tick();
+    expect(fake.toldInFull).toEqual([false, false]);
+
+    // Someone watches it: it goes to an engine of its own.
+    sharing.on = false;
+    hotStandby.on = true;
+    await fake.instance.tick();
+    expect(fake.instance.view().engine?.shared).toBe(false);
+    expect(fake.toldInFull.at(-1)).toBe(true);
+    expect(fake.transcoderStarts).toHaveLength(3);
+    expect(fake.handovers).toEqual([]);
+  });
+
   test("a move that ends on the shared engine the stream plays from opens no second session there", async () => {
     const pool = sharedEngines();
     const fake = supervisor([direct], { shared: pool.shared, sharing: { on: true } });

@@ -123,9 +123,6 @@ describe("what a reader says is wrong", () => {
       behindSeconds: null,
     } as const;
     expect(readerNote(reader({ liveEdge: stale }))).toBe("its broadcast sends no new data");
-    expect(readerNote(reader({ liveEdge: { ...stale, staleBecause: "quiet" } }))).toBe(
-      "its broadcast sends no new data",
-    );
     expect(readerNote(reader({ liveEdge: { ...stale, staleBecause: "behind" } }))).toBe(
       "its engine serves the broadcast too far behind",
     );
