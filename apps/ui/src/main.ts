@@ -42,7 +42,9 @@ class App {
   // No tile plays before the first snapshot, which says whether the admin allows Live video.
   private readonly previews = new PreviewManager(this.previewChoice, MAX_PREVIEWS);
   private readonly watch = new WatchReporter();
-  private readonly player = new Player(this.navigator, this.watch);
+  private readonly player = new Player(this.navigator, this.watch, () => {
+    void this.refresh();
+  });
   private readonly grid = new Grid(element("#grid"), this.previews, (id) => {
     this.openPlayer(id);
   });
@@ -75,6 +77,8 @@ class App {
   private readonly setupProblemText = element("#setup-problem-text");
   private readonly pageClock = new PageClock();
   private snapshot: Snapshot | undefined;
+  /** How often `refresh` was asked for. */
+  private refreshes = 0;
   private connectionStatus: ConnectionStatus = "connecting";
   private focusedOnce = false;
 
@@ -147,8 +151,14 @@ class App {
    * the stream where it was.
    */
   private async refresh(): Promise<void> {
+    const refresh = ++this.refreshes;
     try {
-      this.render(await api.snapshot());
+      const snapshot = await api.snapshot();
+      // An answer that took long is dropped when another change was made meanwhile, which asks for a
+      // snapshot of its own, or when the controller sent a newer one.
+      if (refresh === this.refreshes && snapshot.generatedAt >= (this.snapshot?.generatedAt ?? "")) {
+        this.render(snapshot);
+      }
     } catch {
       // The controller's next snapshot shows it.
     }
@@ -191,6 +201,11 @@ class App {
   private openPlayer(id: string): void {
     const stream = this.snapshot?.streams.find((candidate) => candidate.id === id);
     if (this.snapshot === undefined || stream === undefined) {
+      return;
+    }
+    if (stream.infohash === null) {
+      // Nothing runs for it yet, and it gets another ID with its infohash.
+      toast(`${stream.name} can't play yet: ${stream.message ?? "its infohash is still to be looked up"}`);
       return;
     }
     this.player.open(stream);

@@ -1,14 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { setTimeout as wait } from "node:timers/promises";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
-import { kindsToTry, type AceIdKind } from "@aceswarm/shared/ace-id";
-import {
-  EngineError,
-  LOAD_FAILED,
-  SessionRefusedError,
-  type AcestreamClient,
-  type EngineSession,
-} from "./acestream.ts";
+import type { EngineSession } from "./acestream.ts";
 import type { TranscoderClient } from "./clients.ts";
 
 export async function sleep(ms: number): Promise<void> {
@@ -32,42 +24,6 @@ export async function waitAtMost(promise: Promise<void>, ms: number): Promise<vo
 /** The pipeline as exited, for one the transcoder no longer knows (for example after it restarted). */
 export function exitedPipeline(previous: PipelineStatus | undefined, error: string): PipelineStatus | undefined {
   return previous === undefined ? undefined : { ...previous, state: "exited", error };
-}
-
-/**
- * Starts an engine session. A bare 40 character value can be a content ID or an infohash, and
- * the engine rejects the wrong kind quickly, so the other kind is tried next. Returns the kind
- * that worked, for the caller to remember. When the engine refuses every kind, the error says the
- * last refusal and keeps them all (`SessionRefusedError`).
- *
- * When an engine took the `known` kind before (`knownWorked`) and now can't load the content, the
- * other kind is not tried: it is the wrong content, and an engine whose lookup is blocked only
- * says so after about 45 s for each kind, so the second try would double the wait for nothing. Any
- * other refusal still goes on to the other kind. A kind that only a link implies, which no engine
- * took yet, may be wrong, so it keeps the other kind as the way out.
- */
-export async function startSessionOfAnyKind(
-  ace: AcestreamClient,
-  baseUrl: string,
-  aceId: string,
-  known: AceIdKind | null,
-  knownWorked = false,
-): Promise<{ session: EngineSession; kind: AceIdKind }> {
-  const refusals: string[] = [];
-  for (const kind of kindsToTry(known)) {
-    try {
-      return { session: await ace.startSession(baseUrl, aceId, kind, randomUUID()), kind };
-    } catch (error) {
-      if (!(error instanceof EngineError)) {
-        throw error;
-      }
-      refusals.push(error.message);
-      if (knownWorked && kind === known && error.message.includes(LOAD_FAILED)) {
-        break;
-      }
-    }
-  }
-  throw new SessionRefusedError(refusals);
 }
 
 export interface HandoverTiming {

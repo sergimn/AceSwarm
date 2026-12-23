@@ -1,13 +1,12 @@
 import type { PeerStats, PipelineStatus, StreamView } from "@aceswarm/shared/api-types";
 import { describe, expect, it } from "vitest";
 import type { EngineStats } from "../src/acestream.ts";
-import type { StreamConfig } from "../src/stream-store.ts";
-import { newestFrame, streamView, type LiveStream } from "../src/stream-view.ts";
+import type { PendingStream, StreamConfig } from "../src/stream-store.ts";
+import { newestFrame, pendingStreamView, streamView, type LiveStream } from "../src/stream-view.ts";
 
 const stream: StreamConfig = {
   id: "s1",
-  aceId: "0".repeat(40),
-  aceIdKind: "content-id",
+  infohash: "0".repeat(40),
   name: "Test",
   enabled: true,
   createdAt: "2026-11-07T15:00:00.000Z",
@@ -181,5 +180,44 @@ describe("newestFrame", () => {
     expect(newestFrame(null, earlier)).toBe(earlier);
     expect(newestFrame(earlier, null)).toBe(earlier);
     expect(newestFrame(null, null)).toBeNull();
+  });
+});
+
+describe("pendingStreamView", () => {
+  const pending: PendingStream = {
+    id: "0f1e2d3c4b",
+    infohash: null,
+    given: "0f1e2d3c4b5a69788796a5b4c3d2e1f001234567",
+    name: null,
+    enabled: true,
+    createdAt: "2026-11-07T15:00:00.000Z",
+  };
+  const looking = { failed: false, since: Date.parse("2026-11-07T15:01:00.000Z"), message: "looking up its infohash" };
+
+  it("shows the stream as starting while its infohash is looked up, and as failed once it wasn't found", () => {
+    expect(pendingStreamView(pending, looking, false)).toMatchObject({
+      id: "0f1e2d3c4b",
+      infohash: null,
+      name: "Stream 0f1e2d",
+      state: "starting",
+      stateSince: "2026-11-07T15:01:00.000Z",
+      message: "looking up its infohash",
+      path: null,
+      engine: null,
+    });
+    expect(pendingStreamView({ ...pending, name: "Mine" }, { ...looking, failed: true }, false)).toMatchObject({
+      name: "Mine",
+      state: "error",
+    });
+  });
+
+  it("shows a disabled stream as stopped, and one while AceSwarm is asleep like any other", () => {
+    expect(pendingStreamView({ ...pending, enabled: false }, looking, false)).toMatchObject({
+      enabled: false,
+      state: "stopped",
+      stateSince: pending.createdAt,
+      message: "looking up its infohash",
+    });
+    expect(pendingStreamView(pending, looking, true)).toMatchObject({ state: "stopped", message: null });
   });
 });

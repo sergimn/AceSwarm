@@ -1,5 +1,5 @@
 import type { Snapshot, StreamState, StreamView } from "@aceswarm/shared/api-types";
-import { h, setText } from "./dom.ts";
+import { h, placeInOrder, setText } from "./dom.ts";
 import {
   countryHint,
   formatFreshness,
@@ -218,9 +218,12 @@ export class Grid {
 
   render(snapshot: Snapshot, time: PageTime): void {
     const { streams } = snapshot;
-    const listed = new Set(streams.map((stream) => stream.id));
+    // First the tiles of the streams that are gone, so that the others stay in place. One that got
+    // its infohash has another ID, and a new tile where its old one was.
+    const ids = new Set(streams.map((stream) => stream.id));
+    const place = this.shownTiles().findIndex((tile) => tile === document.activeElement);
     for (const [id, tile] of this.tiles) {
-      if (!listed.has(id)) {
+      if (!ids.has(id)) {
         this.previews.unregister(tile.video);
         tile.element.remove();
         this.tiles.delete(id);
@@ -243,33 +246,29 @@ export class Grid {
 
     const { enabled, disabled } = groupStreams(streams);
     this.heading.hidden = disabled.length === 0;
-    const elements = [
+    placeInOrder(this.container, [
       ...enabled.map((stream) => this.renderTile(stream, snapshot, time)),
       this.heading,
       ...disabled.map((stream) => this.renderTile(stream, snapshot, time)),
-    ];
-    let previous: Element | null = null;
-    for (const element of elements) {
-      const expected: Element | null =
-        previous === null ? this.container.firstElementChild : previous.nextElementSibling;
-      if (expected !== element) {
-        if (previous === null) {
-          this.container.prepend(element);
-        } else {
-          previous.after(element);
-        }
-      }
-      previous = element;
-    }
+    ]);
 
     if (focused !== undefined) {
-      // The stream was disabled or enabled from another device. The remote's focus stays where it is
-      // on the screen, instead of going with the tile, which may leave the screen.
+      // The stream was disabled or enabled elsewhere, as from another device. The remote's focus
+      // stays where it is on the screen, instead of going with the tile, which may leave the screen.
       this.tiles.get(placeTaker(streams, focused))?.element.focus({ preventScroll: true });
+    } else if (place !== -1 && !this.container.contains(document.activeElement)) {
+      // The focus was on a tile that went: on to the one in its place.
+      const tiles = this.shownTiles();
+      tiles[Math.min(place, tiles.length - 1)]?.focus();
     }
     if (before !== undefined) {
       this.slideFrom(before);
     }
+  }
+
+  /** The tiles, in the order the page shows them. */
+  private shownTiles(): HTMLElement[] {
+    return [...this.container.querySelectorAll<HTMLElement>(".tile")];
   }
 
   private renderTile(stream: StreamView, snapshot: Snapshot, time: PageTime): HTMLElement {

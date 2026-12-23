@@ -3,9 +3,6 @@
  * field is plain data (timestamps are ISO strings).
  */
 
-import type { AceIdKind } from "./ace-id.ts";
-
-export type { AceIdKind } from "./ace-id.ts";
 export type { NetworkPolicy } from "./network-policy.ts";
 
 /** Lifecycle of a stream as seen by the controller. */
@@ -48,11 +45,17 @@ export interface PeerSummary {
 }
 
 export interface StreamView {
+  /**
+   * The stream's ID: the first 10 characters of its infohash. While `infohash` is null, the first 10
+   * of what was given for it, which is another ID when that was a content ID.
+   */
   id: string;
-  /** Acestream content ID or infohash (40 hex characters). */
-  aceId: string;
-  /** Which of the two `aceId` turned out to be; null until the engine accepted it. */
-  aceIdKind: AceIdKind | null;
+  /**
+   * The infohash of its broadcast (40 hex characters). Null while the controller looks up the one of
+   * a stream that was given by its content ID, or by a value that doesn't say which one it is: the
+   * stream starts once it has its infohash.
+   */
+  infohash: string | null;
   name: string;
   enabled: boolean;
   createdAt: string;
@@ -127,11 +130,12 @@ export interface BulkAddResult {
   /**
    * - added: the stream is new and is in the list now.
    * - duplicate: a stream with the identifier was in the list already, or an earlier line of this
-   *   list has it (see `repeatsLine`).
+   *   list has it (see `repeatsLine`). A content ID of a stream that is in the list is "added": the
+   *   controller drops it once its infohash shows that.
    * - invalid: the line has no identifier.
    */
   status: BulkAddStatus;
-  /** The identifier found on the line (40 hex characters); null when it has none. */
+  /** The identifier found on the line, a content ID or an infohash (40 hex characters); null when it has none. */
   aceId: string | null;
   /** The stream that was added, or the one that has the identifier; null when the line has none. */
   stream: StreamView | null;

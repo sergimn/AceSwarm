@@ -1,11 +1,17 @@
 import type { Snapshot, StreamView } from "@aceswarm/shared/api-types";
 import { api } from "./api.ts";
-import { confirmButton, dialogShell, errorMessage, h, icon, toast } from "./dom.ts";
+import { confirmButton, dialogShell, errorMessage, h, icon, placeInOrder, toast } from "./dom.ts";
 import { shownState, STATE_LABELS } from "./format.ts";
 import type { Navigator } from "./navigation.ts";
 import { groupStreams } from "./stream-order.ts";
 
-const KIND_LABELS = { "content-id": " · content ID", infohash: " · infohash", unknown: "" } as const;
+/** The line under a stream's name: its whole infohash, or why it has none yet. */
+function infohashLine(stream: StreamView): string {
+  if (stream.infohash === null) {
+    return `${stream.id}… · ${stream.message ?? "its infohash is still to be looked up"}`;
+  }
+  return `${stream.infohash}${stream.transportFileKeptAt === null ? "" : " · transport file kept"}`;
+}
 
 /**
  * How long a row's Restart, Disable and Enable ignore presses after Enable took the place of the
@@ -17,7 +23,7 @@ const SWAP_SETTLE_MS = 500;
 interface Row {
   element: HTMLElement;
   name: HTMLElement;
-  identifier: HTMLElement;
+  infohash: HTMLElement;
   state: HTMLElement;
   /** Restart and Disable, and the one Enable button that takes their place while the stream is disabled. */
   pair: HTMLElement;
@@ -75,9 +81,18 @@ export class ManageDialog {
   }
 
   update(snapshot: Snapshot): void {
-    const seen = new Set<string>();
+    // First the rows of the streams that are gone, so that the others stay in place. One that got its
+    // infohash has another ID, and a new row where its old one was.
+    const ids = new Set(snapshot.streams.map((stream) => stream.id));
+    const shown = this.shownRows();
+    const place = shown.findIndex((row) => row.contains(document.activeElement));
+    for (const [id, row] of this.rows) {
+      if (!ids.has(id)) {
+        row.element.remove();
+        this.rows.delete(id);
+      }
+    }
     for (const stream of snapshot.streams) {
-      seen.add(stream.id);
       let row = this.rows.get(stream.id);
       if (row === undefined) {
         row = this.createRow(stream);
@@ -86,13 +101,26 @@ export class ManageDialog {
       }
       this.renderRow(row, stream);
     }
-    for (const [id, row] of this.rows) {
-      if (!seen.has(id)) {
-        row.element.remove();
-        this.rows.delete(id);
-      }
+    // Each row stays in the group it is in, and a new one goes to its place there.
+    const listed = snapshot.streams.flatMap((stream) => this.rows.get(stream.id)?.element ?? []);
+    for (const group of [this.enabled, this.disabled]) {
+      placeInOrder(
+        group,
+        listed.filter((element) => element.parentElement === group),
+      );
     }
     this.showGroups();
+    if (shown[place]?.isConnected !== false) {
+      return;
+    }
+    // The focus was in a row that went: on to the first button of the one in its place.
+    const rows = this.shownRows();
+    this.navigator.focusFirst(rows[Math.min(place, rows.length - 1)] ?? this.dialog);
+  }
+
+  /** The rows, in the order the dialog shows them. */
+  private shownRows(): HTMLElement[] {
+    return [...this.dialog.querySelectorAll<HTMLElement>(".row")];
   }
 
   /** Puts every row in the group its stream is in by now. */
@@ -114,8 +142,7 @@ export class ManageDialog {
 
   private renderRow(row: Row, stream: StreamView): void {
     row.name.textContent = stream.name;
-    const kept = stream.transportFileKeptAt === null ? "" : " · transport file kept";
-    row.identifier.textContent = `${stream.aceId}${KIND_LABELS[stream.aceIdKind ?? "unknown"]}${kept}`;
+    row.infohash.textContent = infohashLine(stream);
     const state = shownState(stream);
     row.state.textContent = STATE_LABELS[state];
     row.state.className = `badge state-${state}`;
@@ -192,12 +219,12 @@ export class ManageDialog {
       await api.removeStream(stream.id);
       toast("Stream removed");
     });
-    const identifier = h("span", { className: "row-sub mono", text: stream.aceId });
+    const infohash = h("span", { className: "row-sub mono" });
     const element = h("li", { className: "row" }, [
-      h("div", { className: "row-main" }, [name, identifier]),
+      h("div", { className: "row-main" }, [name, infohash]),
       state,
       h("div", { className: "row-actions" }, [pair, remove]),
     ]);
-    return { element, name, identifier, state, pair, restart, disable, enable, swap };
+    return { element, name, infohash, state, pair, restart, disable, enable, swap };
   }
 }

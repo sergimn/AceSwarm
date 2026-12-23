@@ -1,6 +1,5 @@
 import { expect, test } from "@playwright/test";
 import {
-  addStream,
   compose,
   docker,
   engineContainers,
@@ -10,10 +9,13 @@ import {
   iptvPlaylist,
   metricValue,
   openApp,
+  pasteStream,
   resetStack,
   snapshot,
   streamById,
+  waitForInfohash,
   waitForPlaying,
+  type EngineRunEnded,
 } from "./helpers.ts";
 import { broadcasts, MESH, type Broadcast } from "./mesh.ts";
 
@@ -21,14 +23,25 @@ test.describe.configure({ mode: "serial" });
 
 /** The broadcasts on the broadcast runner; each test plays its own. */
 const bc: Broadcast[] = [];
+/**
+ * What the metrics say the first broadcast's stream uploaded before this file adds it: a stream has
+ * its ID from its broadcast, so its counts go on from those of the files before.
+ */
+const uploaded = { before: 0 };
 
 test.beforeAll(async ({ request }) => {
   await resetStack(request);
   bc.push(...(await broadcasts(3)));
+  uploaded.before =
+    metricValue(
+      await (await request.get("/metrics")).text(),
+      "aceswarm_stream_session_bytes_total",
+      `stream="${bc[0]!.infohash.slice(0, 10)}",direction="up"`,
+    ) ?? 0;
 });
 
 test("adds a stream by its acestream:// link from the UI and shows its live stats", async ({ page, request }) => {
-  const { contentId } = bc[0]!;
+  const { contentId, infohash } = bc[0]!;
   await openApp(page);
   await expect(page.locator("#empty")).toBeVisible();
 
@@ -54,9 +67,23 @@ test("adds a stream by its acestream:// link from the UI and shows its live stat
   await expect(stats.locator(".fi.fi-es")).toBeAttached();
   await expect(stats.locator(".stat", { hasText: "Download" })).toContainText(/KiB\/s|MiB\/s/);
 
-  // A bare value (acestream:// links carry one) is tried as a content ID first, which works here.
-  const stream = (await snapshot(request)).streams.find((candidate) => candidate.aceId === contentId);
-  expect(stream?.aceIdKind).toBe("content-id");
+  // The link carries a content ID. The stream is known by its infohash alone, which an engine looked
+  // up, together with the transport file.
+  const { streams } = await snapshot(request);
+  expect(streams).toHaveLength(1);
+  expect(streams[0]).toMatchObject({ id: infohash.slice(0, 10), infohash, name: "Test pattern" });
+  expect(streams[0]?.transportFileKeptAt).not.toBeNull();
+  // The player's stats window says the stream's ID, the one its metrics have.
+  await tile.click();
+  const player = page.getByRole("dialog", { name: "Player" });
+  await expect(player.locator('.player-stat[data-stat="id"] dd')).toHaveText(infohash.slice(0, 10));
+  await player.getByRole("button", { name: "Back" }).click();
+  await expect(player).toBeHidden();
+  const metrics = await (await request.get("/metrics")).text();
+  expect(metrics).toMatch(
+    new RegExp(`^aceswarm_stream_info{[^}]*stream="${infohash.slice(0, 10)}"[^}]*infohash="${infohash}"`, "m"),
+  );
+  expect(metrics).not.toContain(contentId.slice(0, 10));
 });
 
 test("shows ages by the controller's clock when the browser's clock is wrong", async ({ page }) => {
@@ -128,7 +155,7 @@ test("says when it hears nothing from the controller, and recovers when it does 
 test("exports the engine's place, its memory cache cap and estimated use, and the peers it uploads to", async ({
   request,
 }) => {
-  const stream = (await snapshot(request)).streams.find((candidate) => candidate.aceId === bc[0]!.contentId);
+  const stream = (await snapshot(request)).streams.find((candidate) => candidate.infohash === bc[0]!.infohash);
   expect(stream).toBeDefined();
   const value = async (series: string): Promise<number | undefined> => {
     const text = await (await request.get("/metrics")).text();
@@ -169,7 +196,7 @@ test("exports the engine's place, its memory cache cap and estimated use, and th
 test("exports what the engine exchanged with the broadcast runner, by its address, under the engine's place", async ({
   request,
 }) => {
-  const stream = (await snapshot(request)).streams.find((candidate) => candidate.aceId === bc[0]!.contentId);
+  const stream = (await snapshot(request)).streams.find((candidate) => candidate.infohash === bc[0]!.infohash);
   expect(stream).toBeDefined();
   // The broadcast runner is the engine's peer, placed in Spain (GEOIP_STATIC in e2e/compose.e2e.yaml).
   // Its series carry the labels of the engine the stream plays from.
@@ -213,7 +240,7 @@ test("exports what the engine's stats say: how far behind live it serves, its se
   page,
   request,
 }) => {
-  const stream = (await snapshot(request)).streams.find((candidate) => candidate.aceId === bc[0]!.contentId);
+  const stream = (await snapshot(request)).streams.find((candidate) => candidate.infohash === bc[0]!.infohash);
   expect(stream).toBeDefined();
   const ofStream = `stream="${stream!.id}"`;
   const metrics = async (): Promise<string> => await (await request.get("/metrics")).text();
@@ -245,7 +272,7 @@ test("exports what the engine's stats say: how far behind live it serves, its se
   await expect
     .poll(() => value("aceswarm_stream_session_bytes_total", down), { timeout: 60_000 })
     .toBeGreaterThan(before!);
-  expect(await value("aceswarm_stream_session_bytes_total", `${ofStream},direction="up"`)).toBe(0);
+  expect(await value("aceswarm_stream_session_bytes_total", `${ofStream},direction="up"`)).toBe(uploaded.before);
 
   // The engine it plays from said its version when it became ready.
   const info = new RegExp(
@@ -273,23 +300,25 @@ function engineFlows(streamId: string): string {
   return `engines: ${ips.join(", ")}\n${lines.join("\n")}\n`;
 }
 
-test("detects infohashes without being told", async ({ page, request }) => {
-  // A bare value is tried as a content ID first; the engine rejects it, so it must fall back.
-  const bare = await addStream(request, bc[1]!.infohash);
-  expect(bare.aceIdKind).toBeNull();
-  expect((await waitForPlaying(request, bare.id)).aceIdKind).toBe("infohash");
+test("finds the infohash of a bare value, and takes a magnet link's as it is", async ({ page, request }) => {
+  // A bare value doesn't say whether it is a content ID: an engine is asked first. This one was the
+  // infohash all along, so the stream keeps its ID.
+  const bare = await pasteStream(request, bc[1]!.infohash);
+  expect(bare).toMatchObject({ id: bc[1]!.infohash.slice(0, 10), infohash: null });
+  await waitForInfohash(request, bc[1]!.infohash);
+  await waitForPlaying(request, bare.id);
 
   // A magnet link says what it is up front.
-  const magnet = await addStream(request, `magnet:?xt=urn:btih:${bc[2]!.infohash}&dn=test`);
-  expect(magnet.aceIdKind).toBe("infohash");
+  const magnet = await pasteStream(request, `magnet:?xt=urn:btih:${bc[2]!.infohash}&dn=test`);
+  expect(magnet).toMatchObject({ id: bc[2]!.infohash.slice(0, 10), infohash: bc[2]!.infohash });
   await waitForPlaying(request, magnet.id);
 
-  // Added without a name, each takes its broadcast's own title once it plays.
+  // Added without a name, each takes its broadcast's own title.
   for (const [stream, broadcast] of [
     [bare, bc[1]!],
     [magnet, bc[2]!],
   ] as const) {
-    expect(stream.name).toBe(`Stream ${stream.aceId.slice(0, 6)}`);
+    expect(stream.name).toBe(`Stream ${stream.id.slice(0, 6)}`);
     await expect
       .poll(async () => (await streamById(request, stream.id))?.name, { timeout: 60_000 })
       .toBe(broadcast.title);
@@ -298,8 +327,37 @@ test("detects infohashes without being told", async ({ page, request }) => {
   await openApp(page);
   await page.getByRole("button", { name: "Streams", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Streams" });
-  await expect(dialog.locator(".row", { hasText: bare.aceId })).toContainText("infohash");
-  await expect(dialog.locator(".row", { hasText: bc[0]!.contentId })).toContainText("content ID");
+  for (const { infohash } of bc) {
+    await expect(dialog.locator(".row", { hasText: infohash })).toBeVisible();
+  }
+});
+
+test("a stream that is in the list already, added by its other ID, says so and goes again", async ({
+  page,
+  request,
+}) => {
+  await openApp(page);
+  await expect(page.locator(".tile")).toHaveCount(3);
+  const again = await pasteStream(request, `acestream://${bc[0]!.contentId}`, "Test pattern again");
+  expect(again).toMatchObject({ id: bc[0]!.contentId.slice(0, 10), infohash: null });
+  const tile = page.locator(`.tile[data-stream="${again.id}"]`);
+  await expect(tile).toContainText('already in the list as "Test pattern"', { timeout: 60_000 });
+  // It has no player yet, and no metrics.
+  await tile.click();
+  await expect(page.getByText("Test pattern again can't play yet")).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Player" })).toBeHidden();
+  await expect(tile).toBeFocused();
+  const metrics = await (await request.get("/metrics")).text();
+  expect(metrics).not.toContain(again.id);
+  expect(metricValue(metrics, "aceswarm_streams_without_infohash", "")).toBe(1);
+
+  await expect(tile).toBeHidden({ timeout: 60_000 });
+  await expect(page.locator(".tile")).toHaveCount(3);
+  // The remote goes on from a tile that is still there: the last one, as it was the last.
+  await expect(page.locator(".tile").last()).toBeFocused();
+  expect((await snapshot(request)).streams.map((stream) => stream.infohash)).toEqual(
+    bc.map(({ infohash }) => infohash),
+  );
 });
 
 test("rejects text that is not a stream ID", async ({ page }) => {
@@ -326,7 +384,8 @@ test("adds a pasted list with the remote: wrong lines stay to correct, known str
   page,
   request,
 }) => {
-  // Two streams nobody broadcasts. They are added disabled, so no engine starts for them.
+  // Two streams nobody broadcasts. They are added disabled, so none gets an engine: the path's shared
+  // engine looks for the infohash of the first one, in vain.
   const fresh = ["1".repeat(40), "2".repeat(40)];
   await openApp(page);
   // Once the page has its streams it has also moved the focus to the first tile, as it does when
@@ -354,7 +413,7 @@ test("adds a pasted list with the remote: wrong lines stay to correct, known str
     [
       `"acestream://${fresh[0]!}",`,
       // In the list since the first test, as "Test pattern".
-      `Known - ${bc[0]!.contentId.toUpperCase()}`,
+      `Known - ${bc[0]!.infohash.toUpperCase()}`,
       "not a stream",
       `magnet:?xt=urn:btih:${fresh[1]!}&dn=x`,
       fresh[0]!,
@@ -424,15 +483,16 @@ test("adds a pasted list with the remote: wrong lines stay to correct, known str
   // The two new streams are there, disabled and without an engine; the known one is as it was.
   const { streams } = await snapshot(request);
   expect(streams).toHaveLength(5);
-  const added = streams.filter((stream) => fresh.includes(stream.aceId));
-  expect(added.map(({ aceId, aceIdKind, enabled, state }) => ({ aceId, aceIdKind, enabled, state }))).toEqual([
-    { aceId: fresh[0], aceIdKind: null, enabled: false, state: "stopped" },
-    { aceId: fresh[1], aceIdKind: "infohash", enabled: false, state: "stopped" },
+  const added = streams.filter((stream) => fresh.some((id) => id.startsWith(stream.id)));
+  // The first may be a content ID, whose infohash no engine finds; the magnet link's is one.
+  expect(added.map(({ infohash, enabled, state }) => ({ infohash, enabled, state }))).toEqual([
+    { infohash: null, enabled: false, state: "stopped" },
+    { infohash: fresh[1], enabled: false, state: "stopped" },
   ]);
   for (const stream of added) {
     expect(engineContainers(stream.id)).toEqual([]);
   }
-  expect(streams.find((stream) => stream.aceId === bc[0]!.contentId)).toMatchObject({ name: "Test pattern" });
+  expect(streams.find((stream) => stream.infohash === bc[0]!.infohash)).toMatchObject({ name: "Test pattern" });
 
   // Sent again, the line that is left adds nothing: the dialog says so and stays. On the way to
   // Add is the button that closes the dialog, which says Done now that streams were added.
@@ -484,13 +544,8 @@ test("adds a pasted list with the remote: wrong lines stay to correct, known str
   }
 });
 
-test("keeps streams and their detected kind across a controller restart", async ({ request }) => {
-  const before = (await snapshot(request)).streams.map(({ id, aceId, aceIdKind, name }) => ({
-    id,
-    aceId,
-    aceIdKind,
-    name,
-  }));
+test("keeps streams and their IDs across a controller restart", async ({ request }) => {
+  const before = (await snapshot(request)).streams.map(({ id, infohash, name }) => ({ id, infohash, name }));
   expect(before).toHaveLength(3);
 
   compose("restart", "controller");
@@ -498,12 +553,7 @@ test("keeps streams and their detected kind across a controller restart", async 
     .poll(async () => (await request.get("/healthz").catch(() => undefined))?.ok(), { timeout: 60_000 })
     .toBe(true);
 
-  const after = (await snapshot(request)).streams.map(({ id, aceId, aceIdKind, name }) => ({
-    id,
-    aceId,
-    aceIdKind,
-    name,
-  }));
+  const after = (await snapshot(request)).streams.map(({ id, infohash, name }) => ({ id, infohash, name }));
   expect(after).toEqual(before);
   for (const stream of after) {
     await waitForPlaying(request, stream.id);
@@ -515,7 +565,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
   request,
 }) => {
   const listed = (await snapshot(request)).streams;
-  const target = listed.find((stream) => stream.aceId === bc[1]!.infohash);
+  const target = listed.find((stream) => stream.infohash === bc[1]!.infohash);
   expect(target).toBeDefined();
   const id = target!.id;
   // Not the last stream of the list, or the order would be the same with it at the end.
@@ -538,7 +588,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
   await streams.click();
   const list = page.getByRole("dialog", { name: "Streams" });
   const rowIds = list.locator(".row .row-sub");
-  const row = list.locator(".row", { hasText: target!.aceId });
+  const row = list.locator(".row", { hasText: target!.infohash! });
   const restart = row.getByRole("button", { name: "Restart" });
   const disable = row.getByRole("button", { name: "Disable" });
   const enable = row.getByRole("button", { name: "Enable" });
@@ -555,7 +605,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
   // once the controller answers, and must not undo the first. The page presses Enable the moment
   // it is there, which a pointer driven from here could not time.
   await page.evaluate(`(() => {
-    const row = [...document.querySelectorAll("dialog[open] .row")].find((item) => item.textContent.includes("${target!.aceId}"));
+    const row = [...document.querySelectorAll("dialog[open] .row")].find((item) => item.textContent.includes("${target!.infohash!}"));
     const second = [...row.querySelectorAll("button")].find((button) => button.textContent === "Enable");
     new MutationObserver((records, observer) => {
       if (!second.hidden) {
@@ -597,7 +647,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
 
   // The row stayed where it was while the list was open, though the page knows by now.
   await expect(page.locator("#summary")).toContainText("1 disabled");
-  await expect(rowIds).toContainText(listed.map((stream) => stream.aceId));
+  await expect(rowIds).toContainText(listed.map((stream) => stream.infohash!));
   await expect(list.getByRole("heading", { name: "Disabled" })).toBeHidden();
 
   // Its tile is the last one, under a heading, and says so: "Disabled", no path, the age of its
@@ -619,11 +669,12 @@ test("disables a stream, says how long ago it had video, and plays it again once
   await tile.click();
   const player = page.getByRole("dialog", { name: "Player" });
   await expect(player.locator(".player-waiting")).toContainText("This stream is disabled");
-  // A disabled stream has no engine: its state and the age of its last video are all there is to say.
+  // A disabled stream has no engine: its ID, its state and the age of its last video are all there is to say.
   const playerStat = (key: string) => player.locator(`.player-stat[data-stat="${key}"] dd`);
   await expect(playerStat("state")).toHaveText("Disabled");
   await expect(playerStat("last-frame")).toHaveText(/^\d+[sm] ago$/);
-  await expect(player.locator(".player-stat:visible")).toHaveCount(2);
+  await expect(playerStat("id")).toHaveText(id);
+  await expect(player.locator(".player-stat:visible")).toHaveCount(3);
   await expect(player.getByRole("button", { name: "Enable stream" })).toBeVisible();
   // It has no output to hand to an external player, and no address to copy.
   await expect(player.getByRole("button", { name: "Open in external player" })).toBeHidden();
@@ -636,7 +687,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
   // and it plays again, with new video.
   await streams.click();
   await expect(list.getByRole("heading", { name: "Disabled" })).toBeVisible();
-  await expect(rowIds).toContainText(reordered.map((stream) => stream.aceId));
+  await expect(rowIds).toContainText(reordered.map((stream) => stream.infohash!));
   await enable.click();
   await expect(disable).toBeFocused();
   await expect(restart).toBeVisible();
@@ -657,7 +708,7 @@ test("disables a stream, says how long ago it had video, and plays it again once
 });
 
 test("enabling a stream right after disabling it starts it clean, once its old run is gone", async ({ request }) => {
-  const target = (await snapshot(request)).streams.find((stream) => stream.aceId === bc[1]!.infohash);
+  const target = (await snapshot(request)).streams.find((stream) => stream.infohash === bc[1]!.infohash);
   expect(target).toBeDefined();
   const id = target!.id;
   await waitForPlaying(request, id);
@@ -688,7 +739,7 @@ test("enabling a stream right after disabling it starts it clean, once its old r
 });
 
 test("removes a stream from the manage dialog, and its engine", async ({ page, request }) => {
-  const target = (await snapshot(request)).streams.find((stream) => stream.aceId === bc[2]!.infohash);
+  const target = (await snapshot(request)).streams.find((stream) => stream.infohash === bc[2]!.infohash);
   expect(target).toBeDefined();
   expect(engineContainers(target!.id).length).toBeGreaterThan(0);
   // It plays from an engine the controller has a place for, so the log can say what the engine was.
@@ -696,12 +747,15 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   const engine = playing.engine!.name;
   await expect.poll(async () => enginePlace(request, engine), { timeout: 60_000 }).toBe("playing direct");
   const stopped = await engineRunsCounted(request, "own", "stopped");
+  /** The engines that stopped with the stream so far: the log also has those of the files before, by the same ID. */
+  const stoppedRuns = (): EngineRunEnded[] => engineRunsEnded(target!.id).filter((run) => run.reason === "stopped");
+  const stoppedBefore = stoppedRuns().length;
   /** The streams the playlist for IPTV apps lists, by the paths of their addresses. */
   const listedBefore = (await iptvPlaylist(request)).map(({ address }) => new URL(address).pathname);
 
   await openApp(page);
   await page.getByRole("button", { name: "Streams", exact: true }).click();
-  const row = page.getByRole("dialog", { name: "Streams" }).locator(".row", { hasText: target!.aceId });
+  const row = page.getByRole("dialog", { name: "Streams" }).locator(".row", { hasText: target!.infohash! });
   const remove = row.getByRole("button", { name: "Remove" });
   await remove.click();
   await expect(row.getByRole("button", { name: "Press again to remove" })).toBeVisible();
@@ -720,10 +774,8 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   // engine was for and how long it ran (the dashboards' "Engines restarted or removed"), from the
   // start time the container runtime reports, and counted it. It does so once the runtime answered
   // that the container is removed, which can be a moment after the container left the list.
-  await expect
-    .poll(() => engineRunsEnded(target!.id).filter((run) => run.reason === "stopped"), { timeout: 30_000 })
-    .toHaveLength(1);
-  const ended = engineRunsEnded(target!.id).find((run) => run.reason === "stopped");
+  await expect.poll(() => stoppedRuns().slice(stoppedBefore), { timeout: 30_000 }).toHaveLength(1);
+  const ended = stoppedRuns()[stoppedBefore];
   expect(ended).toMatchObject({ msg: "engine removed", engine, role: "playing", path: "direct" });
   expect(ended!.lifetimeSeconds).toBeGreaterThan(5);
   expect(ended!.lifetimeSeconds).toBeLessThan(3600);

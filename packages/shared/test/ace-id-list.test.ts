@@ -11,7 +11,7 @@ function read(text: string): unknown[] {
   return parseAceIdList(text).map(({ line, ace, repeats }) => ({
     line,
     id: ace?.id,
-    kind: ace?.kind,
+    isInfohash: ace?.isInfohash,
     ...(repeats !== undefined && { repeats }),
   }));
 }
@@ -28,20 +28,20 @@ describe("parseAceIdList", () => {
       `magnet:?xt=urn:btih:${base32}`,
     ].join("\n");
     expect(read(list)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 2, id: B, kind: null },
-      { line: 3, id: C, kind: "infohash" },
-      { line: 4, id: "1".repeat(40), kind: "content-id" },
-      { line: 5, id: "2".repeat(40), kind: "infohash" },
-      { line: 6, id: "000102030405060708090a0b0c0d0e0f10111213", kind: "infohash" },
+      { line: 1, id: A, isInfohash: false },
+      { line: 2, id: B, isInfohash: false },
+      { line: 3, id: C, isInfohash: true },
+      { line: 4, id: "1".repeat(40), isInfohash: false },
+      { line: 5, id: "2".repeat(40), isInfohash: true },
+      { line: 6, id: "000102030405060708090a0b0c0d0e0f10111213", isInfohash: true },
     ]);
   });
 
   it("counts lines as the pasted text has them, whatever ends them, and skips blank ones", () => {
     expect(read(`\u{FEFF}${A}\r\n\r\n   \r\n${B}\r${C}\n`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 4, id: B, kind: null },
-      { line: 5, id: C, kind: null },
+      { line: 1, id: A, isInfohash: false },
+      { line: 4, id: B, isInfohash: false },
+      { line: 5, id: C, isInfohash: false },
     ]);
     expect(read("")).toEqual([]);
     expect(read(" \n\t\n")).toEqual([]);
@@ -67,45 +67,45 @@ describe("parseAceIdList", () => {
       `Deportes Ñ 2 | ${A} # sin cortes`,
     ];
     for (const line of untidy) {
-      expect(read(line), line).toEqual([{ line: 1, id: A, kind: null }]);
+      expect(read(line), line).toEqual([{ line: 1, id: A, isInfohash: false }]);
     }
   });
 
-  it("reads the kind where a line says it, also with other text around", () => {
-    expect(read(`Sports magnet:?xt=urn:btih:${A}&dn=Some+Name`)).toEqual([{ line: 1, id: A, kind: "infohash" }]);
+  it("reads an infohash as one where a line says it, also with other text around", () => {
+    expect(read(`Sports magnet:?xt=urn:btih:${A}&dn=Some+Name`)).toEqual([{ line: 1, id: A, isInfohash: true }]);
     expect(read(`Sports "http://127.0.0.1:6878/ace/getstream?id=${A}&pid=1",`)).toEqual([
-      { line: 1, id: A, kind: "content-id" },
+      { line: 1, id: A, isInfohash: false },
     ]);
     // A parameter without a link around it.
-    expect(read(`infohash=${A}`)).toEqual([{ line: 1, id: A, kind: "infohash" }]);
-    expect(read(`Sports id=${A}`)).toEqual([{ line: 1, id: A, kind: "content-id" }]);
-    expect(read(`content_id=${A}`)).toEqual([{ line: 1, id: A, kind: "content-id" }]);
+    expect(read(`infohash=${A}`)).toEqual([{ line: 1, id: A, isInfohash: true }]);
+    expect(read(`Sports id=${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
+    expect(read(`content_id=${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
     // Not a parameter of that name.
-    expect(read(`uuid=${A}`)).toEqual([{ line: 1, id: A, kind: null }]);
-    expect(read(`my_id=${A}`)).toEqual([{ line: 1, id: A, kind: null }]);
+    expect(read(`uuid=${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
+    expect(read(`my_id=${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
   });
 
   it("finds an identifier inside a link no single stream is read from", () => {
-    expect(read(`http://proxy.example/pid/${A}/stream.mp4`)).toEqual([{ line: 1, id: A, kind: null }]);
-    expect(read(`https://example.com/?q=${A}`)).toEqual([{ line: 1, id: A, kind: null }]);
+    expect(read(`http://proxy.example/pid/${A}/stream.mp4`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
+    expect(read(`https://example.com/?q=${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
   });
 
   it("gives every identifier of a line an entry", () => {
     expect(read(`${A}, ${B} ${C}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 1, id: B, kind: null },
-      { line: 1, id: C, kind: null },
+      { line: 1, id: A, isInfohash: false },
+      { line: 1, id: B, isInfohash: false },
+      { line: 1, id: C, isInfohash: false },
     ]);
     expect(read(`Both ${A},acestream://${B}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 1, id: B, kind: null },
+      { line: 1, id: A, isInfohash: false },
+      { line: 1, id: B, isInfohash: false },
     ]);
   });
 
   it("gives a line without an identifier an entry too, so it can be reported", () => {
     const entries = parseAceIdList(`${A}\n  not a stream \n${A.slice(1)}\n${A}0\nmagnet:?xt=urn:btih:nothex`);
     expect(entries).toEqual([
-      { line: 1, text: A, ace: { id: A, kind: null }, repeats: undefined },
+      { line: 1, text: A, ace: { id: A, isInfohash: false }, repeats: undefined },
       { line: 2, text: "not a stream", ace: undefined, repeats: undefined },
       // One character short, and one too many.
       { line: 3, text: A.slice(1), ace: undefined, repeats: undefined },
@@ -115,77 +115,76 @@ describe("parseAceIdList", () => {
   });
 
   it("takes nothing but the btih value from a magnet link", () => {
-    expect(read(`magnet:?xt=urn:sha1:${A}&dn=x`)).toEqual([{ line: 1, id: undefined, kind: undefined }]);
-    expect(read(`"magnet:?dn=${B}&xt=urn:btih:${A}"`)).toEqual([{ line: 1, id: A, kind: "infohash" }]);
+    expect(read(`magnet:?xt=urn:sha1:${A}&dn=x`)).toEqual([{ line: 1, id: undefined, isInfohash: undefined }]);
+    expect(read(`"magnet:?dn=${B}&xt=urn:btih:${A}"`)).toEqual([{ line: 1, id: A, isInfohash: true }]);
     // Also when the link doesn't start its piece of the line.
-    expect(read(`[Sports](magnet:?xt=urn:btih:${A}&dn=${B})`)).toEqual([{ line: 1, id: A, kind: "infohash" }]);
+    expect(read(`[Sports](magnet:?xt=urn:btih:${A}&dn=${B})`)).toEqual([{ line: 1, id: A, isInfohash: true }]);
     expect(read("Sports:magnet:?xt=urn:btih:aaaqeayeaudaocajbifqydiob4ibceqt")).toEqual([
-      { line: 1, id: "000102030405060708090a0b0c0d0e0f10111213", kind: "infohash" },
+      { line: 1, id: "000102030405060708090a0b0c0d0e0f10111213", isInfohash: true },
     ]);
     expect(read(`${B},magnet:?xt=urn:btih:${A}`)).toEqual([
-      { line: 1, id: B, kind: null },
-      { line: 1, id: A, kind: "infohash" },
+      { line: 1, id: B, isInfohash: false },
+      { line: 1, id: A, isInfohash: true },
     ]);
-    expect(read(`Sports:magnet:?xt=urn:sha1:${A}`)).toEqual([{ line: 1, id: undefined, kind: undefined }]);
+    expect(read(`Sports:magnet:?xt=urn:sha1:${A}`)).toEqual([{ line: 1, id: undefined, isInfohash: undefined }]);
     // A word that ends in "magnet" starts no link.
-    expect(read(`electromagnet:${A}`)).toEqual([{ line: 1, id: A, kind: null }]);
+    expect(read(`electromagnet:${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
   });
 
   it("reads a link that is escaped inside another link as the link it is", () => {
     expect(read(`plugin://program.plexus/?url=acestream%3A%2F%2F${A}&mode=1`)).toEqual([
-      { line: 1, id: A, kind: null },
+      { line: 1, id: A, isInfohash: false },
     ]);
     expect(
       read(`http://proxy.example/play?url=http%3A%2F%2F127.0.0.1%3A6878%2Face%2Fgetstream%3Finfohash%3D${A}`),
-    ).toEqual([{ line: 1, id: A, kind: "infohash" }]);
+    ).toEqual([{ line: 1, id: A, isInfohash: true }]);
     // A magnet link still gives its btih value only, not the hash in its name.
     expect(read(`http://proxy.example/play?url=magnet%3A%3Fxt%3Durn%3Abtih%3A${A}%26dn%3D${B}`)).toEqual([
-      { line: 1, id: A, kind: "infohash" },
+      { line: 1, id: A, isInfohash: true },
     ]);
     // An escaped space or line end ends a piece, as the character would.
     expect(read(`x%3A${A}%20${B}%0A${C}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 1, id: B, kind: null },
-      { line: 1, id: C, kind: null },
+      { line: 1, id: A, isInfohash: false },
+      { line: 1, id: B, isInfohash: false },
+      { line: 1, id: C, isInfohash: false },
     ]);
   });
 
   it("takes a % for what it is where the text as written has an identifier", () => {
     // `%6d` here is no escape: it is a percent sign and the start of the identifier.
-    expect(read(`Sports 100%${A}`)).toEqual([{ line: 1, id: A, kind: null }]);
+    expect(read(`Sports 100%${A}`)).toEqual([{ line: 1, id: A, isInfohash: false }]);
     expect(read(`${A}%${B}%${C}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 1, id: B, kind: null },
-      { line: 1, id: C, kind: null },
+      { line: 1, id: A, isInfohash: false },
+      { line: 1, id: B, isInfohash: false },
+      { line: 1, id: C, isInfohash: false },
     ]);
-    expect(read("100% wrong %zz %4")).toEqual([{ line: 1, id: undefined, kind: undefined }]);
+    expect(read("100% wrong %zz %4")).toEqual([{ line: 1, id: undefined, isInfohash: undefined }]);
   });
 
   it("says which line an identifier repeats", () => {
     expect(read(`${A}\nSports ${B}\nacestream://${A}\n${B} ${B.toUpperCase()}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 2, id: B, kind: null },
-      { line: 3, id: A, kind: null, repeats: 1 },
-      { line: 4, id: B, kind: null, repeats: 2 },
-      { line: 4, id: B, kind: null, repeats: 2 },
+      { line: 1, id: A, isInfohash: false },
+      { line: 2, id: B, isInfohash: false },
+      { line: 3, id: A, isInfohash: false, repeats: 1 },
+      { line: 4, id: B, isInfohash: false, repeats: 2 },
+      { line: 4, id: B, isInfohash: false, repeats: 2 },
     ]);
     // Twice on one line: the second repeats the line it is on.
     expect(read(`${A} ${A}`)).toEqual([
-      { line: 1, id: A, kind: null },
-      { line: 1, id: A, kind: null, repeats: 1 },
+      { line: 1, id: A, isInfohash: false },
+      { line: 1, id: A, isInfohash: false, repeats: 1 },
     ]);
   });
 
-  it("takes the kind a repeat says for the first one, which is the one that is added", () => {
+  it("takes the first one, which is the one that is added, for an infohash when a repeat says so", () => {
     expect(read(`acestream://${A}\nhttp://127.0.0.1:6878/ace/getstream?infohash=${A}\nid=${A}`)).toEqual([
-      { line: 1, id: A, kind: "infohash" },
-      { line: 2, id: A, kind: "infohash", repeats: 1 },
-      { line: 3, id: A, kind: "content-id", repeats: 1 },
+      { line: 1, id: A, isInfohash: true },
+      { line: 2, id: A, isInfohash: true, repeats: 1 },
+      { line: 3, id: A, isInfohash: false, repeats: 1 },
     ]);
-    // What the first one says itself stays.
     expect(read(`id=${A}\ninfohash=${A}`)).toEqual([
-      { line: 1, id: A, kind: "content-id" },
-      { line: 2, id: A, kind: "infohash", repeats: 1 },
+      { line: 1, id: A, isInfohash: true },
+      { line: 2, id: A, isInfohash: true, repeats: 1 },
     ]);
   });
 
@@ -206,33 +205,33 @@ describe("parseAceIdList", () => {
       `  # ${C}`,
     ].join("\n");
     expect(read(playlist)).toEqual([
-      { line: 4, id: A, kind: null },
-      { line: 7, id: B, kind: "content-id" },
+      { line: 4, id: A, isInfohash: false },
+      { line: 7, id: B, isInfohash: false },
     ]);
     // A piece of a playlist is one too, wherever its first directive is, and however it is written.
     expect(read(`#${C}\n${A}\n\u{FEFF} #extinf:-1,News\n${B}`)).toEqual([
-      { line: 2, id: A, kind: null },
-      { line: 4, id: B, kind: null },
+      { line: 2, id: A, isInfohash: false },
+      { line: 4, id: B, isInfohash: false },
     ]);
   });
 
   it("reads a stream on a line that starts with # in a list that is no playlist, and skips its comments", () => {
     expect(read(`# my list\n#${A}\n#2 ${B}\n# Sports ${C}`)).toEqual([
-      { line: 2, id: A, kind: null },
-      { line: 3, id: B, kind: null },
-      { line: 4, id: C, kind: null },
+      { line: 2, id: A, isInfohash: false },
+      { line: 3, id: B, isInfohash: false },
+      { line: 4, id: C, isInfohash: false },
     ]);
   });
 
   it("takes only a playlist's own lines for a playlist, not a heading that starts alike", () => {
     for (const heading of ["#Extra sports", "#external links", "#EXT", "#EXTM3U8", "#extinfo", "# EXTINF:-1,x"]) {
       expect(read(`${heading}\n#1 ${A}\n#${B}`), heading).toEqual([
-        { line: 2, id: A, kind: null },
-        { line: 3, id: B, kind: null },
+        { line: 2, id: A, isInfohash: false },
+        { line: 3, id: B, isInfohash: false },
       ]);
     }
     for (const directive of ["#EXTM3U", '#EXTM3U url-tvg="http://x.example/epg.xml"', "#extm3u", "#EXTINF:-1,News"]) {
-      expect(read(`${directive}\n#1 ${A}\n${B}`), directive).toEqual([{ line: 3, id: B, kind: null }]);
+      expect(read(`${directive}\n#1 ${A}\n${B}`), directive).toEqual([{ line: 3, id: B, isInfohash: false }]);
     }
   });
 
@@ -240,23 +239,23 @@ describe("parseAceIdList", () => {
     // Runs that patterns like /\/+$/ or /[,;]+$/ would take quadratic time on.
     const long = `${"/".repeat(50_000)}x ${";".repeat(50_000)}x ${"a".repeat(50_000)} ${A}`;
     const started = performance.now();
-    expect(read(long)).toEqual([{ line: 1, id: A, kind: null }]);
+    expect(read(long)).toEqual([{ line: 1, id: A, isInfohash: false }]);
     expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 
 describe("parseOneAceId", () => {
   it("reads the one stream a text names, whatever is around it", () => {
-    expect(parseOneAceId(`acestream://${A}`)).toEqual({ id: A, kind: null });
-    expect(parseOneAceId(` "Sports 1" - magnet:?xt=urn:btih:${A}, `)).toEqual({ id: A, kind: "infohash" });
-    expect(parseOneAceId(`Sports 1\n${A}\n`)).toEqual({ id: A, kind: null });
+    expect(parseOneAceId(`acestream://${A}`)).toEqual({ id: A, isInfohash: false });
+    expect(parseOneAceId(` "Sports 1" - magnet:?xt=urn:btih:${A}, `)).toEqual({ id: A, isInfohash: true });
+    expect(parseOneAceId(`Sports 1\n${A}\n`)).toEqual({ id: A, isInfohash: false });
   });
 
   it("takes one stream that is written several times for one stream", () => {
-    expect(parseOneAceId(`${A} ${A.toUpperCase()}`)).toEqual({ id: A, kind: null });
-    expect(parseOneAceId(`acestream://${A}\nacestream://${A}`)).toEqual({ id: A, kind: null });
-    // With the kind any of them says.
-    expect(parseOneAceId(`Sports ${A} infohash=${A}`)).toEqual({ id: A, kind: "infohash" });
+    expect(parseOneAceId(`${A} ${A.toUpperCase()}`)).toEqual({ id: A, isInfohash: false });
+    expect(parseOneAceId(`acestream://${A}\nacestream://${A}`)).toEqual({ id: A, isInfohash: false });
+    // As an infohash when any of them says so.
+    expect(parseOneAceId(`Sports ${A} infohash=${A}`)).toEqual({ id: A, isInfohash: true });
   });
 
   it("says whether a text names no stream, or several", () => {

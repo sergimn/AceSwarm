@@ -25,8 +25,8 @@ export class PathStartMetrics {
         "Tries to open an engine session, per network path of the engine, by result (opened, load-failed: " +
         "the engine could not load the content, other) and by what it was for (stream: a start or restart, " +
         "standby, move, canary: a canary engine's check of the path) and by how it was asked for (id: by the " +
-        "stream's content ID or infohash, which the engine looks up; kept-file: from the stream's kept " +
-        "transport file, which needs no lookup)",
+        "stream's infohash, which the engine looks up; kept-file: from the stream's kept transport file, " +
+        "which needs no lookup)",
       labelNames: ["path", "result", "by", "via"],
       registers,
     });
@@ -34,13 +34,12 @@ export class PathStartMetrics {
       name: "aceswarm_path_session_open_seconds",
       help:
         "How long each try to open an engine session took, from the request to the engine's answer, per " +
-        "network path of the engine, by result and by how it was asked for (as aceswarm_path_session_opens_total); " +
-        "a try by identifier that tried both kinds of id is one try, timed over both",
+        "network path of the engine, by result and by how it was asked for (as aceswarm_path_session_opens_total)",
       labelNames: ["path", "result", "via"],
-      // A tenth of a second to three minutes, with bounds on either side of the times a blocked
-      // lookup takes: an engine answers after about 45 s per kind of id (or at once when the lookup's
-      // servers refuse it), and a request times out after 90 s per kind.
-      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40, 50, 60, 80, 100, 120, 180],
+      // A tenth of a second to a minute and a half, with bounds on either side of the time a blocked
+      // lookup takes: an engine answers after about 45 s (or at once when the lookup's servers refuse
+      // it), and a request times out after 90 s.
+      buckets: [0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 40, 50, 60, 80, 100],
       registers,
     });
     this.canaryRuns = new Counter({
@@ -55,7 +54,7 @@ export class PathStartMetrics {
     this.lastOpen = new Gauge({
       name: "aceswarm_path_last_session_open_timestamp_seconds",
       help:
-        "When an engine session last opened on each network path, by a stream's identifier, on an engine that " +
+        "When an engine session last opened on each network path, by a stream's infohash, on an engine that " +
         "had to load its content; no value until one did since the controller started",
       labelNames: ["path"],
       registers,

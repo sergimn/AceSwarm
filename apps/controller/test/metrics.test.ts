@@ -6,6 +6,7 @@ import type { EngineCount, EngineMemory } from "../src/engine-resources.ts";
 import { EnginePlaces } from "../src/engine-places.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
 import type { SharedEngineView } from "../src/shared-engines.ts";
+import { pendingStreamView } from "../src/stream-view.ts";
 
 test("every scrape shows the current values, not the previous scrape's", async () => {
   const registry = new Registry();
@@ -47,8 +48,7 @@ test("exports each engine's estimated cache, its cap when it has one, and peers 
   const registry = new Registry();
   const stream: StreamView = {
     id: "s1",
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: "One",
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",
@@ -407,8 +407,7 @@ test("without a source for the engines' places, their role and path are empty", 
 function streamOnSharedEngine(id: string): StreamView {
   return {
     id,
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: id,
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",
@@ -457,8 +456,7 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
   const registry = new Registry();
   const stream: StreamView = {
     id: "s1",
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: "One",
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",
@@ -508,12 +506,32 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
   expect(await age()).toBeLessThan(40);
 });
 
+test("a stream without its infohash is only counted, and has no series of its own", async () => {
+  const registry = new Registry();
+  const waiting = pendingStreamView(
+    {
+      id: "c".repeat(10),
+      infohash: null,
+      given: "c".repeat(40),
+      name: "One",
+      enabled: true,
+      createdAt: "2026-12-23T10:00:00.000Z",
+    },
+    { failed: false, since: Date.parse("2026-12-23T10:00:00.000Z"), message: "looking up its infohash" },
+    false,
+  );
+  new ControllerMetrics(registry, () => ({ streams: [waiting], paths: [] }), { engineMemory: () => [] });
+  const scrape = await registry.metrics();
+  expect(scrape).toMatch(/^aceswarm_streams_without_infohash 1$/m);
+  expect(scrape).toMatch(/^aceswarm_streams 0$/m);
+  expect(scrape).not.toContain(waiting.id);
+});
+
 test("a disabled stream has no up value, so it is neither an outage nor in the availability", async () => {
   const registry = new Registry();
   const stream: StreamView = {
     id: "s1",
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: "One",
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",
@@ -574,8 +592,7 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   const ago = (ms: number): string => new Date(Date.now() - ms).toISOString();
   const waiting: StreamView = {
     id: "s1",
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: "One",
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",

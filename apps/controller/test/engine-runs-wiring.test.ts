@@ -137,8 +137,7 @@ function wired(act: { remove?: Act; restart?: Act } = {}) {
 function stream(over: Partial<StreamView>): StreamView {
   return {
     id: "s1",
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: "s1",
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",

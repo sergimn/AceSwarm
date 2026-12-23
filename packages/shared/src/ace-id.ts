@@ -1,18 +1,16 @@
 /**
- * Acestream streams are identified either by a content ID or by the infohash of their torrent.
- * Both are 40 hexadecimal characters, so a bare value cannot be told apart: the controller tries
- * one kind with the engine, falls back to the other, and remembers what worked.
+ * People give a stream by its content ID or by its infohash. AceSwarm knows a stream by its infohash
+ * only: it is what engines report for every session, while the content ID is a hash of the
+ * broadcast's transport file, which only Acestream's lookup can lead back to a stream. Both are 40
+ * hexadecimal characters, so a bare value doesn't say which one it is. The controller asks an engine
+ * for the infohash of everything that isn't said to be one (see `InfohashLookup`).
  */
-
-export type AceIdKind = "content-id" | "infohash";
-
-export const ACE_ID_KINDS: readonly AceIdKind[] = ["content-id", "infohash"];
 
 export interface ParsedAceId {
   /** 40 lowercase hexadecimal characters. */
   id: string;
-  /** Kind implied by the input (for example a magnet link), or null when it is ambiguous. */
-  kind: AceIdKind | null;
+  /** The input says that `id` is an infohash (a magnet link does). Otherwise it is either of the two. */
+  isInfohash: boolean;
 }
 
 const HEX_ID = /^[0-9a-f]{40}$/;
@@ -52,15 +50,15 @@ export function parseAceId(input: string): ParsedAceId | undefined {
   const text = input.trim();
   if (/^magnet:/i.test(text)) {
     const id = fromMagnet(text);
-    return id === undefined ? undefined : { id, kind: "infohash" };
+    return id === undefined ? undefined : { id, isInfohash: true };
   }
   const infohash = /[?&]infohash=([0-9a-f]{40})(?:&|$)/i.exec(text)?.[1];
   if (infohash !== undefined) {
-    return { id: infohash.toLowerCase(), kind: "infohash" };
+    return { id: infohash.toLowerCase(), isInfohash: true };
   }
   const contentId = /[?&](?:id|content_id)=([0-9a-f]{40})(?:&|$)/i.exec(text)?.[1];
   if (contentId !== undefined) {
-    return { id: contentId.toLowerCase(), kind: "content-id" };
+    return { id: contentId.toLowerCase(), isInfohash: false };
   }
   // The slashes at the end go in a loop: `/\/+$/` takes time quadratic in a long run of slashes
   // that isn't at the end, and a pasted list can hold a very long line.
@@ -72,19 +70,17 @@ export function parseAceId(input: string): ParsedAceId | undefined {
     .slice(0, end)
     .replace(/^acestream:\/\//i, "")
     .toLowerCase();
-  return HEX_ID.test(bare) ? { id: bare, kind: null } : undefined;
+  return HEX_ID.test(bare) ? { id: bare, isInfohash: false } : undefined;
 }
 
-export function isAceId(value: string): boolean {
-  return HEX_ID.test(value);
-}
+/** How many characters of its infohash make a stream's ID. */
+const STREAM_ID_LENGTH = 10;
 
-/** Kinds to try when starting a session: the known one first, then the other one. */
-export function kindsToTry(known: AceIdKind | null): AceIdKind[] {
-  return known === "infohash" ? ["infohash", "content-id"] : ["content-id", "infohash"];
-}
-
-/** Query parameter the engine's `getstream` expects for a kind. */
-export function getstreamParameter(kind: AceIdKind): "id" | "infohash" {
-  return kind === "infohash" ? "infohash" : "id";
+/**
+ * A stream's ID: the first 10 characters of its infohash. It is the stream's one name for machines,
+ * the same in the page, the API, the metrics, the logs, the engines' container names and the
+ * addresses of its video. Two of a thousand streams share one by chance once in two million lists.
+ */
+export function streamIdOf(infohash: string): string {
+  return infohash.slice(0, STREAM_ID_LENGTH);
 }

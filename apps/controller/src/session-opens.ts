@@ -1,6 +1,6 @@
 import type { PathStatus, PathView, StartHealthState } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
-import { EngineError, LOAD_FAILED, SessionRefusedError } from "./acestream.ts";
+import { EngineError, LOAD_FAILED } from "./acestream.ts";
 import type { EngineHandle } from "./engines.ts";
 import type { PathStartMetrics } from "./path-start-metrics.ts";
 import { PathStartHealth, type OpenResult, type OpenVia } from "./path-start-health.ts";
@@ -14,11 +14,11 @@ export type OpenBy = "stream" | "standby" | "move" | "canary";
 /** A try to open a session of a stream's content on an engine. */
 export interface SessionOpen {
   stream: string;
-  /** The stream's content, as the engine is asked for it. */
-  aceId: string;
+  /** The stream's content. */
+  infohash: string;
   engine: Pick<EngineHandle, "containerId" | "ip">;
   by: OpenBy;
-  /** How the session is asked for; by the stream's identifier when not said. */
+  /** How the session is asked for; by the stream's infohash when not said. */
   via?: OpenVia;
   /** A failure to load the content here, while the stream loads elsewhere, settles that the path fails (see `OpenAttempt`). */
   decisive?: boolean;
@@ -38,24 +38,15 @@ export interface SessionOpensDeps {
 const REMEMBERED_ENGINES = 256;
 
 /**
- * How long, after a stream that could not load its content on a path by its identifier played
- * there from its kept transport file, with no open by an identifier there since, sessions there
+ * How long, after a stream that could not load its content on a path by its infohash played
+ * there from its kept transport file, with no open by an infohash there since, sessions there
  * open from a kept transport file first (see `SessionOpens.lookupMayFail`).
  */
 export const LOOKUP_FAILED_HOLD_MS = 30 * 60_000;
 
-/**
- * How a failed try to open a session ended, from its error (see `OpenResult`). A start that tried
- * both kinds of id only failed to load the content when the engine said so for each of them: the
- * wrong kind is refused with the same words, quickly. One that tried only the kind an engine took
- * before (see `startSessionOfAnyKind`) has the one refusal to go by.
- */
+/** How a failed try to open a session ended, from its error (see `OpenResult`). */
 export function failedOpenResult(error: unknown): OpenResult {
-  if (!(error instanceof EngineError)) {
-    return "other";
-  }
-  const refusals = error instanceof SessionRefusedError ? error.refusals : [error.message];
-  return refusals.length > 0 && refusals.every((refusal) => refusal.includes(LOAD_FAILED)) ? "load-failed" : "other";
+  return error instanceof EngineError && error.message.includes(LOAD_FAILED) ? "load-failed" : "other";
 }
 
 /**
@@ -78,7 +69,7 @@ export class SessionOpens {
   private readonly loaded = new Map<string, Set<string>>();
   /**
    * When a stream last played on each path from its kept file after it could not load its content
-   * there by its identifier, until a session opens there by an identifier.
+   * there by its infohash, until a session opens there by an infohash.
    */
   private readonly lookupFailedAt = new Map<string, number>();
   /** The paths whose counts start at zero. */
@@ -103,7 +94,7 @@ export class SessionOpens {
   async run<T>(open: SessionOpen, attempt: () => Promise<T>): Promise<T> {
     const startedAt = this.now();
     const path = this.deps.enginePath(open.engine.ip);
-    const hadContent = this.loaded.get(open.engine.containerId)?.has(open.aceId) === true;
+    const hadContent = this.loaded.get(open.engine.containerId)?.has(open.infohash) === true;
     let result: OpenResult = "opened";
     try {
       return await attempt();
@@ -129,7 +120,7 @@ export class SessionOpens {
    * The engine has this content already: a stream took over the session a previous run of the
    * controller left on it. Its next sessions of it open without the lookup.
    */
-  tookOver(open: Pick<SessionOpen, "engine" | "aceId">): void {
+  tookOver(open: Pick<SessionOpen, "engine" | "infohash">): void {
     this.remember(open);
   }
 
@@ -154,7 +145,7 @@ export class SessionOpens {
 
   /**
    * A stream played on the engine's path from a session opened from its kept transport file;
-   * `afterFailedLookup` when the engine could not load its content there by its identifier just
+   * `afterFailedLookup` when the engine could not load its content there by its infohash just
    * before. It shows that streams with a kept file start there (see `PathStartHealth`), and in
    * the second case, that the lookup fails there and not the content.
    */
@@ -173,8 +164,8 @@ export class SessionOpens {
   /**
    * The content lookup may fail on the engine's path, as far as the tries tell: the path is not
    * `ok`, or within `LOOKUP_FAILED_HOLD_MS` a stream played there from its kept transport file
-   * after it could not load its content there by its identifier, with no session opening there by
-   * an identifier since. It only decides which way a stream with a kept file opens first (see
+   * after it could not load its content there by its infohash, with no session opening there by
+   * an infohash since. It only decides which way a stream with a kept file opens first (see
    * `StreamRecord.openSession`).
    */
   lookupMayFail(engine: Pick<EngineHandle, "ip">): boolean {
@@ -205,9 +196,9 @@ export class SessionOpens {
     });
   }
 
-  private remember({ engine, aceId }: Pick<SessionOpen, "engine" | "aceId">): void {
+  private remember({ engine, infohash }: Pick<SessionOpen, "engine" | "infohash">): void {
     const contents = this.loaded.get(engine.containerId) ?? new Set<string>();
-    contents.add(aceId);
+    contents.add(infohash);
     // Newest last, so the first is the engine heard of longest ago.
     this.loaded.delete(engine.containerId);
     this.loaded.set(engine.containerId, contents);

@@ -8,8 +8,8 @@ import type { StartHealthState } from "@aceswarm/shared/api-types";
 export type OpenResult = "opened" | "load-failed" | "other";
 
 /**
- * How a session was asked for: by the stream's identifier (its content ID or infohash), which the
- * engine looks up, or from the stream's kept transport file, which needs no lookup.
+ * How a session was asked for: by the stream's infohash, which the engine looks up, or from the
+ * stream's kept transport file, which needs no lookup.
  */
 export type OpenVia = "id" | "kept-file";
 
@@ -28,7 +28,7 @@ export interface OpenAttempt {
   endedAt: number;
   /** The path the stream plays from as the try ends, or null while it doesn't play. */
   playingOn: string | null;
-  /** How the session was asked for; by the stream's identifier when not said. */
+  /** How the session was asked for; by the stream's infohash when not said. */
   via?: OpenVia;
   /**
    * The try settles it: if the content does not load here while the stream loads elsewhere, the
@@ -115,7 +115,7 @@ const REASONS = {
  * A session opened from a stream's kept transport file needs no lookup, so neither it nor its
  * failure counts here: the engine opens a stale file all the same. A stream that then played from
  * it (`playedFromFile`) shows that streams with such a file start there: a path that would be
- * `failing` is `known-only` instead, until a session opens there by a stream's identifier, or the
+ * `failing` is `known-only` instead, until a session opens there by a stream's infohash, or the
  * path goes down.
  * Nothing counts while the gateway says the path is down, and a path that comes back up starts `ok`.
  */

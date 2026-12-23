@@ -93,8 +93,7 @@ const pipeline: PipelineStatus = {
 
 const stream: StreamConfig = {
   id: "s1",
-  aceId: "a".repeat(40),
-  aceIdKind: "content-id",
+  infohash: "a".repeat(40),
   name: "Test",
   enabled: true,
   createdAt: new Date(0).toISOString(),
@@ -106,8 +105,8 @@ const stream: StreamConfig = {
 };
 
 interface Fakes {
-  /** The infohash the engine's stats say the session plays. */
-  infohash?: string;
+  /** The engines give the transport file of what they play. */
+  givesFile?: boolean;
   /** The stream's kept transport file, in the store. */
   transportFile?: KeptTransportFile;
   /** The stream's name, in the store ("Test" by default). */
@@ -344,13 +343,14 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
         speedUp: 0,
         downloaded: fakes.totals?.get(statUrl)?.downloaded ?? 0,
         uploaded: fakes.totals?.get(statUrl)?.uploaded ?? 0,
-        ...(fakes.infohash !== undefined && { infohash: fakes.infohash }),
         ...(fakes.diskCaches?.has(statUrl) === true && { diskCache: fakes.diskCaches.get(statUrl) }),
       };
     },
     transportFile: (baseUrl: string, infohash: string) => {
       transportFileAsks.push({ baseUrl, infohash });
-      return Promise.resolve("QWNlU3RyZWFtVHJhbnNwb3J0AAI=");
+      return fakes.givesFile === true
+        ? Promise.resolve("QWNlU3RyZWFtVHJhbnNwb3J0AAI=")
+        : Promise.reject(new EngineError("transport file: cannot get transport file"));
     },
     contentName: (baseUrl: string, infohash: string) => {
       contentNameAsks.push({ baseUrl, infohash });
@@ -699,14 +699,13 @@ test("gives a starting engine its path before its API answers", async () => {
 });
 
 test("keeps the transport file of what it plays, from the engine it plays from", async () => {
-  const infohash = "c".repeat(40);
-  const fake = supervisor([direct], { video: { on: true }, infohash });
+  const fake = supervisor([direct], { video: { on: true }, givesFile: true });
   await fake.instance.tick();
   await fake.instance.tick();
   // The file is asked for in the background.
   await setImmediate();
-  expect(fake.transportFileAsks).toEqual([{ baseUrl: engine.baseUrl, infohash }]);
-  expect(fake.saved().transportFile).toMatchObject({ infohash, data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" });
+  expect(fake.transportFileAsks).toEqual([{ baseUrl: engine.baseUrl, infohash: stream.infohash }]);
+  expect(fake.saved().transportFile).toMatchObject({ data: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" });
 
   // The stream has it now: it shows, and the next polls ask for nothing.
   expect(fake.instance.view().transportFileKeptAt).toBe(fake.saved().transportFile?.keptAt);
@@ -742,13 +741,12 @@ test("keeps what the engine it plays from says of its cache, for the metrics", a
 });
 
 test("names a stream added without a name after its broadcast, from the engine it plays from", async () => {
-  const infohash = "c".repeat(40);
-  const fake = supervisor([direct], { video: { on: true }, infohash, name: defaultStreamName(stream.aceId) });
+  const fake = supervisor([direct], { video: { on: true }, name: defaultStreamName(stream.infohash) });
   await fake.instance.tick();
   await fake.instance.tick();
   // The title is asked for in the background.
   await setImmediate();
-  expect(fake.contentNameAsks).toEqual([{ baseUrl: engine.baseUrl, infohash }]);
+  expect(fake.contentNameAsks).toEqual([{ baseUrl: engine.baseUrl, infohash: stream.infohash }]);
   expect(fake.saved().name).toBe("Channel One HD");
   // The API, the UI, the IPTV playlist and the metrics show the name the stream has now.
   expect(fake.instance.view().name).toBe("Channel One HD");
@@ -760,8 +758,7 @@ test("names a stream added without a name after its broadcast, from the engine i
 test("takes the title an earlier run of the stream gave it, without asking for it", async () => {
   const fake = supervisor([direct], {
     video: { on: true },
-    infohash: "c".repeat(40),
-    name: defaultStreamName(stream.aceId),
+    name: defaultStreamName(stream.infohash),
   });
   // The run before the stream was disabled and enabled again named it after this run began.
   await fake.store.update(stream.id, { name: "Channel One HD" });
@@ -773,7 +770,7 @@ test("takes the title an earlier run of the stream gave it, without asking for i
 });
 
 test("never asks for the title of a stream that has a name", async () => {
-  const fake = supervisor([direct], { video: { on: true }, infohash: "c".repeat(40) });
+  const fake = supervisor([direct], { video: { on: true } });
   await fake.instance.tick();
   await fake.instance.tick();
   await setImmediate();
@@ -5461,7 +5458,7 @@ describe("a path that can't start streams", () => {
   });
 
   test("a stream that has a kept transport file starts on it from the file, which needs no lookup", async () => {
-    const transportFile = { infohash: "c".repeat(40), data: "QUJD", keptAt: "2026-11-30T12:00:00.000Z" };
+    const transportFile = { data: "QUJD", keptAt: "2026-11-30T12:00:00.000Z" };
     for (const state of ["failing", "known-only"] as const) {
       const fake = supervisor([direct, vpn], {
         startHealth: { direct: state },
@@ -5474,7 +5471,7 @@ describe("a path that can't start streams", () => {
       expect(fake.sessions()).toBe(0);
       expect(fake.transcoderStarts).toEqual([`${engine.baseUrl}/play-file`]);
     }
-    // Where the lookup works, it opens by its identifier: the engine looks the content up afresh.
+    // Where the lookup works, it opens by its infohash: the engine looks the content up afresh.
     const ok = supervisor([direct, vpn], { startHealth: {}, favourite: { path: "direct" }, transportFile });
     await ok.instance.tick();
     expect(ok.fileOpens).toEqual([]);

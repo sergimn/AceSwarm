@@ -9,6 +9,7 @@ import {
   resetStack,
   snapshot,
   streamById,
+  waitForInfohash,
   waitForPlaying,
 } from "./helpers.ts";
 import { broadcasts } from "./mesh.ts";
@@ -24,11 +25,11 @@ test.beforeAll(async ({ request }) => {
     `acestream://${second!.contentId}`,
     `magnet:?xt=urn:btih:${third!.infohash}`,
   ]);
-  for (const stream of streams) {
-    await waitForPlaying(request, stream.id);
-  }
-  // A list gives its streams no names, so each takes its broadcast's own title once it plays.
   for (const [index, broadcast] of [first!, second!, third!].entries()) {
+    // The content ID's stream gets another ID with its infohash.
+    streams[index] = await waitForInfohash(request, broadcast.infohash);
+    await waitForPlaying(request, streams[index].id);
+    // A list gives its streams no names, so each takes its broadcast's own title.
     await expect
       .poll(async () => (await streamById(request, streams[index]!.id))?.name, { timeout: 60_000 })
       .toBe(broadcast.title);
@@ -872,12 +873,13 @@ test("goes row by row through the tiles, and keeps its place when a stream is di
   const real = await snapshot(request);
   const disabled = new Set(["Off 1", "Off 2", "Off 3", "Off 4"]);
   const names = ["On 1", "Off 1", "On 2", "On 3", "Off 2", "On 4", "On 5", "Off 3", "Off 4"];
+  const ids = new Map(names.map((name, index) => [name, `copy00000${String(index)}`]));
   const current = (): Snapshot => ({
     ...real,
     generatedAt: new Date().toISOString(),
-    streams: names.map((name, index) => ({
+    streams: names.map((name) => ({
       ...real.streams[0]!,
-      id: `copy000${String(index)}`,
+      id: ids.get(name)!,
       name,
       enabled: !disabled.has(name),
     })),
@@ -918,6 +920,13 @@ test("goes row by row through the tiles, and keeps its place when a stream is di
   disabled.add("On 2");
   await expect(tileNames).toHaveText(["On 1", "On 3", "On 4", "On 5", "Off 1", "On 2", "Off 2", "Off 3", "Off 4"]);
   await expect(tile("On 3")).toBeFocused();
+
+  // The infohash of that one was looked up, which gives it another ID: its new tile has the place
+  // and the focus of the old one.
+  ids.set("On 3", "found00003");
+  await expect(tile("On 3")).toHaveAttribute("data-stream", "found00003");
+  await expect(tile("On 3")).toBeFocused();
+  await expect(tileNames).toHaveText(["On 1", "On 3", "On 4", "On 5", "Off 1", "On 2", "Off 2", "Off 3", "Off 4"]);
   // The page asks for snapshots until it closes, after the test's own request context is gone.
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });

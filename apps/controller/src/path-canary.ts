@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { AceIdKind } from "@aceswarm/shared/ace-id";
 import type { PathAssignment, PathView, StreamView } from "@aceswarm/shared/api-types";
 import type { Logger } from "@aceswarm/shared/logger";
 import type { Counter } from "@prometheus-io/client";
@@ -20,18 +19,17 @@ export const CANARY_RESULTS: readonly CanaryResult[] = ["opened", "load-failed",
 /** The streams that play right now, from the streams' views, with what a canary needs of each. */
 export function playingStreams(views: Iterable<StreamView>): PlayingStream[] {
   return Iterator.from(views)
-    .flatMap(({ id, state, path, aceId, aceIdKind }) =>
-      state === "playing" && path !== null && aceIdKind !== null ? [{ stream: id, path, aceId, kind: aceIdKind }] : [],
+    .flatMap(({ id, state, path, infohash }) =>
+      state === "playing" && path !== null && infohash !== null ? [{ stream: id, path, infohash }] : [],
     )
     .toArray();
 }
 
-/** A stream that plays right now: the path it plays from, its content and the kind of id the engine took. */
+/** A stream that plays right now: the path it plays from and its content. */
 export interface PlayingStream {
   stream: string;
   path: string;
-  aceId: string;
-  kind: AceIdKind;
+  infohash: string;
 }
 
 export interface PathCanaryDeps {
@@ -81,13 +79,13 @@ const ERRORS_IN_A_ROW = 3;
  * the path works again, since once it fails nothing else may try it.
  *
  * A check starts a canary engine on the path and opens a session of a stream that plays right now
- * from another path, with the kind of id that engine took, and so needs no stream that wants the
- * path. The canary reads nothing and serves no viewer: it is removed as soon as the session opened
- * or failed. Its tries count like every other (by `canary`), and the last one is decisive: when it
- * can't load the content, the path fails at once. A check tries a second stream when the first
- * can't load its content, as the count wants two streams. A path is first checked once it has been
- * `suspect` for `delayMs`, and then after a wait that doubles each time, up to `maxWaitMs`, for as
- * long as it does not start streams.
+ * from another path, by its infohash, and so needs no stream that wants the path. The canary reads
+ * nothing and serves no viewer: it is removed as soon as the session opened or failed. Its tries
+ * count like every other (by `canary`), and the last one is decisive: when it can't load the
+ * content, the path fails at once. A check tries a second stream when the first can't load its
+ * content, as the count wants two streams. A path is first checked once it has been `suspect` for
+ * `delayMs`, and then after a wait that doubles each time, up to `maxWaitMs`, for as long as it does
+ * not start streams.
  *
  * There is one canary at a time for the whole stack, apart from the standbys' start slots: it
  * neither waits for a standby nor holds one up. A path that is down, gone or turned off by the
@@ -237,11 +235,11 @@ export class PathCanary {
     streams: readonly PlayingStream[],
   ): Promise<{ result: CanaryResult; detail: string }> {
     let detail = "";
-    for (const [index, { stream, aceId, kind }] of streams.entries()) {
+    for (const [index, { stream, infohash }] of streams.entries()) {
       const decisive = index === streams.length - 1;
       try {
-        const session = await this.deps.opens.run({ stream, aceId, engine, by: "canary", decisive }, async () =>
-          this.deps.ace.startSession(engine.baseUrl, aceId, kind, randomUUID()),
+        const session = await this.deps.opens.run({ stream, infohash, engine, by: "canary", decisive }, async () =>
+          this.deps.ace.startSession(engine.baseUrl, infohash, randomUUID()),
         );
         await this.deps.ace.stopSession(session.commandUrl).catch(() => undefined);
         return { result: "opened", detail: `stream ${stream} opened` };

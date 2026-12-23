@@ -67,7 +67,7 @@ export class StreamSupervisor {
   constructor(stream: StreamConfig, deps: SupervisorDeps) {
     this.deps = deps;
     this.engines = new StreamEngines(stream.id, { ...deps, inFull: () => this.playsInFull() });
-    this.logger = deps.logger.child({ stream: stream.id, aceId: stream.aceId });
+    this.logger = deps.logger.child({ stream: stream.id });
     const failedToOpen = (path: string, loadFailed: boolean): void => {
       this.paths.failedToOpen(path, loadFailed);
     };
