@@ -14,7 +14,11 @@ import type { Tunnel, TunnelManager } from "../src/tunnels.ts";
 const tunnel = { profile: "vpn", pathId: "wg:vpn", iface: "wg-vpn", error: null } as Tunnel;
 
 /** A gateway whose parts record what they are asked to do, in order. */
-async function setup(policy: string | undefined, reconcile: () => Promise<void> = () => Promise.resolve()) {
+async function setup(
+  policy: string | undefined,
+  reconcile: () => Promise<void> = () => Promise.resolve(),
+  reapply: () => Promise<void> = () => Promise.resolve(),
+) {
   const policyDir = await mkdtemp(join(tmpdir(), "aceswarm-gateway-"));
   onTestFinished(async () => {
     await rm(policyDir, { recursive: true, force: true });
@@ -38,7 +42,7 @@ async function setup(policy: string | undefined, reconcile: () => Promise<void> 
     },
     reapply: () => {
       events.push("reapply");
-      return Promise.resolve();
+      return reapply();
     },
   } as unknown as Router;
   const firewall = {
@@ -73,11 +77,11 @@ describe("Gateway.reload", () => {
     expect(outputs).toEqual([["eth0", "wg-vpn"]]);
   });
 
-  it("applies WireGuard only before the tunnels and routing, and leaves the direct interface out", async () => {
+  it("applies WireGuard only first, and cuts engines off before the direct interface is left out", async () => {
     const { gateway, events, outputs } = await setup(JSON.stringify({ version: 1, wireguardOnly: true }));
     await gateway.reload();
     expect(gateway.policy()).toEqual({ wireguardOnly: true });
-    expect(events).toEqual(["direct refused", "reconcile", "outputs", "reapply"]);
+    expect(events).toEqual(["direct refused", "reconcile", "reapply", "outputs"]);
     expect(outputs).toEqual([["wg-vpn"]]);
   });
 
@@ -86,7 +90,15 @@ describe("Gateway.reload", () => {
       Promise.reject(new Error("bad profile")),
     );
     await expect(gateway.reload()).rejects.toThrow("bad profile");
-    expect(events).toEqual(["direct refused", "reconcile", "outputs", "reapply"]);
+    expect(events).toEqual(["direct refused", "reconcile", "reapply", "outputs"]);
+    expect(outputs).toEqual([["wg-vpn"]]);
+  });
+
+  it("still sets what is masqueraded when the routing can't be applied", async () => {
+    const { gateway, outputs } = await setup(JSON.stringify({ version: 1, wireguardOnly: true }), undefined, () =>
+      Promise.reject(new Error("no rules")),
+    );
+    await expect(gateway.reload()).rejects.toThrow("no rules");
     expect(outputs).toEqual([["wg-vpn"]]);
   });
 

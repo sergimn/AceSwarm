@@ -191,17 +191,32 @@ export class Router {
     // Iterate over a copy: assign() writes to the map, and a Map iterator also visits keys that
     // are re-inserted while it runs, which would never end.
     const current = [...this.assignments];
+    // One engine that fails must not stop the others from being cut off: the gateway stops
+    // translating for a path that went right after this.
+    let failure: Error | undefined;
     for (const [ip, assignment] of current) {
       try {
-        await this.applyAssignment(ip, assignment.path, true);
+        await this.reapplyOne(ip, assignment.path);
       } catch (error) {
-        if (!(error instanceof UnknownPathError || error instanceof PathNotAllowedError)) {
-          throw error;
-        }
-        const reason = error instanceof PathNotAllowedError ? "path is off" : "path removed";
-        this.logger.warn({ ip, path: assignment.path }, `${reason}; engine blocked until it gets a new one`);
-        await this.removeAssignment(ip);
+        this.logger.warn({ ip, path: assignment.path, err: error }, "engine path could not be applied again");
+        failure ??= error as Error;
       }
+    }
+    if (failure !== undefined) {
+      throw failure;
+    }
+  }
+
+  private async reapplyOne(ip: string, path: string): Promise<void> {
+    try {
+      await this.applyAssignment(ip, path, true);
+    } catch (error) {
+      if (!(error instanceof UnknownPathError || error instanceof PathNotAllowedError)) {
+        throw error;
+      }
+      const reason = error instanceof PathNotAllowedError ? "path is off" : "path removed";
+      this.logger.warn({ ip, path }, `${reason}; engine blocked until it gets a new one`);
+      await this.removeAssignment(ip);
     }
   }
 
