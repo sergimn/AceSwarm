@@ -98,6 +98,7 @@ export class Player {
   private following = false;
   private readonly navigator: Navigator;
   private readonly watch: WatchReporter;
+  private readonly onEnable: () => void;
   private readonly backButton: HTMLButtonElement;
   /**
    * The browser's time, with the overlay. The player covers the whole window, top bar and its clock
@@ -119,9 +120,11 @@ export class Player {
   /** The player's request to go full screen, until the browser has answered it. */
   private fullscreenRequest: Promise<void> | undefined;
 
-  constructor(navigator: Navigator, watch: WatchReporter) {
+  /** `onEnable` hears that the stream was enabled from here. */
+  constructor(navigator: Navigator, watch: WatchReporter, onEnable: () => void) {
     this.navigator = navigator;
     this.watch = watch;
+    this.onEnable = onEnable;
     this.video = h("video", { className: "player-video", attrs: { playsinline: true, autoplay: true } });
     this.title = h("h2", { className: "player-title" });
     this.addressNote = h("p", { className: "player-address", attrs: { hidden: true, role: "alert" } });
@@ -621,7 +624,10 @@ export class Player {
       return;
     }
     const done = this.disabled
-      ? api.updateStream(id, { enabled: true }).then(() => "Enabling the stream")
+      ? api.updateStream(id, { enabled: true }).then(() => {
+          this.onEnable();
+          return "Enabling the stream";
+        })
       : api.restartStream(id).then(() => "Restarting the stream");
     done
       .then((message) => {

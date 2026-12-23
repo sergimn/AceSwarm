@@ -42,12 +42,16 @@ class App {
   // No tile plays before the first snapshot, which says whether the admin allows Live video.
   private readonly previews = new PreviewManager(this.previewChoice, MAX_PREVIEWS);
   private readonly watch = new WatchReporter();
-  private readonly player = new Player(this.navigator, this.watch);
+  private readonly player = new Player(this.navigator, this.watch, () => {
+    void this.refresh();
+  });
   private readonly grid = new Grid(element("#grid"), this.previews, (id) => {
     this.openPlayer(id);
   });
   private readonly streamForm = new AddStreamDialog(this.navigator);
-  private readonly streamList = new ManageDialog(this.navigator);
+  private readonly streamList = new ManageDialog(this.navigator, () => {
+    void this.refresh();
+  });
   private readonly network = new NetworkDialog(this.navigator);
   private readonly iptv = new IptvDialog(this.navigator);
   private readonly settings = new SettingsDialog(this.navigator, this.previewChoice, (mode) => {
@@ -73,6 +77,8 @@ class App {
   private readonly setupProblemText = element("#setup-problem-text");
   private readonly pageClock = new PageClock();
   private snapshot: Snapshot | undefined;
+  /** How often `refresh` was asked for. */
+  private refreshes = 0;
   private connectionStatus: ConnectionStatus = "connecting";
   private focusedOnce = false;
 
@@ -137,6 +143,25 @@ class App {
     }
     this.focusedOnce = true;
     (this.grid.firstTile() ?? element("[data-action=add]")).focus();
+  }
+
+  /**
+   * Shows a change made here right away. The controller sends a snapshot every 2 seconds, not one for
+   * each change: until then the grid, and the Streams dialog if it is opened again, would still have
+   * the stream where it was.
+   */
+  private async refresh(): Promise<void> {
+    const refresh = ++this.refreshes;
+    try {
+      const snapshot = await api.snapshot();
+      // An answer that took long is dropped when another change was made meanwhile, which asks for a
+      // snapshot of its own, or when the controller sent a newer one.
+      if (refresh === this.refreshes && snapshot.generatedAt >= (this.snapshot?.generatedAt ?? "")) {
+        this.render(snapshot);
+      }
+    } catch {
+      // The controller's next snapshot shows it.
+    }
   }
 
   /** What keeps streams from starting, above them; the controller says what to do about it. */

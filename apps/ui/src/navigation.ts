@@ -1,4 +1,4 @@
-import { isBackKey, keyDirection, pickNext, type Box, type Direction } from "./spatial.ts";
+import { isBackKey, keyDirection, nextRow, pickNext, type Box, type Direction } from "./spatial.ts";
 
 const FOCUSABLE = [
   "button:not([disabled])",
@@ -31,6 +31,9 @@ function inPageEnd(element: HTMLElement): boolean {
   return element.closest(PAGE_END) !== null;
 }
 
+/** What holds rows of elements, like the grid of tiles: up and down go from a row to the one next to it. */
+const ROWS = "[data-nav-rows]";
+
 function toBox(element: Element): Box {
   const rect = element.getBoundingClientRect();
   return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
@@ -53,6 +56,19 @@ function stickyPart(element: HTMLElement, root: HTMLElement): HTMLElement {
 function nearest(from: HTMLElement, candidates: readonly HTMLElement[], direction: Direction): HTMLElement | undefined {
   const boxes = candidates.map((candidate) => toBox(candidate));
   return candidates[pickNext(toBox(from), boxes, direction)];
+}
+
+/** The nearest element of the row above or below, when `from` is in rows of elements and there is one. */
+function nearestInNextRow(
+  from: HTMLElement,
+  candidates: readonly HTMLElement[],
+  direction: "up" | "down",
+): HTMLElement | undefined {
+  const rows = from.closest(ROWS);
+  const inRows = candidates.filter((candidate) => rows?.contains(candidate) === true);
+  const boxes = inRows.map((candidate) => toBox(candidate));
+  const row = nextRow(toBox(from), boxes, direction).flatMap((index) => inRows[index] ?? []);
+  return nearest(from, row, direction);
 }
 
 function isVisible(element: HTMLElement): boolean {
@@ -251,11 +267,8 @@ export class Navigator {
     // the grid's left edge leads to the sticky rail beside it.
     let next: HTMLElement | undefined;
     if (vertical) {
-      next = nearest(
-        current,
-        others.filter((item) => stickyPart(item, root) === part),
-        direction,
-      );
+      const scrolling = others.filter((item) => stickyPart(item, root) === part);
+      next = nearestInNextRow(current, scrolling, direction) ?? nearest(current, scrolling, direction);
     }
     next ??= nearest(current, others, direction);
     if (next === undefined) {

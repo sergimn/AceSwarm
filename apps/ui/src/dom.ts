@@ -35,6 +35,21 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return element;
 }
 
+/**
+ * Puts the elements at the start of `parent` in this order, without touching the ones that are in
+ * place already: an element that is moved drops its focus.
+ */
+export function placeInOrder(parent: HTMLElement, elements: readonly HTMLElement[]): void {
+  for (const [index, element] of elements.entries()) {
+    const there = parent.children[index];
+    if (there === undefined) {
+      parent.append(element);
+    } else if (there !== element) {
+      there.before(element);
+    }
+  }
+}
+
 /** Sets an element's text, leaving it alone when it already says that. */
 export function setText(element: HTMLElement, text: string): void {
   if (element.textContent !== text) {
