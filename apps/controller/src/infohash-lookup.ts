@@ -41,7 +41,7 @@ export interface LookupView {
 export interface InfohashLookupDeps {
   store: Pick<StreamStore, "listAll" | "settle" | "remove">;
   /** The engines to ask: each path's shared engine, which is started for it where there is none. */
-  shared: Pick<SharedEngines, "acquire" | "releaseStandby" | "view">;
+  shared: Pick<SharedEngines, "acquire" | "release" | "view">;
   ace: Pick<AcestreamClient, "lookUp">;
   /** The paths an engine may use now, those that are up; none while no engine should run. */
   paths: () => PathView[];
@@ -293,7 +293,7 @@ export class InfohashLookup {
   private async askOn(path: string, stream: PendingStream): Promise<FoundStream> {
     // Not a stream's ID: the engine would take the lookup for a session of that stream.
     const user = `lookup-${randomUUID()}`;
-    const engine = await this.deps.shared.acquire(path, user, "standby");
+    const engine = await this.deps.shared.acquire(path, user, "lookup");
     let found = false;
     try {
       const ask = async (by: AskedBy): Promise<LookedUp> =>
@@ -310,7 +310,7 @@ export class InfohashLookup {
       };
     } finally {
       // An engine that finds nothing isn't kept for it: streams nobody can find would keep it for good.
-      await this.deps.shared.releaseStandby(engine, user, found);
+      await this.deps.shared.release(engine, user, found);
     }
   }
 }

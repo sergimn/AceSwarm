@@ -43,7 +43,7 @@ export function standbyView(standby: StandbyEngine, hotWithinMs: number): Standb
   return {
     path: standby.path,
     state,
-    engine: standby.engine === undefined ? null : { name: standby.engine.name, shared: standby.shared },
+    engine: standby.engine === undefined ? null : { name: standby.engine.name },
     reason: brief(standby.reason(state)),
   };
 }
@@ -141,7 +141,6 @@ export function learnFromReaders(
     // data older than what a check already learned while this answer was on its way.
     if (standby !== undefined && at !== undefined && at >= (standby.openedAt ?? 0) && at >= (standby.lastDataAt ?? 0)) {
       standby.lastDataAt = at;
-      standby.played = true;
     }
   }
 }

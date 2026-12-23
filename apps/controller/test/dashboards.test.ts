@@ -274,7 +274,7 @@ test("both dashboards show each peer's traffic in the range and its speed, from 
       expect(expr).not.toMatch(/\bby ?\([^)]*\bengine\b/);
     }
     // In range: what the totals grew by over the whole range, the bytes the gateway counted.
-    expect(traffic[0]?.match(/\[[^\]]+\]/g)).toEqual(["[$__range]", "[$__range]", "[$__range]", "[$__range]"]);
+    expect(traffic[0]?.match(/\[[^\]]+\]/g)).toEqual(["[$__range]", "[$__range]", "[$__range]"]);
     expect(traffic[0]).toContain("increase(aceswarm_engine_peer_bytes_total{");
     expect(speed.filter((expr) => !expr.includes("aceswarm_engine_peer_speed_bytes{"))).toEqual([]);
   }

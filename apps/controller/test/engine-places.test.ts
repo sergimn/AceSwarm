@@ -49,16 +49,13 @@ test("an engine is the one its stream plays from, a standby, a kept one or a pat
     stream("s1", {
       engine: { name: "e1", shared: false },
       standbys: [
-        { path: "wg:a", state: "hot", engine: { name: "e2", shared: false }, reason: null },
+        { path: "wg:a", state: "hot", engine: { name: "e2" }, reason: null },
         // Still starting: its engine has no name yet.
         { path: "wg:c", state: "starting", engine: null, reason: null },
       ],
     }),
-    // Plays from the shared engine, with a standby session on another: neither is an engine of its own.
-    stream("s2", {
-      engine: { name: "shared-direct-1", shared: true },
-      standbys: [{ path: "wg:a", state: "hot", engine: { name: "shared-wg-a-1", shared: true }, reason: null }],
-    }),
+    // Plays from the shared engine, which is not an engine of its own.
+    stream("s2", { engine: { name: "shared-direct-1", shared: true } }),
   ];
   const engines = [own("e1"), own("e2"), own("e3"), SHARED];
   expect(places.resolve(engines, streams)).toEqual([
@@ -73,7 +70,7 @@ test("a failover swaps the roles of two engines, and each keeps its path", () =>
   const { places } = placesWith();
   const before = stream("s1", {
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2" }, reason: null }],
   });
   const engines = [own("e1"), own("e2")];
   expect(places.resolve(engines, [before]).map((place) => place.role)).toEqual(["playing", "standby"]);
@@ -81,7 +78,7 @@ test("a failover swaps the roles of two engines, and each keeps its path", () =>
   const after = stream("s1", {
     path: "wg:a",
     engine: { name: "e2", shared: false },
-    standbys: [{ path: "direct", state: "starting", engine: { name: "e1", shared: false }, reason: null }],
+    standbys: [{ path: "direct", state: "starting", engine: { name: "e1" }, reason: null }],
   });
   expect(places.resolve(engines, [after])).toEqual([
     { role: "standby", path: "direct" },
@@ -93,7 +90,7 @@ test("an engine in no list keeps the place it had for a while, then counts as a 
   const { places, clock } = placesWith();
   const playing = stream("s1", {
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2" }, reason: null }],
   });
   const engines = [own("e1"), own("e2")];
   places.resolve(engines, [playing]);
@@ -155,7 +152,7 @@ test("the engine a stream plays from wins over a standby or a kept engine of the
   const both = stream("s1", {
     path: "wg:a",
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e1", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e1" }, reason: null }],
   });
   expect(places.resolve([own("e1")], [both])).toEqual([{ role: "playing", path: "wg:a" }]);
 });
@@ -171,7 +168,7 @@ test("says what an engine that is about to go was for: its place at the last loo
   const engines = [own("e1"), own("e2"), own("e3")];
   const playing = stream("s1", {
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2" }, reason: null }],
   });
   // Never looked at: nothing is known of it.
   expect(places.placeOf("e1")).toBeUndefined();

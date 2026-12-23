@@ -365,6 +365,13 @@ jobs:
           e2e/mesh.sh status || true
           e2e/stack.sh logs > e2e-stack.log 2>&1 || true
           tail -n 200 e2e-stack.log
+          # Of the whole run: whether the transcoder still has to open a source again after a move to a
+          # standby, now that every session is opened for several readers.
+          echo "Standby sessions taken over: $(grep -cF "took over a standby's session" e2e-stack.log)"
+          grep -E '"how":"released"|"(textAnswers|failedOpens)":[1-9]' e2e-stack.log ||
+            echo "In none of them did the engine turn a reader away"
+          grep -F "ffmpeg failed before any video; opening the source again" e2e-stack.log ||
+            echo "No run opened its source again"
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5

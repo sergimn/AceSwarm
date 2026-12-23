@@ -24,7 +24,7 @@ test("every scrape shows the current values, not the previous scrape's", async (
   expect(await registry.metrics()).not.toContain("aceswarm_engines{");
 
   viewers = [{ viewer: "0123456789abcdef", stream: "s1", device: "Chrome on TV", since: "2026-11-05T19:00:00.000Z" }];
-  shared = [{ path: "direct", engine: "aceswarm-engine-shared-direct-1", streams: 2, standbys: 0, retiring: false }];
+  shared = [{ path: "direct", engine: "aceswarm-engine-shared-direct-1", streams: 2, retiring: false }];
   engines = { own: 3, shared: 0, canary: 0 };
   const scrape = await registry.metrics();
   expect(scrape).toContain('aceswarm_viewer_watching{viewer="0123456789abcdef",device="Chrome on TV",stream="s1"} 1');
@@ -149,7 +149,7 @@ test("exports whether each engine says it is connected under its place, and noth
   const stream = {
     ...streamOnSharedEngine("s1"),
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2" }, reason: null }],
   };
   const said = new Map<string, boolean>([
     ["e1", true],
@@ -176,7 +176,7 @@ test("exports what engines with their cache on disk say of it under their place,
   const stream = {
     ...streamOnSharedEngine("s1"),
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot" as const, engine: { name: "e2" }, reason: null }],
   };
   const onDisk = (engine: string, ip?: string): EngineMemory => ({
     ...sample(engine, ip),
@@ -240,7 +240,7 @@ test("exports each engine's traffic with its peers under the engine's place: byt
   const stream: StreamView = {
     ...streamOnSharedEngine("s1"),
     engine: { name: "e1", shared: false },
-    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2", shared: false }, reason: null }],
+    standbys: [{ path: "wg:a", state: "hot", engine: { name: "e2" }, reason: null }],
   };
   let traffic: Record<string, PeerTraffic[]> | undefined = {
     "172.31.250.130": [trafficOf("1.1.1.1", "AU", [165_000, 3250], [20_000, 0])],

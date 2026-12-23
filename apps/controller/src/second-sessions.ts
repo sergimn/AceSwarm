@@ -1,5 +1,4 @@
 import type { EngineHandle } from "./engines.ts";
-import type { ControllerMetrics } from "./metrics.ts";
 import type { EngineMove } from "./stream-engines.ts";
 
 /**
@@ -13,11 +12,4 @@ export function staysOn(move: Pick<EngineMove, "from" | "session">, engine: Engi
   return (
     move.session !== undefined && engine.containerId === move.from.containerId && engine.baseUrl === move.from.baseUrl
   );
-}
-
-/** Starts a stream's counts of moves that avoided a second session at zero, so that `increase()` sees its first. */
-export function zeroAvoided(metrics: ControllerMetrics, stream: string): void {
-  for (const how of ["took", "removed", "stayed"]) {
-    metrics.secondSessionsAvoided.inc({ stream, how }, 0);
-  }
 }

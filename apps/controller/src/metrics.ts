@@ -147,8 +147,8 @@ export class ControllerMetrics {
   readonly pathSwitches: Counter<"stream" | "from" | "to">;
   /** Starts that a hot standby made (see `StreamFailover.startFrom`), by the path and why it could. */
   readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
-  /** Tries to move to a shared engine that opened no second session of the stream's content there (see `StreamStandbys.claim`). */
-  readonly secondSessionsAvoided: Counter<"stream" | "how">;
+  /** Tries to move to a shared engine that opened no second session of the stream's content there (see `staysOn`). */
+  readonly secondSessionsAvoided: Counter<"stream">;
   readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
@@ -200,13 +200,10 @@ export class ControllerMetrics {
     this.secondSessionsAvoided = new Counter({
       name: "aceswarm_stream_second_sessions_avoided_total",
       help:
-        "Tries of a stream to move to a path's shared engine that opened no second session of its content there, by " +
-        "how: took (the move took the session its standby there was still opening, or one a failover to the standby " +
-        "had failed to), removed (the move removed its standby there first, and waited until its session was " +
-        "stopped, before it opened its own) or stayed (the engine was the one the stream plays from). A move that " +
-        "fails and is tried again counts again. A stop of one session of a content ends every session of it on " +
-        "that engine",
-      labelNames: ["stream", "how"],
+        "Tries of a stream to move to a path's shared engine that opened no second session of its content there, " +
+        "because the engine was the one the stream plays from. A move that fails and is tried again counts again. " +
+        "A stop of one session of a content ends every session of it on that engine",
+      labelNames: ["stream"],
       registers,
     });
     this.engineStarts = new Counter({
@@ -286,7 +283,7 @@ export class ControllerMetrics {
         const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
         const ofEngines = Object.values(engineFigures);
-        const others = [...ofEngines, viewers, watching, sharedStreams, sharedStandbys, kept];
+        const others = [...ofEngines, viewers, watching, sharedStreams, kept];
         for (const gauge of [...gauges, ...others, standbys, peerBytes, peerSpeed]) {
           gauge.reset();
         }
@@ -338,7 +335,6 @@ export class ControllerMetrics {
             { path: engine.path, engine: engine.engine, retiring: String(engine.retiring) },
             engine.streams,
           );
-          sharedStandbys.set({ path: engine.path, engine: engine.engine }, engine.standbys);
         }
         setEngineGauges(
           engineFigures,
@@ -509,12 +505,6 @@ export class ControllerMetrics {
       name: "aceswarm_shared_engine_streams",
       help: "Streams playing from each shared engine",
       labelNames: ["path", "engine", "retiring"],
-      registers,
-    });
-    const sharedStandbys = new Gauge({
-      name: "aceswarm_shared_engine_standbys",
-      help: "Streams of other paths with a standby session on each shared engine",
-      labelNames: ["path", "engine"],
       registers,
     });
     const standbys = new Gauge({

@@ -128,7 +128,7 @@ export class EnginePlaces {
     }
     for (const stream of streams) {
       for (const standby of stream.standbys) {
-        if (standby.engine?.shared === false) {
+        if (standby.engine !== null) {
           places.set(standby.engine.name, { role: "standby", path: standby.path });
         }
       }

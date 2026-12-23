@@ -2091,7 +2091,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "The data our engines exchanged with each peer in the dashboard's range (aceswarm_engine_peer_bytes_total), by the peer's address and country, with a bar for each direction: down (green) is what the peer sent us, up (blue) what we sent it. The 50 largest, each summed over every engine the peer was a peer of. From the gateway's connection table, so headers and acknowledgements count too, and only the engines' traffic with the internet: a peer on the engines' own network, such as a hot standby, is not there. With streams chosen above: the peers of those streams' own engines (the one each plays from, its standbys and the engines kept after a failed move), and of the shared engine of every path they use, which are the peers of all its streams. A peer counts once it exchanged 16 KiB with an engine, from the first time Prometheus reads it there to the last: what it moved before and after, up to about half a minute each, is left out. An engine that changes what it is for (a failover makes the playing engine a standby) counts each byte once, for what it was for then.",
+      "description": "The data our engines exchanged with each peer in the dashboard's range (aceswarm_engine_peer_bytes_total), by the peer's address and country, with a bar for each direction: down (green) is what the peer sent us, up (blue) what we sent it. The 50 largest, each summed over every engine the peer was a peer of. From the gateway's connection table, so headers and acknowledgements count too, and only the engines' traffic with the internet: a peer on the engines' own network, such as a hot standby, is not there. With streams chosen above: the peers of those streams' own engines (the one each plays from, its standbys and the engines kept after a failed move), and of the shared engine of every path they play on, which are the peers of all its streams. A peer counts once it exchanged 16 KiB with an engine, from the first time Prometheus reads it there to the last: what it moved before and after, up to about half a minute each, is left out. An engine that changes what it is for (a failover makes the playing engine a standby) counts each byte once, for what it was for then.",
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -2100,7 +2100,7 @@
       },
       "targets": [
         {
-          "expr": "topk(50, sum by (peer, country, direction) (increase(aceswarm_engine_peer_bytes_total{stream=~\"$stream\",role!=\"shared\"}[$__range]) or increase(aceswarm_engine_peer_bytes_total{role=\"shared\"}[$__range]) * on (path) group_left () max by (path) (max_over_time(aceswarm_stream_path{stream=~\"$stream\"}[$__range]) or max_over_time(aceswarm_stream_standby{stream=~\"$stream\"}[$__range]))) > 0)",
+          "expr": "topk(50, sum by (peer, country, direction) (increase(aceswarm_engine_peer_bytes_total{stream=~\"$stream\",role!=\"shared\"}[$__range]) or increase(aceswarm_engine_peer_bytes_total{role=\"shared\"}[$__range]) * on (path) group_left () max by (path) (max_over_time(aceswarm_stream_path{stream=~\"$stream\"}[$__range]))) > 0)",
           "range": false,
           "instant": true,
           "legendFormat": "{{direction}} {{peer}} {{country}}",
@@ -2165,7 +2165,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How fast our engines exchange data with each peer (aceswarm_engine_peer_speed_bytes), by the peer's address and country: the 20 fastest each way at each moment, each summed over the engines it is a peer of. It is what the gateway counted between its last two looks at its connection table (5 seconds by default) at the moment Prometheus collects, so a snapshot and not an average. Above zero: from the peer to us. Below zero: from us to the peer. A peer has no line while nothing moves. From the gateway's connection table, so headers and acknowledgements count too, and only the engines' traffic with the internet: a peer on the engines' own network, such as a hot standby, is not there. With streams chosen above: the peers of those streams' own engines (the one each plays from, its standbys and the engines kept after a failed move), and of the shared engine of every path they use, which are the peers of all its streams.",
+      "description": "How fast our engines exchange data with each peer (aceswarm_engine_peer_speed_bytes), by the peer's address and country: the 20 fastest each way at each moment, each summed over the engines it is a peer of. It is what the gateway counted between its last two looks at its connection table (5 seconds by default) at the moment Prometheus collects, so a snapshot and not an average. Above zero: from the peer to us. Below zero: from us to the peer. A peer has no line while nothing moves. From the gateway's connection table, so headers and acknowledgements count too, and only the engines' traffic with the internet: a peer on the engines' own network, such as a hot standby, is not there. With streams chosen above: the peers of those streams' own engines (the one each plays from, its standbys and the engines kept after a failed move), and of the shared engine of every path they play on, which are the peers of all its streams.",
       "gridPos": {
         "h": 10,
         "w": 12,
@@ -2174,7 +2174,7 @@
       },
       "targets": [
         {
-          "expr": "topk(20, sum by (peer, country) (aceswarm_engine_peer_speed_bytes{stream=~\"$stream\",role!=\"shared\",direction=\"down\"} or aceswarm_engine_peer_speed_bytes{role=\"shared\",direction=\"down\"} * on (path) group_left () max by (path) (aceswarm_stream_path{stream=~\"$stream\"} or aceswarm_stream_standby{stream=~\"$stream\"})))",
+          "expr": "topk(20, sum by (peer, country) (aceswarm_engine_peer_speed_bytes{stream=~\"$stream\",role!=\"shared\",direction=\"down\"} or aceswarm_engine_peer_speed_bytes{role=\"shared\",direction=\"down\"} * on (path) group_left () max by (path) (aceswarm_stream_path{stream=~\"$stream\"})))",
           "range": true,
           "instant": false,
           "legendFormat": "down {{peer}} {{country}}",
@@ -2185,7 +2185,7 @@
           }
         },
         {
-          "expr": "topk(20, sum by (peer, country) (aceswarm_engine_peer_speed_bytes{stream=~\"$stream\",role!=\"shared\",direction=\"up\"} or aceswarm_engine_peer_speed_bytes{role=\"shared\",direction=\"up\"} * on (path) group_left () max by (path) (aceswarm_stream_path{stream=~\"$stream\"} or aceswarm_stream_standby{stream=~\"$stream\"})))",
+          "expr": "topk(20, sum by (peer, country) (aceswarm_engine_peer_speed_bytes{stream=~\"$stream\",role!=\"shared\",direction=\"up\"} or aceswarm_engine_peer_speed_bytes{role=\"shared\",direction=\"up\"} * on (path) group_left () max by (path) (aceswarm_stream_path{stream=~\"$stream\"})))",
           "range": true,
           "instant": false,
           "legendFormat": "up {{peer}} {{country}}",
@@ -4291,13 +4291,13 @@
     },
     {
       "type": "timeseries",
-      "title": "Second sessions avoided per hour, by how",
+      "title": "Second sessions avoided per hour",
       "id": 93,
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Tries of a stream to move to a path's shared engine, in the hour before each point, that opened no second session of its content there (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own or its standby's cuts the stream as soon as either goes. took (green): the stream's standby on that path was still opening its session, or a failover to it had failed, and the move took that session over instead of opening one next to it (a ready standby is taken as always and not counted). removed (orange): the move removed the stream's standby on that path first, waited until it and its session were gone, and only then opened its own. stayed (blue): the engine the move ended on was the one the stream plays from, with its session, so there was nothing to move. A move that fails and is tried again counts again. Only engines shared per path have these. Hover to tell the streams apart.",
+      "description": "Tries of a stream to move to a path's shared engine, in the hour before each point, that opened no second session of its content there, because the engine was the one the stream plays from already (aceswarm_stream_second_sessions_avoided_total). An engine ends every session of a content on it when one of them is stopped, so a second session next to the stream's own would cut the stream as soon as either goes. A move that fails and is tried again counts again.",
       "gridPos": {
         "h": 8,
         "w": 8,
@@ -4306,10 +4306,10 @@
       },
       "targets": [
         {
-          "expr": "sum by (stream, how) (increase(aceswarm_stream_second_sessions_avoided_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
+          "expr": "sum by (stream) (increase(aceswarm_stream_second_sessions_avoided_total[1h])) * on (stream) group_left (name) aceswarm_stream_info{stream=~\"$stream\"} > 0",
           "range": true,
           "instant": false,
-          "legendFormat": "{{name}} ({{how}})",
+          "legendFormat": "{{name}}",
           "refId": "A",
           "datasource": {
             "type": "prometheus",
@@ -4331,53 +4331,7 @@
           "decimals": 0,
           "min": 0
         },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(took\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "green"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(removed\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "orange"
-                }
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byRegexp",
-              "options": ".* \\(stayed\\)"
-            },
-            "properties": [
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "blue"
-                }
-              }
-            ]
-          }
-        ]
+        "overrides": []
       },
       "options": {}
     },

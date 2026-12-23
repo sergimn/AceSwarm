@@ -95,7 +95,6 @@ export class StreamSupervisor {
       now: this.now,
       sleep: this.sleep,
       enabled: () => this.inFull(),
-      sharing: () => this.sharing,
       playing: () => this.playing(),
       sourceStale: () => this.sourceWait.waiting,
       setState: this.setState,
@@ -212,7 +211,7 @@ export class StreamSupervisor {
    * `PipelineRequest.inFull`).
    */
   private inFull(): boolean {
-    return this.deps.hotStandby?.() === true || this.now() < this.inFullUntil;
+    return this.deps.runsInFull() || this.now() < this.inFullUntil;
   }
 
   /**
@@ -224,9 +223,9 @@ export class StreamSupervisor {
     return this.inFull() || this.deps.pagePlays?.() === true;
   }
 
-  /** The stream shares its path's engine with the other streams there. */
+  /** The stream shares its path's engine with the other streams there: it doesn't run in full. */
   private get sharing(): boolean {
-    return this.deps.shared !== undefined && this.deps.sharedEngines?.() === true && this.now() >= this.inFullUntil;
+    return this.deps.shared !== undefined && !this.inFull();
   }
 
   /**

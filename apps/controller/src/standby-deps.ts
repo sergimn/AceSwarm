@@ -7,7 +7,6 @@ import type { NetgwClient, TranscoderClient } from "./clients.ts";
 import type { EngineHandle, EngineManager } from "./engines.ts";
 import type { ControllerMetrics } from "./metrics.ts";
 import type { RecoveryPolicy } from "./recovery.ts";
-import type { SharedEngines } from "./shared-engines.ts";
 import type { OpenSession, StandbyEngine } from "./standby-engine.ts";
 import type { MoveSlots } from "./stream-paths.ts";
 
@@ -21,7 +20,7 @@ export interface StandbySettings {
    * break (see `StreamStandbys.takeStable`).
    */
   favouriteAfterMs: number;
-  /** A standby whose session brought no data for this long starts again (its engine, or its session). */
+  /** A standby whose session brought no data for this long starts again, with its engine. */
   warmupMs: number;
   /** A standby is hot while its last data is at most this old. */
   hotWithinMs: number;
@@ -50,10 +49,9 @@ export interface StreamStandbysDeps {
   metrics: ControllerMetrics;
   logger: Logger;
   settings: StandbySettings;
-  shared?: SharedEngines | undefined;
   /**
-   * Limits how many standbys start at once (shared by every stream): each new one starts an engine,
-   * or a session on a path's shared engine that may have to start first. No limit without it.
+   * Limits how many standbys start at once (shared by every stream): each starts an engine. No
+   * limit without it.
    */
   startSlots?: MoveSlots | undefined;
   /** A generation number no other engine of the stream has (see `StreamEngines`). */
@@ -65,8 +63,6 @@ export interface StreamStandbysDeps {
 export interface StandbyContext {
   /** The mode wants standbys for the stream: it runs in full (see `ActivityModes.runsInFull`). */
   enabled: boolean;
-  /** The stream shares its path's engine: standbys are sessions on the other paths' shared engines. */
-  sharing: boolean;
   /** The gateway's paths are known. Until then nothing changes but the transcoder's readers. */
   known: boolean;
   /** The path the stream plays on, which gets no standby. */

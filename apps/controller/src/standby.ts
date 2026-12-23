@@ -17,17 +17,17 @@ export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby 
 /**
  * A stream's hot standbys: on every other network path it may use (or the best `maxPaths` of
  * them), an engine that already pulls the stream, so that a failing stream can move to it within
- * seconds instead of waiting for a new engine to find its peers. Each is an engine of the stream's
- * own, or, for a stream that shares its path's engine, a session on the path's shared engine. The transcoder reads each
- * standby session and throws the data away (`StandbyReaders`), so the engine keeps downloading as
- * if someone watched it, and the time of its last data says whether it is hot.
+ * seconds instead of waiting for a new engine to find its peers. Only a stream that runs in full
+ * has them (see `ActivityModes.runsInFull`), so each is an engine of the stream's own. The
+ * transcoder reads each standby session and throws the data away (`StandbyReaders`), so the engine
+ * keeps downloading as if someone watched it, and the time of its last data says whether it is hot.
  *
  * Standbys start, open their sessions and start again in the background, so the supervisor's
  * checks of the stream itself never wait for them, and they go in the background too. Only a few
  * start at once (`startSlots`).
  */
 export class StreamStandbys {
-  /** The gateway paths of the standbys' own engines, by engine address. */
+  /** The gateway paths of the standbys' engines, by engine address. */
   readonly gateway: EnginePaths;
   private readonly deps: StreamStandbysDeps;
   private readonly engineDeps: StandbyEngineDeps;
@@ -39,8 +39,8 @@ export class StreamStandbys {
   private readonly pathRetries: StandbyPathRetries;
   /** Whether standbys were wanted at the last check: the mode wants them and the stream played lately. */
   private wanted = false;
-  /** The work running in the background, and the standby each is for. */
-  private readonly running = new Map<Promise<void>, StandbyEngine>();
+  /** The work running in the background. */
+  private readonly running = new Set<Promise<void>>();
   /**
    * The paths of the standbys taken out for a move there (see `take`), until the stream plays from
    * one (`promoted`) or it goes back (`restore`): a check meanwhile starts no other standby there.
@@ -74,7 +74,6 @@ export class StreamStandbys {
    */
   async maintain(context: StandbyContext): Promise<void> {
     const moves = this.moves;
-    this.markStreamThere(context.current);
     const wanted = this.dropUnwanted(context);
     if (wanted && context.known) {
       this.usable = context.usable;
@@ -154,48 +153,11 @@ export class StreamStandbys {
   }
 
   /**
-   * The standby on `path` once its session is open, hot or not, taken out for a move there. With
-   * `blocked`, also one that a failover to failed (see `restore`).
+   * The standby on `path` once its session is open, hot or not, taken out for a move there; not one
+   * that a failover to failed moments ago (see `restore`).
    */
-  takeOn(path: string, blocked = false): TakenStandby | undefined {
-    return this.take(this.ready(blocked).find((standby) => standby.path === path));
-  }
-
-  /**
-   * The standby on `path`, taken out for a move to that path's shared engine. The stream must not
-   * open a session of its own there next to its standby's: the engine ends every session of a
-   * content on it when one of them stops, and the standby's stops once the stream plays there. So
-   * the move waits for what the standby is doing (opening its session, say) and takes its session,
-   * also from one that a failover failed to. Undefined when the standby has no session: `vacate`.
-   */
-  async claim(path: string): Promise<TakenStandby | undefined> {
-    const ready = this.takeOn(path);
-    if (ready !== undefined) {
-      return ready;
-    }
-    await this.settle((standby) => standby.path === path);
-    const taken = this.takeOn(path, true);
-    if (taken !== undefined) {
-      this.deps.metrics.secondSessionsAvoided.inc({ stream: this.deps.streamId, how: "took" });
-    }
-    return taken;
-  }
-
-  /**
-   * Removes the stream's standby on `path`, and waits until it, and any that went from there, is
-   * gone with its session stopped: the stream opens its own session on that shared engine next, and
-   * a stop that came after would end it (see `claim`).
-   */
-  async vacate(path: string): Promise<void> {
-    const standby = this.standbys.get(path);
-    const there = (other: StandbyEngine): boolean => other.path === path;
-    if (standby !== undefined || this.leaving.values().some(there)) {
-      this.deps.metrics.secondSessionsAvoided.inc({ stream: this.deps.streamId, how: "removed" });
-    }
-    if (standby !== undefined) {
-      this.drop(standby, "the stream moves to its path");
-    }
-    await this.settle(there);
+  takeOn(path: string): TakenStandby | undefined {
+    return this.take(this.ready().find((standby) => standby.path === path));
   }
 
   /**
@@ -227,7 +189,7 @@ export class StreamStandbys {
     if (this.standbys.has(standby.path)) {
       // Another standby took the path meanwhile: this one goes.
       standby.dropped = true;
-      void this.track(this.remove(standby, "the path has another standby"), standby);
+      void this.track(this.remove(standby, "the path has another standby"));
       return;
     }
     this.standbys.set(standby.path, standby);
@@ -244,8 +206,8 @@ export class StreamStandbys {
    * The engine of its own the stream played from before it failed over, which becomes the standby
    * on its path. Its address has its path at the gateway already. A path that has a standby keeps
    * that one, and this engine goes. It opens a session on the next check. With `opening`, the
-   * stream started, and a standby on another path delivered first: the engine may be the path's
-   * shared engine, and the session the stream still opens there becomes the standby's.
+   * stream started, and a standby on another path delivered first: the session the stream still
+   * opens on the engine becomes the standby's.
    */
   async adopt(path: string, engine: EngineHandle, opening?: Promise<EngineSession>): Promise<void> {
     const standby = StandbyEngine.adopted(path, engine, this.engineDeps, opening);
@@ -264,7 +226,7 @@ export class StreamStandbys {
     return [...this.standbys.values(), ...this.leaving].some((standby) => standby.owns(engine));
   }
 
-  /** The gateway paths of the standbys' own engines (re-sent periodically). */
+  /** The gateway paths of the standbys' engines (re-sent periodically). */
   assignments(): PathAssignment[] {
     return this.gateway.list();
   }
@@ -275,20 +237,6 @@ export class StreamStandbys {
       ? { retries: this.pathRetries.all, ranking: this.ranking, limit: this.limit() }
       : undefined;
     return standbyViews(this.standbys, this.deps.settings.hotWithinMs, waiting);
-  }
-
-  /**
-   * Removes the standbys with engines of their own, for a stream that starts sharing engines, and
-   * waits until they are gone. It doesn't wait for the work on standby sessions on shared engines:
-   * one that opens can take minutes, and the stream's start waits for this.
-   */
-  async dropOwn(why: string): Promise<void> {
-    for (const standby of this.standbys.values()) {
-      if (!standby.shared) {
-        this.drop(standby, why);
-      }
-    }
-    await this.settle((standby) => !standby.shared);
   }
 
   /** Removes every standby, in the background. */
@@ -305,35 +253,14 @@ export class StreamStandbys {
     await this.readers.sync();
   }
 
-  /**
-   * Waits until no standby work runs in the background (for teardown and tests), or with `only`,
-   * none for the standbys it accepts.
-   */
-  async settle(only: (standby: StandbyEngine) => boolean = () => true): Promise<void> {
-    for (;;) {
-      const tasks = this.running
-        .entries()
-        .filter(([, standby]) => only(standby))
-        .map(([task]) => task)
-        .toArray();
-      if (tasks.length === 0) {
-        return;
-      }
-      await Promise.allSettled(tasks);
+  /** Waits until no standby work runs in the background. */
+  async settle(): Promise<void> {
+    while (this.running.size > 0) {
+      await Promise.allSettled(this.running);
     }
   }
 
   // ---- checks ---------------------------------------------------------------------------------
-
-  /**
-   * Notes which standbys are on the shared engine the stream plays from, those that went and are not
-   * removed yet too: a stop of their sessions would end the stream's own (see `StandbyEngine.streamThere`).
-   */
-  private markStreamThere(current: string | null): void {
-    for (const standby of [...this.standbys.values(), ...this.leaving]) {
-      standby.streamThere = standby.shared && standby.path === current;
-    }
-  }
 
   private dropUnneeded(context: StandbyContext): void {
     // Standbys keep their paths over better ones: moving a standby starts it again from no peers.
@@ -359,12 +286,6 @@ export class StreamStandbys {
     if (standby.path === context.current) {
       return "the stream plays on its path now";
     }
-    if (standby.shared !== context.sharing) {
-      return context.sharing ? "streams share engines now" : "streams have engines of their own now";
-    }
-    if (standby.shared && standby.engine !== undefined && this.deps.shared?.isCurrent(standby.engine) !== true) {
-      return "its shared engine was replaced";
-    }
     if (!context.up(standby.path)) {
       const now = this.deps.now();
       standby.downSince ??= now;
@@ -389,11 +310,10 @@ export class StreamStandbys {
       return;
     }
     const quietMs = now - (standby.lastDataAt ?? standby.openedAt ?? now);
-    const startsEngine = standby.engine === undefined || !standby.shared;
     if (standby.engine !== undefined && (this.isHot(standby) || quietMs < this.deps.settings.warmupMs)) {
       return;
     }
-    const slot = startsEngine ? this.takeSlot() : undefined;
+    const slot = this.takeSlot();
     if (slot === false) {
       // Other standbys start first.
       return;
@@ -446,9 +366,9 @@ export class StreamStandbys {
     if (full) {
       this.makeRoom();
     }
-    const standby = new StandbyEngine(path, context.sharing, this.engineDeps);
+    const standby = new StandbyEngine(path, this.engineDeps);
     this.standbys.set(path, standby);
-    this.logger.info({ path, shared: standby.shared }, "starting a standby");
+    this.logger.info({ path }, "starting a standby");
     this.run(standby, "could not start its engine or session", () => standby.start(context.openSession), slot);
   }
 
@@ -504,11 +424,11 @@ export class StreamStandbys {
       }
       await this.remove(standby, "it went while starting");
     })();
-    void this.track(task, standby);
+    void this.track(task);
   }
 
-  private async track(task: Promise<void>, standby: StandbyEngine): Promise<void> {
-    this.running.set(task, standby);
+  private async track(task: Promise<void>): Promise<void> {
+    this.running.add(task);
     try {
       await task;
     } catch (error) {
@@ -545,8 +465,8 @@ export class StreamStandbys {
   }
 
   /**
-   * Takes the standby out. Its engine (or its place on a shared engine) goes in the background, once
-   * nothing runs on it: removing a container can take seconds, and the stream's checks don't wait.
+   * Takes the standby out. Its engine goes in the background, once nothing runs on it: removing a
+   * container can take seconds, and the stream's checks don't wait.
    */
   private drop(standby: StandbyEngine, why: string): void {
     if (this.standbys.get(standby.path) === standby) {
@@ -561,7 +481,7 @@ export class StreamStandbys {
       this.logger.info({ path: standby.path, reason: why }, "removing the standby once it finished starting");
       return;
     }
-    void this.track(this.remove(standby, why), standby);
+    void this.track(this.remove(standby, why));
   }
 
   /** Removes a standby that went; `owns` still knows its engine until it is gone. */
@@ -612,8 +532,8 @@ export class StreamStandbys {
     return Math.min(...this.standbys.keys().map((path) => (eligible(path) ? this.rank(path) : Infinity)));
   }
 
-  /** Standbys a failover can take, best path first; with `blocked`, also those a failover failed to. */
-  private ready(blocked = false): StandbyEngine[] {
+  /** Standbys a failover can take, best path first: not those a failover failed to moments ago. */
+  private ready(): StandbyEngine[] {
     const now = this.deps.now();
     return this.standbys
       .values()
@@ -623,7 +543,7 @@ export class StreamStandbys {
           !standby.dropped &&
           standby.engine !== undefined &&
           standby.session !== undefined &&
-          (blocked || now >= standby.blockedUntil),
+          now >= standby.blockedUntil,
       )
       .toArray()
       .toSorted((a, b) => this.rank(a.path) - this.rank(b.path));

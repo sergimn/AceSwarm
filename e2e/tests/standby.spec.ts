@@ -405,12 +405,12 @@ test("a broadcast that stops: neither engine feeds the other's old window into t
     .poll(
       async () => {
         const view = await stream(request);
-        const standby = view.standbys.map(({ state, engine }) => `${state} shared=${String(engine?.shared)}`);
+        const standby = view.standbys.map(({ state }) => state);
         return `${view.state} shared=${String(view.engine?.shared)}; ${standby.join(", ")}`;
       },
       { timeout: 300_000, intervals: [2000] },
     )
-    .toBe("playing shared=false; hot shared=false");
+    .toBe("playing shared=false; hot");
   expect(engineContainers(run.streamId)).toHaveLength(2);
   const playlist = (await stream(request)).hls.full;
   const firstSeen = new Map<string, number>();
