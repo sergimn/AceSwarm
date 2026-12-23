@@ -725,7 +725,8 @@ function loggedLines<T>(service: string, ...messages: string[]): T[] {
 
 /**
  * The runs of the stream's engines that ended, oldest first, from the controller's log: the lines
- * both dashboards list as "Engines restarted or removed".
+ * both dashboards list as "Engines restarted or removed". A stream has its ID from its broadcast,
+ * so the ones of an earlier test that played the broadcast are among them.
  */
 export function engineRunsEnded(streamId: string): EngineRunEnded[] {
   return loggedLines<EngineRunEnded>("controller", "engine removed", "engine restarted", "engine exited").filter(

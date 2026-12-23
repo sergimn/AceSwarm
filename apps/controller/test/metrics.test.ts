@@ -6,6 +6,7 @@ import type { EngineCount, EngineMemory } from "../src/engine-resources.ts";
 import { EnginePlaces } from "../src/engine-places.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
 import type { SharedEngineView } from "../src/shared-engines.ts";
+import { pendingStreamView } from "../src/stream-view.ts";
 
 test("every scrape shows the current values, not the previous scrape's", async () => {
   const registry = new Registry();
@@ -503,6 +504,27 @@ test("exports the age of a stream's last frame while it runs, not once it is sto
   streams = [{ ...stream, state: "recovering", lastFrameAt: new Date(Date.now() - 30_000).toISOString() }];
   expect(await age()).toBeGreaterThanOrEqual(30);
   expect(await age()).toBeLessThan(40);
+});
+
+test("a stream without its infohash is only counted, and has no series of its own", async () => {
+  const registry = new Registry();
+  const waiting = pendingStreamView(
+    {
+      id: "c".repeat(10),
+      infohash: null,
+      given: "c".repeat(40),
+      name: "One",
+      enabled: true,
+      createdAt: "2026-12-23T10:00:00.000Z",
+    },
+    { failed: false, since: Date.parse("2026-12-23T10:00:00.000Z"), message: "looking up its infohash" },
+    false,
+  );
+  new ControllerMetrics(registry, () => ({ streams: [waiting], paths: [] }), { engineMemory: () => [] });
+  const scrape = await registry.metrics();
+  expect(scrape).toMatch(/^aceswarm_streams_without_infohash 1$/m);
+  expect(scrape).toMatch(/^aceswarm_streams 0$/m);
+  expect(scrape).not.toContain(waiting.id);
 });
 
 test("a disabled stream has no up value, so it is neither an outage nor in the availability", async () => {

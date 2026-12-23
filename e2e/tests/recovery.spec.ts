@@ -12,6 +12,7 @@ import {
   slatesCounted,
   streamById,
   waitForPlaying,
+  type EngineRunEnded,
 } from "./helpers.ts";
 import { broadcasts, newestSegment, setBroadcastInput, setDirectPathBlocked, type Broadcast } from "./mesh.ts";
 
@@ -64,8 +65,13 @@ test("recovers a stream whose swarm stalls", async ({ request }) => {
 
 test("restarting one engine leaves the other streams alone", async ({ request }) => {
   await resetStack(request);
-  const victim = await addStream(request, bc[0]!.infohash, "Victim");
-  const bystander = await addStream(request, bc[1]!.infohash, "Bystander");
+  // Not the broadcast of the test before: that stream would have the same ID, its engine the same
+  // name, and the wait for the engine sampler below could end with a sample of the engine that went.
+  const victim = await addStream(request, bc[1]!.infohash, "Victim");
+  const bystander = await addStream(request, bc[0]!.infohash, "Bystander");
+  /** The engines of the victim that exited so far: the log also has those of the files before, by the same ID. */
+  const exitedRuns = (): EngineRunEnded[] => engineRunsEnded(victim.id).filter((run) => run.reason === "exited");
+  const exitedBefore = exitedRuns().length;
   await waitForPlaying(request, victim.id);
   const before = await waitForPlaying(request, bystander.id);
 
@@ -88,10 +94,8 @@ test("restarting one engine leaves the other streams alone", async ({ request })
 
   // Nobody told the controller: its sampler saw that the engine's process had exited, and logged the
   // run that ended with it (the dashboards' "Engines restarted or removed") as one it did not end itself.
-  await expect
-    .poll(() => engineRunsEnded(victim.id).filter((run) => run.reason === "exited"), { timeout: 60_000 })
-    .toHaveLength(1);
-  const exited = engineRunsEnded(victim.id).find((run) => run.reason === "exited");
+  await expect.poll(() => exitedRuns().slice(exitedBefore), { timeout: 60_000 }).toHaveLength(1);
+  const exited = exitedRuns()[exitedBefore];
   expect(exited).toMatchObject({ msg: "engine exited", engine, role: "playing", path: "direct" });
   expect(exited!.lifetimeSeconds).toBeGreaterThan(5);
   expect(exited!.lifetimeSeconds).toBeLessThan(3600);
@@ -105,6 +109,8 @@ test("waits for a broadcast that stops, never plays its old window, and plays it
   // The third broadcast, whose input this stops and starts: streams.spec measures how much an
   // engine of the first one uploads, and nothing should have disturbed that one.
   const stream = await addStream(request, bc[2]!.infohash, "Paused");
+  /** The transcoder's count goes on from the files before, whose stream of this broadcast had the same ID. */
+  const slatesBefore = slatesCounted(stream.id) ?? 0;
   await waitForPlaying(request, stream.id);
   await expect
     .poll(async () => (await streamById(request, stream.id))?.liveEdge?.state, { timeout: 30_000 })
@@ -156,7 +162,7 @@ test("waits for a broadcast that stops, never plays its old window, and plays it
     expect(listed.segments.length).toBeGreaterThan(0);
     expect(listed.segments.filter((segment) => !SLATE_SEGMENT.test(segment))).toEqual([]);
     expect((await newestSegment(request, stream.hls.external))[0]).toBe(0x47);
-    expect(slatesCounted(stream.id)).toBeGreaterThanOrEqual(1);
+    expect(slatesCounted(stream.id)).toBeGreaterThan(slatesBefore);
     // Its tries show as waiting for the broadcast too (each one is a new engine).
     const waiting = await streamById(request, stream.id);
     expect(waiting?.state).toBe("stale-source");

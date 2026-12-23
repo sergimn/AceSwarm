@@ -15,6 +15,7 @@ import {
   streamById,
   waitForInfohash,
   waitForPlaying,
+  type EngineRunEnded,
 } from "./helpers.ts";
 import { broadcasts, MESH, type Broadcast } from "./mesh.ts";
 
@@ -22,10 +23,21 @@ test.describe.configure({ mode: "serial" });
 
 /** The broadcasts on the broadcast runner; each test plays its own. */
 const bc: Broadcast[] = [];
+/**
+ * What the metrics say the first broadcast's stream uploaded before this file adds it: a stream has
+ * its ID from its broadcast, so its counts go on from those of the files before.
+ */
+const uploaded = { before: 0 };
 
 test.beforeAll(async ({ request }) => {
   await resetStack(request);
   bc.push(...(await broadcasts(3)));
+  uploaded.before =
+    metricValue(
+      await (await request.get("/metrics")).text(),
+      "aceswarm_stream_session_bytes_total",
+      `stream="${bc[0]!.infohash.slice(0, 10)}",direction="up"`,
+    ) ?? 0;
 });
 
 test("adds a stream by its acestream:// link from the UI and shows its live stats", async ({ page, request }) => {
@@ -260,7 +272,7 @@ test("exports what the engine's stats say: how far behind live it serves, its se
   await expect
     .poll(() => value("aceswarm_stream_session_bytes_total", down), { timeout: 60_000 })
     .toBeGreaterThan(before!);
-  expect(await value("aceswarm_stream_session_bytes_total", `${ofStream},direction="up"`)).toBe(0);
+  expect(await value("aceswarm_stream_session_bytes_total", `${ofStream},direction="up"`)).toBe(uploaded.before);
 
   // The engine it plays from said its version when it became ready.
   const info = new RegExp(
@@ -336,7 +348,7 @@ test("a stream that is in the list already, added by its other ID, says so and g
   await expect(page.getByRole("dialog", { name: "Player" })).toBeHidden();
   const metrics = await (await request.get("/metrics")).text();
   expect(metrics).not.toContain(again.id);
-  expect(metrics).toMatch(/^aceswarm_streams_without_infohash 1$/m);
+  expect(metricValue(metrics, "aceswarm_streams_without_infohash", "")).toBe(1);
 
   await expect(tile).toBeHidden({ timeout: 60_000 });
   await expect(page.locator(".tile")).toHaveCount(3);
@@ -369,7 +381,8 @@ test("adds a pasted list with the remote: wrong lines stay to correct, known str
   page,
   request,
 }) => {
-  // Two streams nobody broadcasts. They are added disabled, so no engine starts for them.
+  // Two streams nobody broadcasts. They are added disabled, so none gets an engine: the path's shared
+  // engine looks for the infohash of the first one, in vain.
   const fresh = ["1".repeat(40), "2".repeat(40)];
   await openApp(page);
   // Once the page has its streams it has also moved the focus to the first tile, as it does when
@@ -703,6 +716,9 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   const engine = playing.engine!.name;
   await expect.poll(async () => enginePlace(request, engine), { timeout: 60_000 }).toBe("playing direct");
   const stopped = await engineRunsCounted(request, "own", "stopped");
+  /** The engines that stopped with the stream so far: the log also has those of the files before, by the same ID. */
+  const stoppedRuns = (): EngineRunEnded[] => engineRunsEnded(target!.id).filter((run) => run.reason === "stopped");
+  const stoppedBefore = stoppedRuns().length;
   /** The streams the playlist for IPTV apps lists, by the paths of their addresses. */
   const listedBefore = (await iptvPlaylist(request)).map(({ address }) => new URL(address).pathname);
 
@@ -727,10 +743,8 @@ test("removes a stream from the manage dialog, and its engine", async ({ page, r
   // engine was for and how long it ran (the dashboards' "Engines restarted or removed"), from the
   // start time the container runtime reports, and counted it. It does so once the runtime answered
   // that the container is removed, which can be a moment after the container left the list.
-  await expect
-    .poll(() => engineRunsEnded(target!.id).filter((run) => run.reason === "stopped"), { timeout: 30_000 })
-    .toHaveLength(1);
-  const ended = engineRunsEnded(target!.id).find((run) => run.reason === "stopped");
+  await expect.poll(() => stoppedRuns().slice(stoppedBefore), { timeout: 30_000 }).toHaveLength(1);
+  const ended = stoppedRuns()[stoppedBefore];
   expect(ended).toMatchObject({ msg: "engine removed", engine, role: "playing", path: "direct" });
   expect(ended!.lifetimeSeconds).toBeGreaterThan(5);
   expect(ended!.lifetimeSeconds).toBeLessThan(3600);
