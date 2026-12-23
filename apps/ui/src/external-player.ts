@@ -39,7 +39,7 @@ export function isAndroid(userAgent: string): boolean {
  * An Android intent link for the address of an HLS playlist: it asks the system to open the
  * playlist in an app, and names none, so that the system can offer the players that are installed
  * or open the one set as the default. What a browser and Android do with it was not tried on a
- * real device yet (see "External players" in `docs/architecture.md`).
+ * real device yet (see `docs/architecture/external-players.md`).
  */
 export function androidIntentUrl(url: string): string {
   const { protocol, host, pathname, search } = new URL(url);

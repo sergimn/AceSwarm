@@ -80,6 +80,8 @@ export default defineConfig(
     files: ["**/test/**/*.ts", "e2e/**/*.ts"],
     rules: {
       "max-lines": "off",
+      // Helpers that test files share return what they build; its type would only repeat it.
+      "@typescript-eslint/explicit-module-boundary-types": "off",
       "@typescript-eslint/no-non-null-assertion": "off",
       "unicorn/no-await-expression-member": "off",
     },

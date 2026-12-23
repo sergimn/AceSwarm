@@ -2,7 +2,7 @@
  * Runs the real ffmpeg of the transcoder image on a stream with gaps in its video timestamps, fed at
  * a pace like a live engine. Unit tests with a fake ffmpeg cannot see what this checks: ffmpeg 9 can
  * stop for good when a filter graph of the preview repeats a frame (see "ffmpeg and gaps in the
- * video's timestamps" in docs/architecture.md), and only when its input comes at a pace; a file read
+ * video's timestamps" in docs/architecture/transcoder.md), and only when its input comes at a pace; a file read
  * at full speed passes.
  *
  * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image (the CI job

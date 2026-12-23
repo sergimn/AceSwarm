@@ -309,6 +309,25 @@ describe("standby readers of a stream", () => {
     expect(engines.aborted()).toEqual([true]);
   });
 
+  test("a start under way on a standby's source keeps the standby's reader, though the stream's last run ended", async () => {
+    const engines = fakeEngines();
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
+    await vi.waitFor(() => {
+      expect(engines.aborted()).toEqual([false]);
+    });
+    children[0]?.emit("exit", 183, null);
+    const starting = manager.start("s1", { source: "http://e2/play", inFull: true }, true);
+    await Promise.resolve();
+    await Promise.resolve();
+    // The stream's run is still the one that ended: this sync says so, about its own source.
+    expect(manager.get("s1")?.status()).toMatchObject({ source: "http://e1/play", state: "exited" });
+    await manager.get("s1")?.sync();
+    expect(engines.aborted()).toEqual([false]);
+    await starting;
+    expect(engines.aborted()).toEqual([false]);
+  });
+
   test("a pipeline that can't start on a standby's source stops its reader, and the next list has it read again", async () => {
     const engines = fakeEngines();
     // Its output directory can't be made: a file is in the way.

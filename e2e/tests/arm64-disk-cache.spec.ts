@@ -39,7 +39,7 @@ const CACHE_MB = 64;
 const CACHE_BYTES = CACHE_MB * 1024 * 1024;
 /** What the image under test is called in the E2E stack (e2e/compose.e2e.yaml). */
 const ENGINE_IMAGE = "aceswarm-engine:e2e";
-/** A bound on the engine's memory, against one that grows without a cap (about 1.7 GB uncapped, per docs/architecture.md). */
+/** A bound on the engine's memory, against one that grows without a cap (about 1.7 GB uncapped, per docs/architecture/engines.md). */
 const MAX_ENGINE_MB = 250;
 
 const run = {

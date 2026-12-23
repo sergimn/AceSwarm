@@ -87,7 +87,7 @@ const stackName = z
   .regex(/^[a-z0-9][a-z0-9_-]*$/)
   .default("aceswarm");
 
-/** How much an engine logs (ENGINE_LOG_LEVEL), as engine/start-*.sh take it. */
+/** How much an engine logs (ENGINE_LOG_LEVEL), as engine/engine-options.sh takes it. */
 export const ENGINE_LOG_LEVELS = ["debug", "info", "error"] as const;
 export type EngineLogLevel = (typeof ENGINE_LOG_LEVELS)[number];
 

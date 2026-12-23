@@ -33,7 +33,7 @@ import {
  * before still starts there meanwhile, from the transport file the controller kept of it, which
  * needs no lookup: so does a standby. It runs in Normal mode: the streams nobody watches play from
  * their path's shared engine, without standbys, and the test watches a stream when it needs its
- * standbys. See e2e/README.md.
+ * standbys.
  */
 test.describe.configure({ mode: "serial" });
 
