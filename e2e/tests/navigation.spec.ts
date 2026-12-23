@@ -864,6 +864,64 @@ test("the favourite path's choice that has the focus keeps it while paths come a
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
+test("goes row by row through the tiles, and keeps its place when a stream is disabled elsewhere", async ({
+  page,
+  request,
+}) => {
+  // More streams than the stack has: the page gets snapshots with copies of one of them.
+  const real = await snapshot(request);
+  const disabled = new Set(["Off 1", "Off 2", "Off 3", "Off 4"]);
+  const names = ["On 1", "Off 1", "On 2", "On 3", "Off 2", "On 4", "On 5", "Off 3", "Off 4"];
+  const current = (): Snapshot => ({
+    ...real,
+    generatedAt: new Date().toISOString(),
+    streams: names.map((name, index) => ({
+      ...real.streams[0]!,
+      id: `copy000${String(index)}`,
+      name,
+      enabled: !disabled.has(name),
+    })),
+  });
+  await page.route("**/api/snapshot", async (route) => {
+    await route.fulfill({ json: current() });
+  });
+  await page.route("**/api/events", async (route) => {
+    // One snapshot, then the browser opens the stream again a second later, as after a dropped one.
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `retry: 1000\nevent: snapshot\ndata: ${JSON.stringify(current())}\n\n`,
+    });
+  });
+  // Four tiles in a row: the last stream that plays has a row of its own, above the disabled ones.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openApp(page);
+  const tileNames = page.locator(".tile .tile-name");
+  await expect(tileNames).toHaveText(["On 1", "On 2", "On 3", "On 4", "On 5", "Off 1", "Off 2", "Off 3", "Off 4"]);
+  const tile = (name: string) => page.locator(".tile", { hasText: name });
+  const press = async (key: string, name: string): Promise<void> => {
+    await page.keyboard.press(key);
+    await expect(tile(name)).toBeFocused();
+  };
+
+  // From the last column, where that row has no tile, it isn't skipped, either way.
+  await tile("On 4").focus();
+  await press("ArrowDown", "On 5");
+  await press("ArrowDown", "Off 1");
+  await press("ArrowRight", "Off 2");
+  await press("ArrowRight", "Off 3");
+  await press("ArrowRight", "Off 4");
+  await press("ArrowUp", "On 5");
+  await press("ArrowUp", "On 1");
+
+  // Disabled from another device under the remote: its tile goes, and the next one has the focus.
+  await press("ArrowRight", "On 2");
+  disabled.add("On 2");
+  await expect(tileNames).toHaveText(["On 1", "On 3", "On 4", "On 5", "Off 1", "On 2", "Off 2", "Off 3", "Off 4"]);
+  await expect(tile("On 3")).toBeFocused();
+  // The page asks for snapshots until it closes, after the test's own request context is gone.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 test("serves previews and thumbnails for the grid", async ({ request }) => {
   const stream = (await (await request.get("/api/streams")).json()) as {
     hls: { preview: string; thumbnail: string };

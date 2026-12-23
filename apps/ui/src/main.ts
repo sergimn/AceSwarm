@@ -47,7 +47,9 @@ class App {
     this.openPlayer(id);
   });
   private readonly streamForm = new AddStreamDialog(this.navigator);
-  private readonly streamList = new ManageDialog(this.navigator);
+  private readonly streamList = new ManageDialog(this.navigator, () => {
+    void this.refresh();
+  });
   private readonly network = new NetworkDialog(this.navigator);
   private readonly iptv = new IptvDialog(this.navigator);
   private readonly settings = new SettingsDialog(this.navigator, this.previewChoice, (mode) => {
@@ -137,6 +139,19 @@ class App {
     }
     this.focusedOnce = true;
     (this.grid.firstTile() ?? element("[data-action=add]")).focus();
+  }
+
+  /**
+   * Shows a change made here right away. The controller sends a snapshot every 2 seconds, not one for
+   * each change: until then the grid, and the Streams dialog if it is opened again, would still have
+   * the stream where it was.
+   */
+  private async refresh(): Promise<void> {
+    try {
+      this.render(await api.snapshot());
+    } catch {
+      // The controller's next snapshot shows it.
+    }
   }
 
   /** What keeps streams from starting, above them; the controller says what to do about it. */

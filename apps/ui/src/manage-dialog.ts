@@ -36,6 +36,7 @@ interface Row {
  */
 export class ManageDialog {
   private readonly navigator: Navigator;
+  private readonly onChange: () => void;
   private readonly dialog: HTMLDialogElement;
   private readonly enabled = h("ul", { className: "rows" });
   private readonly disabled = h("ul", { className: "rows" });
@@ -44,8 +45,10 @@ export class ManageDialog {
   private readonly empty: HTMLElement;
   private readonly rows = new Map<string, Row>();
 
-  constructor(navigator: Navigator) {
+  /** `onChange` hears that a stream was disabled or enabled from here. */
+  constructor(navigator: Navigator, onChange: () => void) {
     this.navigator = navigator;
+    this.onChange = onChange;
     const shell = dialogShell("Streams", () => {
       this.navigator.back();
     });
@@ -164,6 +167,7 @@ export class ManageDialog {
           if (row !== undefined) {
             this.renderRow(row, updated);
           }
+          this.onChange();
         })
         .catch((error: unknown) => {
           toast(errorMessage(error), "error");

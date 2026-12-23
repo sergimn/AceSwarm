@@ -580,9 +580,6 @@ test("disables a stream, says how long ago it had video, and plays it again once
   await expect(disable).toBeHidden();
   const width = async (selector: string) => (await row.locator(selector).boundingBox())?.width;
   expect(await width(".row-pair > button")).toBe(await width(".row-pair-buttons"));
-  // The row stays where it is while the list is open.
-  await expect(rowIds).toContainText(listed.map((stream) => stream.aceId));
-  await expect(list.getByRole("heading", { name: "Disabled" })).toBeHidden();
 
   // It stopped: on no path, nothing to restart, its engine gone. It still knows its last video.
   const stopped = await streamById(request, id);
@@ -597,6 +594,11 @@ test("disables a stream, says how long ago it had video, and plays it again once
   const off = await (await request.get("/metrics")).text();
   expect(metricValue(off, "aceswarm_stream_state", `stream="${id}",state="stopped"`)).toBe(1);
   expect(metricValue(off, "aceswarm_stream_up", `stream="${id}"`)).toBeUndefined();
+
+  // The row stayed where it was while the list was open, though the page knows by now.
+  await expect(page.locator("#summary")).toContainText("1 disabled");
+  await expect(rowIds).toContainText(listed.map((stream) => stream.aceId));
+  await expect(list.getByRole("heading", { name: "Disabled" })).toBeHidden();
 
   // Its tile is the last one, under a heading, and says so: "Disabled", no path, the age of its
   // last video (not "Never"), no peers.
