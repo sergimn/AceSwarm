@@ -81,7 +81,7 @@
   "panels": [
     {
       "type": "row",
-      "title": "${stream:text}",
+      "title": "${stream:text} · ID ${stream:raw}",
       "id": 1,
       "collapsed": false,
       "repeat": "stream",

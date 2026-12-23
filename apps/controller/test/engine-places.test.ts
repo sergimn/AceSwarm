@@ -5,8 +5,7 @@ import { EnginePlaces, LEFT_HOLD_MS, PLACE_HOLD_MS, type KeptEngine } from "../s
 function stream(id: string, over: Partial<StreamView> = {}): StreamView {
   return {
     id,
-    aceId: "a".repeat(40),
-    aceIdKind: "infohash",
+    infohash: "a".repeat(40),
     name: id,
     enabled: true,
     createdAt: "2026-11-06T10:00:00.000Z",

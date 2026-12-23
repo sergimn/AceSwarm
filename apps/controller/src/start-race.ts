@@ -1,10 +1,9 @@
 /**
  * A stream's start while its own session opens, which its standbys on the other paths race (see
  * `StreamFailover.openRacing`). On a path that can't load the stream, the session takes long to
- * fail (the engine's lookup gives up after about 45 seconds for each kind of id), and a standby on
- * another path may deliver long before. The step that opens the session waits for that open, or
- * until what observes the stream meanwhile (see `StepWatch`) finds a standby hot, whichever comes
- * first.
+ * fail (the engine's lookup gives up after about 45 seconds), and a standby on another path may
+ * deliver long before. The step that opens the session waits for that open, or until what observes
+ * the stream meanwhile (see `StepWatch`) finds a standby hot, whichever comes first.
  */
 export class StartRace {
   /** The path the stream's own engine starts on. */

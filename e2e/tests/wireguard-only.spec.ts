@@ -8,9 +8,11 @@ import {
   networkDialog,
   openApp,
   openNetwork,
+  pasteStream,
   resetStack,
   snapshot,
   streamById,
+  waitForInfohash,
   waitForPlaying,
 } from "./helpers.ts";
 import {
@@ -150,7 +152,9 @@ test("the gateway keeps engines off the direct path on its own", () => {
 });
 
 test("streams wait instead of going direct while no WireGuard path is up", async ({ page, request }) => {
-  const vpnOnly = await addStream(request, bc[1]!.contentId, "Needs the VPN");
+  // By its content ID: the engine that looks its infohash up has to use the VPN too.
+  await pasteStream(request, `acestream://${bc[1]!.contentId}`, "Needs the VPN");
+  const vpnOnly = await waitForInfohash(request, bc[1]!.infohash);
   run.vpnOnlyId = vpnOnly.id;
   const before = await waitForPlaying(request, vpnOnly.id);
   expect(before.path).toBe(VPN_PATH);

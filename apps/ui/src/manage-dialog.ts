@@ -4,7 +4,13 @@ import { confirmButton, dialogShell, errorMessage, h, icon, toast } from "./dom.
 import { shownState, STATE_LABELS } from "./format.ts";
 import type { Navigator } from "./navigation.ts";
 
-const KIND_LABELS = { "content-id": " · content ID", infohash: " · infohash", unknown: "" } as const;
+/** The line under a stream's name: its whole infohash, or why it has none yet. */
+function infohashLine(stream: StreamView): string {
+  if (stream.infohash === null) {
+    return `${stream.id}… · ${stream.message ?? "its infohash is still to be looked up"}`;
+  }
+  return `${stream.infohash}${stream.transportFileKeptAt === null ? "" : " · transport file kept"}`;
+}
 
 /**
  * How long a row's Restart, Disable and Enable ignore presses after Enable took the place of the
@@ -16,7 +22,7 @@ const SWAP_SETTLE_MS = 500;
 interface Row {
   element: HTMLElement;
   name: HTMLElement;
-  identifier: HTMLElement;
+  infohash: HTMLElement;
   state: HTMLElement;
   /** Restart and Disable, and the one Enable button that takes their place while the stream is disabled. */
   pair: HTMLElement;
@@ -62,30 +68,44 @@ export class ManageDialog {
   }
 
   update(snapshot: Snapshot): void {
-    const seen = new Set<string>();
-    for (const stream of snapshot.streams) {
-      seen.add(stream.id);
+    // First the rows of the streams that are gone, so that the others stay in place. One that got its
+    // infohash has another ID, and a new row where its old one was.
+    const ids = new Set(snapshot.streams.map((stream) => stream.id));
+    let focused: Row | undefined;
+    for (const row of this.rows.values()) {
+      if (row.element.contains(document.activeElement)) {
+        focused = row;
+      }
+    }
+    const place = focused === undefined ? -1 : [...this.list.children].indexOf(focused.element);
+    for (const [id, row] of this.rows) {
+      if (!ids.has(id)) {
+        row.element.remove();
+        this.rows.delete(id);
+      }
+    }
+    for (const [index, stream] of snapshot.streams.entries()) {
       let row = this.rows.get(stream.id);
       if (row === undefined) {
         row = this.createRow(stream);
         this.rows.set(stream.id, row);
-        this.list.append(row.element);
+      }
+      if (this.list.children[index] !== row.element) {
+        this.list.insertBefore(row.element, this.list.children[index] ?? null);
       }
       this.renderRow(row, stream);
     }
-    for (const [id, row] of this.rows) {
-      if (!seen.has(id)) {
-        row.element.remove();
-        this.rows.delete(id);
-      }
+    if (focused?.element.isConnected === false) {
+      // The focus was in a row that went: on to the first button of the one in its place.
+      const next = this.list.children[Math.min(place, this.list.children.length - 1)];
+      this.navigator.focusFirst(next instanceof HTMLElement ? next : this.dialog);
     }
     this.empty.hidden = this.rows.size > 0;
   }
 
   private renderRow(row: Row, stream: StreamView): void {
     row.name.textContent = stream.name;
-    const kept = stream.transportFileKeptAt === null ? "" : " · transport file kept";
-    row.identifier.textContent = `${stream.aceId}${KIND_LABELS[stream.aceIdKind ?? "unknown"]}${kept}`;
+    row.infohash.textContent = infohashLine(stream);
     const state = shownState(stream);
     row.state.textContent = STATE_LABELS[state];
     row.state.className = `badge state-${state}`;
@@ -160,12 +180,12 @@ export class ManageDialog {
       await api.removeStream(stream.id);
       toast("Stream removed");
     });
-    const identifier = h("span", { className: "row-sub mono", text: stream.aceId });
+    const infohash = h("span", { className: "row-sub mono" });
     const element = h("li", { className: "row" }, [
-      h("div", { className: "row-main" }, [name, identifier]),
+      h("div", { className: "row-main" }, [name, infohash]),
       state,
       h("div", { className: "row-actions" }, [pair, remove]),
     ]);
-    return { element, name, identifier, state, pair, restart, disable, enable, swap };
+    return { element, name, infohash, state, pair, restart, disable, enable, swap };
   }
 }

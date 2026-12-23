@@ -61,10 +61,44 @@ export async function iptvPlaylist(request: APIRequestContext): Promise<IptvEntr
   return iptvEntries(await response.text());
 }
 
-export async function addStream(request: APIRequestContext, aceId: string, name?: string): Promise<StreamView> {
+/** Adds the stream as whoever pastes `aceId` does (an `acestream://` link, a bare value). */
+export async function pasteStream(request: APIRequestContext, aceId: string, name?: string): Promise<StreamView> {
   const response = await request.post("/api/streams", { data: { aceId, name } });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as StreamView;
+}
+
+/** Adds the stream by its infohash, and says that it is one: it needs no lookup, and starts at once. */
+export async function addStream(request: APIRequestContext, infohash: string, name?: string): Promise<StreamView> {
+  const stream = await pasteStream(request, `infohash=${infohash}`, name);
+  expect(stream).toMatchObject({ id: infohash.slice(0, 10), infohash });
+  return stream;
+}
+
+/**
+ * Waits until the stream that was added by another ID has its infohash, and returns it. It may take
+ * the engine of a path that has none yet to start, and a second path when the first can't look it up.
+ */
+export async function waitForInfohash(
+  request: APIRequestContext,
+  infohash: string,
+  timeout = 120_000,
+): Promise<StreamView> {
+  const found: { stream?: StreamView | undefined } = {};
+  await expect
+    .poll(
+      async () => {
+        const { streams } = await snapshot(request);
+        found.stream = streams.find((stream) => stream.infohash === infohash);
+        return found.stream === undefined
+          ? streams.map(({ id, state, message }) => `${id} ${state}: ${message ?? "-"}`)
+          : infohash;
+      },
+      { timeout, intervals: [500] },
+    )
+    .toBe(infohash);
+  expect(found.stream!.id).toBe(infohash.slice(0, 10));
+  return found.stream!;
 }
 
 /** Adds a list of streams in one request, one per line, started right away: every line must be a new stream. */
@@ -691,7 +725,8 @@ function loggedLines<T>(service: string, ...messages: string[]): T[] {
 
 /**
  * The runs of the stream's engines that ended, oldest first, from the controller's log: the lines
- * both dashboards list as "Engines restarted or removed".
+ * both dashboards list as "Engines restarted or removed". A stream has its ID from its broadcast,
+ * so the ones of an earlier test that played the broadcast are among them.
  */
 export function engineRunsEnded(streamId: string): EngineRunEnded[] {
   return loggedLines<EngineRunEnded>("controller", "engine removed", "engine restarted", "engine exited").filter(

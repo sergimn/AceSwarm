@@ -5,20 +5,21 @@ import { Registry } from "@prometheus-io/client";
 import type { ActivityMode, PathAssignment, PathStatus, PipelineStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, onTestFinished, test, vi } from "vitest";
-import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
+import { EngineError, type AcestreamClient, type AskedBy, type EngineSession } from "../src/acestream.ts";
 import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
 import { HyperactiveNotAllowedError } from "../src/activity-modes.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
 import { NetworkPolicyStore } from "../src/network-policy-store.ts";
-import { Orchestrator, type OrchestratorDeps } from "../src/orchestrator.ts";
+import { Orchestrator } from "../src/orchestrator.ts";
+import type { OrchestratorDeps } from "../src/orchestrator-deps.ts";
 import { SettingsStore } from "../src/settings-store.ts";
 import { SharedEngines } from "../src/shared-engines.ts";
 import { StreamStore } from "../src/stream-store.ts";
 import { Viewers } from "../src/viewers.ts";
 import { WireguardStore } from "../src/wireguard-store.ts";
 
-const ACE_ID = "6d325cda6ed591647ef5e91edd043147bce8be30";
+const INFOHASH = "6d325cda6ed591647ef5e91edd043147bce8be30";
 const LOAD_FAILED = "start session: failed to load content";
 
 /**
@@ -68,6 +69,8 @@ interface HarnessOptions {
   ownAddresses?: boolean;
   /** Answers a request for a session instead of the engine, when it returns one. */
   session?: (baseUrl: string) => Promise<EngineSession> | undefined;
+  /** The infohash of each content ID the engines find; they find no other content. */
+  contentIds?: Map<string, string>;
 }
 
 /**
@@ -205,6 +208,12 @@ async function harness(options: HarnessOptions = {}) {
       options.session?.(baseUrl) ??
       Promise.resolve({ playbackUrl: `${baseUrl}/play`, statUrl: `${baseUrl}/stat`, commandUrl: `${baseUrl}/cmd` }),
     stopSession: () => Promise.resolve(),
+    lookUp: (_baseUrl: string, by: AskedBy, value: string) => {
+      const infohash = by === "content_id" ? options.contentIds?.get(value) : undefined;
+      return infohash === undefined
+        ? Promise.reject(new EngineError("lookup: cannot get transport file"))
+        : Promise.resolve({ infohash, title: "Channel One HD", transportFile: "QWNlU3RyZWFtVHJhbnNwb3J0AAI=" });
+    },
     stats: async () => {
       if (holds.stats !== undefined) {
         events.push("stats held");
@@ -299,7 +308,7 @@ test("in Normal, a stream nobody watches plays from its path's shared engine, an
   const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, watchedHoldMs: 100 };
   const { orchestrator } = await start({ mode: "normal", viewers, modes });
   expect(orchestrator.snapshot().mode).toEqual({ mode: "normal", hyperactiveAllowed: true });
-  const { id } = await orchestrator.addStream({ aceId: ACE_ID });
+  const { id } = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
   const engineOf = () => orchestrator.getStream(id)?.engine;
   const playsFrom = async (shared: boolean) => {
     await vi.waitFor(
@@ -336,8 +345,8 @@ test("asleep, no engine runs: the streams stop, and start again once a player ou
   // leaves: a runner that is slow to add the streams must not find AceSwarm asleep before then.
   const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, normalTimeoutMs: SLOW_RUNNER_MS };
   const { orchestrator } = await start({ mode: "normal", modes, modeCheckMs: 20, pathPollMs: 20 });
-  const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
+  const one = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
+  const two = await orchestrator.addStream({ aceId: "b".repeat(40), isInfohash: true, name: "Two" });
   // Someone watches the first, which keeps AceSwarm awake until they leave. The second plays from
   // the path's shared engine.
   orchestrator.reportViewer("aaaaaaaa", one.id, "Chrome");
@@ -378,7 +387,7 @@ test("asleep, no engine runs: the streams stop, and start again once a player ou
 
   // A stream added meanwhile waits too.
   events.length = 0;
-  const three = await orchestrator.addStream({ aceId: "c".repeat(40), name: "Three" });
+  const three = await orchestrator.addStream({ aceId: "c".repeat(40), isInfohash: true, name: "Three" });
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(events.filter((event) => event.startsWith("create"))).toEqual([]);
   expect(orchestrator.getStream(three.id)?.state).toBe("stopped");
@@ -421,7 +430,7 @@ async function asleepBehindATeardown(options: { externalTimeoutMs: number; teard
     pathPollMs: 20,
     teardownWaitMs: options.teardownWaitMs,
   });
-  const { id } = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const { id } = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
   await eventually(() => {
     expect(orchestrator.getStream(id)?.state).toBe("playing");
   });
@@ -475,7 +484,7 @@ test("a request that waits in vain for the stream's last run to go away goes on 
 test("a controller that starts asleep starts no stream, and removes every stream's engines", async () => {
   const setup = await harness();
   const { orchestrator } = await setup.start();
-  const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const one = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
   await orchestrator.stop();
 
   setup.orphanChecks.length = 0;
@@ -517,7 +526,7 @@ test("tells every screen what the engines network check found", async () => {
 test("a disabled stream says when it last had video, is on no path and can't be restarted", async () => {
   const { start, pipelines, reported } = await harness();
   const { orchestrator } = await start();
-  const added = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const added = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
   await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
@@ -566,7 +575,7 @@ test("a disabled stream says when it last had video, is on no path and can't be 
 test("a stream that never had video has no last frame time, also once it is disabled", async () => {
   const { start, pipelines } = await harness({ video: false });
   const { orchestrator, store } = await start();
-  const added = await orchestrator.addStream({ aceId: ACE_ID });
+  const added = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
   await eventually(() => {
     expect(store.get(added.id)?.session).not.toBeNull();
   });
@@ -584,7 +593,7 @@ test("a stream that never had video has no last frame time, also once it is disa
 /** The stream added and playing, with the events of getting there forgotten. */
 async function playingStream(setup: Awaited<ReturnType<typeof harness>>) {
   const { orchestrator, store } = await setup.start();
-  const added = await orchestrator.addStream({ aceId: ACE_ID });
+  const added = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
   await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
@@ -744,7 +753,7 @@ test("shutting down waits a moment for a teardown in progress, not for ever", as
 test("a player outside the page counts as a viewer of a stream in the list, and goes with the stream", async () => {
   const { start, holds, events } = await harness();
   const { orchestrator } = await start();
-  const added = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const added = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
   // The address it asks at, which the page hands out.
   expect(added.hls.external).toBe(`/hls/${added.id}/external/index.m3u8`);
   // Which a stream has while it is enabled, whatever its state, and no stream that isn't in the list.
@@ -799,16 +808,16 @@ test("a player outside the page counts as a viewer of a stream in the list, and 
 test("a list of streams is added together: the new ones start unless they are added disabled", async () => {
   const { start, events } = await harness();
   const { orchestrator } = await start();
-  const known = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
+  const known = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
   await eventually(() => {
     expect(orchestrator.getStream(known.id)).toMatchObject({ state: "playing" });
   });
   events.length = 0;
 
   const outcomes = await orchestrator.addStreams([
-    { aceId: "b".repeat(40) },
-    { aceId: ACE_ID, name: "Again" },
-    { aceId: "c".repeat(40), enabled: false },
+    { aceId: "b".repeat(40), isInfohash: true },
+    { aceId: INFOHASH, isInfohash: true, name: "Again" },
+    { aceId: "c".repeat(40), isInfohash: true, enabled: false },
   ]);
   expect(outcomes.map((outcome) => outcome.added)).toEqual([true, false, true]);
   const [started, same, waiting] = outcomes.map((outcome) => outcome.stream);
@@ -822,8 +831,8 @@ test("a list of streams is added together: the new ones start unless they are ad
   // Only the enabled new stream got an engine: not the disabled one, and no second one for the first.
   expect(events.filter((event) => event.startsWith("create engine"))).toEqual([`create engine ${started?.id ?? ""}`]);
   expect(orchestrator.runningSince(waiting?.id ?? "")).toBeUndefined();
-  expect(orchestrator.snapshot().streams.map((stream) => stream.aceId)).toEqual([
-    ACE_ID,
+  expect(orchestrator.snapshot().streams.map((stream) => stream.infohash)).toEqual([
+    INFOHASH,
     "b".repeat(40),
     "c".repeat(40),
   ]);
@@ -835,11 +844,95 @@ test("a list of streams is added together: the new ones start unless they are ad
   });
 });
 
+test("a stream added by its content ID gets its infohash first, and starts under the ID that goes with it", async () => {
+  const contentIds = new Map([["c0".repeat(20), INFOHASH]]);
+  const { start, events } = await harness({ contentIds });
+  const { orchestrator, store } = await start();
+  const added = await orchestrator.addStream({ aceId: "c0".repeat(20), isInfohash: false });
+  expect(added).toMatchObject({ id: "c0c0c0c0c0", infohash: null, name: "Stream c0c0c0", state: "starting" });
+  // No player outside the page gets a playlist of a stream that doesn't run yet.
+  expect(orchestrator.hasExternalPlaylist(added.id)).toBe(false);
+  expect(orchestrator.reportViewer("viewer", added.id, "TV")).toBe(false);
+
+  await eventually(() => {
+    expect(orchestrator.snapshot().streams).toMatchObject([
+      { id: "6d325cda6e", infohash: INFOHASH, name: "Channel One HD", state: "playing" },
+    ]);
+  });
+  expect(orchestrator.getStream(added.id)).toBeUndefined();
+  expect(store.get("6d325cda6e")?.transportFile?.data).toBe("QWNlU3RyZWFtVHJhbnNwb3J0AAI=");
+  // The path's shared engine was asked; the stream then got its own, as in Hyperactive.
+  expect(events.filter((event) => event.startsWith("create"))).toEqual([
+    "create shared direct",
+    "create engine 6d325cda6e",
+  ]);
+});
+
+test("a stream whose infohash no engine finds says so, and can be looked up again, changed and removed", async () => {
+  const contentIds = new Map<string, string>();
+  const setup = await harness({ contentIds });
+  const { orchestrator } = await setup.start();
+  const { id } = await orchestrator.addStream({ aceId: "c0".repeat(20), isInfohash: false, name: "Mine" });
+  await eventually(() => {
+    expect(orchestrator.getStream(id)).toMatchObject({
+      state: "error",
+      message: "Acestream finds no broadcast with this ID; trying again",
+    });
+  });
+  expect(orchestrator.restartStream(id)).toBe(true);
+  expect(await orchestrator.updateStream(id, { enabled: false })).toMatchObject({ enabled: false, state: "stopped" });
+  expect(orchestrator.restartStream(id)).toBe(false);
+
+  // The next controller goes on with it. A disabled stream is looked up too, and starts nothing.
+  await orchestrator.stop();
+  contentIds.set("c0".repeat(20), INFOHASH);
+  const next = await setup.start();
+  await eventually(() => {
+    expect(next.orchestrator.snapshot().streams).toMatchObject([
+      { id: "6d325cda6e", infohash: INFOHASH, name: "Mine", enabled: false, state: "stopped" },
+    ]);
+  });
+  expect(setup.events.filter((event) => event.startsWith("create engine"))).toEqual([]);
+
+  const other = await next.orchestrator.addStream({ aceId: "d0".repeat(20), isInfohash: false });
+  expect(await next.orchestrator.removeStream(other.id)).toBe(true);
+  expect(next.orchestrator.getStream(other.id)).toBeUndefined();
+});
+
+test("a change to a stream isn't lost when its infohash is found at that moment", async () => {
+  // The value is the infohash itself, so the stream keeps its ID.
+  const { start } = await harness();
+  const { orchestrator, store } = await start({ mode: "asleep" });
+  const { id } = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: false });
+  const found = store.settle(id, { infohash: INFOHASH, title: undefined, transportFile: null });
+  const disabled = orchestrator.updateStream(id, { enabled: false });
+  expect(await found).toMatchObject({ stream: { id } });
+  expect(await disabled).toMatchObject({ id, infohash: INFOHASH, enabled: false });
+
+  const other = await orchestrator.addStream({ aceId: "d0".repeat(20), isInfohash: false });
+  const renamed = orchestrator.updateStream(other.id, { name: "Mine" });
+  await store.settle(other.id, { infohash: "d0".repeat(20), title: "Title", transportFile: null });
+  expect(await renamed).toMatchObject({ id: other.id, name: "Mine" });
+  expect(store.get(other.id)).toMatchObject({ name: "Mine" });
+});
+
+test("asleep, no engine is asked for an infohash until AceSwarm wakes up", async () => {
+  const setup = await harness({ contentIds: new Map([["c0".repeat(20), INFOHASH]]) });
+  const { orchestrator } = await setup.start({ mode: "asleep" });
+  const { id } = await orchestrator.addStream({ aceId: "c0".repeat(20), isInfohash: false });
+  expect(orchestrator.getStream(id)).toMatchObject({ enabled: true, state: "stopped", message: null });
+  expect(setup.events).toEqual([]);
+  await orchestrator.wake();
+  await eventually(() => {
+    expect(orchestrator.getStream("6d325cda6e")).toMatchObject({ state: "playing" });
+  });
+});
+
 test("a starting controller removes the engines of disabled streams as well as deleted ones", async () => {
   const setup = await harness();
   const { orchestrator } = await setup.start();
-  const one = await orchestrator.addStream({ aceId: ACE_ID, name: "One" });
-  const two = await orchestrator.addStream({ aceId: "b".repeat(40), name: "Two" });
+  const one = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true, name: "One" });
+  const two = await orchestrator.addStream({ aceId: "b".repeat(40), isInfohash: true, name: "Two" });
   await orchestrator.updateStream(two.id, { enabled: false });
   await orchestrator.stop();
 
@@ -865,7 +958,7 @@ test("a canary engine checks a path where a standby could not load the stream's 
     },
   });
   const { orchestrator } = await setup.start({ canary: { delayMs: 20, maxWaitMs: 1000 }, pathPollMs: 5 });
-  const added = await orchestrator.addStream({ aceId: ACE_ID });
+  const added = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
   await eventually(() => {
     expect(orchestrator.getStream(added.id)).toMatchObject({ state: "playing", path: "direct" });
   });
@@ -909,7 +1002,7 @@ test("no canary engine starts with a delay of 0", async () => {
     session: (baseUrl) => (baseUrl.endsWith(".11:6878") ? undefined : Promise.reject(new EngineError(LOAD_FAILED))),
   });
   const { orchestrator } = await setup.start({ canary: { delayMs: 0, maxWaitMs: 1000 }, pathPollMs: 5 });
-  await orchestrator.addStream({ aceId: ACE_ID });
+  await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
   await eventually(() => {
     expect(orchestrator.pathViews().find((path) => path.id === "wg:a")?.startHealth).toBe("suspect");
   });
