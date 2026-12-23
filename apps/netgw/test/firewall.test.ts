@@ -83,7 +83,10 @@ function natTable() {
             break;
           }
           case "-D": {
-            rules.splice(rules.indexOf(spec), 1);
+            code = rules.includes(spec) ? 0 : 1;
+            if (code === 0) {
+              rules.splice(rules.indexOf(spec), 1);
+            }
             break;
           }
           case "-C": {
@@ -113,14 +116,44 @@ it("never takes away the masquerading of an interface that stays, as the gateway
   const firewall = new Firewall(runner, "172.31.250.0/24");
   await firewall.init("eth2");
   await firewall.setOutputs(["eth0", "aswg0"]);
+  const without = (...ifaces: string[]): string[][] =>
+    history.splice(0).filter((held) => ifaces.some((iface) => !held.includes(masquerade(iface))));
   history.length = 0;
 
   await firewall.setOutputs(["eth0", "aswg0"]);
   await firewall.setOutputs(["eth0", "aswg0", "aswg1"]);
-  await firewall.setOutputs(["eth0", "aswg1"]);
+  expect(without("eth0", "aswg0")).toEqual([]);
 
-  expect(history.filter((held) => !held.includes(masquerade("eth0")))).toEqual([]);
+  await firewall.setOutputs(["eth0", "aswg1"]);
+  expect(without("eth0", "aswg1")).toEqual([]);
   expect(rules).toEqual([masquerade("eth0"), masquerade("aswg1")]);
+});
+
+it("lets an engine out only through an interface that is masqueraded already", async () => {
+  const { runner, rules } = natTable();
+  const heldAtAccept: string[][] = [];
+  const watching: CommandRunner = {
+    run: (command, args) => {
+      if (args.includes("172.31.250.130/32") && args.includes("ACCEPT")) {
+        heldAtAccept.push([...rules]);
+      }
+      return runner.run(command, args);
+    },
+  };
+  const firewall = new Firewall(watching, "172.31.250.0/24");
+  await firewall.init("eth2");
+  await firewall.allow("172.31.250.130", "aswg0");
+
+  expect(heldAtAccept).toEqual([[masquerade("aswg0")]]);
+});
+
+it("starts with no masquerading left from before", async () => {
+  const { runner, rules } = natTable();
+  rules.push(masquerade("eth9"));
+
+  await new Firewall(runner, "172.31.250.0/24").init("eth2");
+
+  expect(rules).toEqual([]);
 });
 
 it("stops masquerading for the direct interface once it is no longer an output", async () => {

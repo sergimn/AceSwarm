@@ -146,8 +146,9 @@ export class Firewall {
     ]);
   }
 
-  /** Lets an engine open connections through one interface (its path). */
+  /** Lets an engine open connections through one interface (its path), masqueraded from the first one. */
   async allow(ip: string, iface: string): Promise<void> {
+    await this.masquerade(iface);
     await this.iptables(["-A", FORWARD_CHAIN, ...this.engineRule(ip, iface)]);
   }
 
@@ -170,21 +171,26 @@ export class Firewall {
    * Masquerades engine traffic leaving through any of the given interfaces, and no other. It only
    * adds and removes what differs, because every reload comes here while engines open connections:
    * one that opens while its rule is missing is never translated, leaves with the engine's own
-   * address, and gets no NAT for as long as it lasts.
+   * address, and gets no NAT for as long as it lasts. An interface that drops out should have no
+   * engine allowed through it any more.
    */
   async setOutputs(interfaces: string[]): Promise<void> {
     for (const iface of interfaces) {
-      const rule = [NAT_CHAIN, "-s", this.engineSubnet, "-o", iface, "-j", "MASQUERADE"];
-      if (!(await this.iptables(["-t", "nat", "-C", ...rule], true))) {
-        await this.iptables(["-t", "nat", "-A", ...rule]);
-      }
+      await this.masquerade(iface);
     }
     const listing = await this.runner.run(this.command, ["-w", "5", "-t", "nat", "-S", NAT_CHAIN]);
     for (const line of listing.stdout.split("\n")) {
       const [action, ...rule] = line.trim().split(/\s+/);
       if (action === "-A" && !interfaces.includes(rule[rule.indexOf("-o") + 1] ?? "")) {
-        await this.iptables(["-t", "nat", "-D", ...rule], true);
+        await this.iptables(["-t", "nat", "-D", ...rule]);
       }
+    }
+  }
+
+  private async masquerade(iface: string): Promise<void> {
+    const rule = [NAT_CHAIN, "-s", this.engineSubnet, "-o", iface, "-j", "MASQUERADE"];
+    if (!(await this.iptables(["-t", "nat", "-C", ...rule], true))) {
+      await this.iptables(["-t", "nat", "-A", ...rule]);
     }
   }
 

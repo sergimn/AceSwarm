@@ -78,18 +78,22 @@ export class Gateway {
   }
 
   private async applyRouting(): Promise<void> {
-    // With WireGuard only on, engine traffic is not even translated for the direct interface, on
-    // top of the router refusing direct assignments. The gateway's own traffic (the tunnels'
-    // encrypted packets, its probes) still leaves through it.
-    const direct = this.currentPolicy.wireguardOnly ? [] : [this.interfaces.egress];
-    await this.firewall.setOutputs([
-      ...direct,
-      ...this.tunnels
-        .list()
-        .filter((tunnel) => tunnel.error === null)
-        .map((tunnel) => tunnel.iface),
-    ]);
-    await this.router.reapply();
+    try {
+      // First, so that an engine whose path went is cut off while its traffic is still translated.
+      await this.router.reapply();
+    } finally {
+      // With WireGuard only on, engine traffic is not even translated for the direct interface, on
+      // top of the router refusing direct assignments. The gateway's own traffic (the tunnels'
+      // encrypted packets, its probes) still leaves through it.
+      const direct = this.currentPolicy.wireguardOnly ? [] : [this.interfaces.egress];
+      await this.firewall.setOutputs([
+        ...direct,
+        ...this.tunnels
+          .list()
+          .filter((tunnel) => tunnel.error === null)
+          .map((tunnel) => tunnel.iface),
+      ]);
+    }
   }
 
   private async loadPolicy(): Promise<void> {
