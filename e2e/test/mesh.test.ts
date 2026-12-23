@@ -31,14 +31,20 @@ describe("mesh.sh", () => {
     mkdirSync(join(directory, "bin"));
     // Stand-ins for what needs a real runner: the tailnet, the interface and the other runners. From its
     // second look on, `tailscale status` shows the devices of later.json, if a test wrote one. With
-    // ANSWER_AFTER, nobody answers a ping before the VXLAN has that peer too.
+    // ANSWER_AFTER, nobody answers a ping before the VXLAN has that peer too. Signing in waits for tailscaled,
+    // which `prepare` starts in the background.
     const programs = {
       sudo: 'exec env "$@"',
       tailscale: `case "$1" in
         status) cat status.json; [[ ! -e later.json ]] || mv later.json status.json ;;
         ip) echo 100.64.0.7 ;;
         netcheck) echo '{"MappingVariesByDestIP": true}' ;;
-        up) echo "$*" >up.log; echo "$TAILSCALE_SAYS"; [[ -z "$TAILSCALE_SAYS" ]] ;;
+        up)
+          echo "$*" >up.log
+          timeout 10 bash -c 'until [[ -s tailscaled.args ]]; do sleep 0.02; done'
+          echo "$TAILSCALE_SAYS"
+          [[ -z "$TAILSCALE_SAYS" ]]
+          ;;
       esac`,
       ip: 'echo "$*" >>ip.log',
       bridge: 'echo "$*" >>bridge.log',
