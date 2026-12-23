@@ -7,7 +7,6 @@ services:
     image: aceswarm-controller:e2e
     environment:
       ENGINE_IMAGE: aceswarm-engine:e2e
-      ENGINE_READY_TIMEOUT_SECONDS: "90"
       # Real engines need a few seconds to open a session and buffer.
       STARTUP_GRACE_SECONDS: "45"
       STALL_SECONDS: "12"
@@ -23,7 +22,7 @@ services:
       PATH_CANARY_MAX_WAIT_SECONDS: "60"
       # The specs run in Hyperactive mode (resetStack), and it must not end in the middle of one:
       # 0 keeps it on until a spec turns it off. modes.spec.ts starts the controller with a timeout.
-      HIPERACTIVE_TIMEOUT: "${HIPERACTIVE_TIMEOUT:-0}"
+      HYPERACTIVE_TIMEOUT: "${HYPERACTIVE_TIMEOUT:-0}"
       # Nothing falls asleep in the middle of a spec; modes.spec.ts sets it to see it happen.
       NORMAL_TIMEOUT: "${NORMAL_TIMEOUT:-0}"
     ports: !override

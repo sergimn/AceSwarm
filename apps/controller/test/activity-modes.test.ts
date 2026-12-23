@@ -183,7 +183,7 @@ test("Hyperactive asked for again while a check finds its time ran out stays on"
   ]);
 });
 
-test("a restart brings Hyperactive's end forward when HIPERACTIVE_TIMEOUT is shorter now", async () => {
+test("a restart brings Hyperactive's end forward when HYPERACTIVE_TIMEOUT is shorter now", async () => {
   const first = await setup();
   await first.modes.request("hyperactive");
   expect(first.store.stored().hyperactiveUntil).toBe(first.clock.now + 10 * MINUTE);

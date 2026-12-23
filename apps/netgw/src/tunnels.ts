@@ -34,15 +34,13 @@ export class TunnelManager {
   private readonly directory: string;
   private readonly runtimeDir: string;
   private readonly logger: Logger;
-  private readonly userspaceFallback: boolean;
   private readonly tunnels = new Map<string, Tunnel>();
 
-  constructor(runner: CommandRunner, directory: string, runtimeDir: string, logger: Logger, userspaceFallback = false) {
+  constructor(runner: CommandRunner, directory: string, runtimeDir: string, logger: Logger) {
     this.runner = runner;
     this.directory = directory;
     this.runtimeDir = runtimeDir;
     this.logger = logger.child({ component: "tunnels" });
-    this.userspaceFallback = userspaceFallback;
   }
 
   list(): Tunnel[] {
@@ -170,7 +168,7 @@ export class TunnelManager {
 
   /**
    * Creates the WireGuard interface with the kernel module, or with wireguard-go (userspace) when
-   * the module is missing and the fallback is enabled.
+   * the module is missing (it needs /dev/net/tun).
    */
   private async createInterface(iface: string): Promise<void> {
     const kernel = await this.runner.run("ip", ["link", "add", "dev", iface, "type", "wireguard"], {
@@ -179,10 +177,7 @@ export class TunnelManager {
     if (kernel.code === 0) {
       return;
     }
-    if (!this.userspaceFallback) {
-      throw new Error(`kernel WireGuard is not available: ${kernel.stderr.trim()}`);
-    }
-    this.logger.warn({ iface }, "kernel WireGuard is not available; using wireguard-go");
+    this.logger.warn({ iface, error: kernel.stderr.trim() }, "kernel WireGuard is not available; using wireguard-go");
     // Without LOG_LEVEL, wireguard-go detaches from our output pipes once the interface exists.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== "LOG_LEVEL"));
     await this.runner.run("wireguard-go", [iface], { env });

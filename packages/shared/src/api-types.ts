@@ -272,7 +272,7 @@ export interface TilePreviewsView {
  * How much AceSwarm runs, which decides the engines every stream gets:
  * - `hyperactive`: every stream has an engine of its own, and a hot standby on each other network
  *   path that pulls the broadcast too, ready to take over within seconds. It goes back to `normal`
- *   once nobody asked for it for a while (HIPERACTIVE_TIMEOUT).
+ *   once nobody asked for it for a while (HYPERACTIVE_TIMEOUT).
  * - `normal`: a stream someone watches runs as in `hyperactive`; the streams nobody watches share
  *   one engine per network path and have no standby, which needs much less memory and download. It
  *   goes to `asleep` once nobody watched any stream for a while (NORMAL_TIMEOUT).

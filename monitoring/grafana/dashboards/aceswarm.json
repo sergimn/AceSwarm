@@ -813,7 +813,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button and the Wake up button do), timeout (Hyperactive mode ended after HIPERACTIVE_TIMEOUT minutes without a press, or Normal fell asleep after NORMAL_TIMEOUT minutes with nobody watching), not-allowed (Hyperactive ended because ALLOW_HYPERACTIVE_MODE is false) or external-player (a player outside the page asked for a stream while asleep). Changes not made in the range are not listed.",
+      "description": "How many times the mode changed in the dashboard's range, and why (aceswarm_mode_changes_total): asked (through the API, as the Hyperactive mode button and the Wake up button do), timeout (Hyperactive mode ended after HYPERACTIVE_TIMEOUT minutes without a press, or Normal fell asleep after NORMAL_TIMEOUT minutes with nobody watching), not-allowed (Hyperactive ended because ALLOW_HYPERACTIVE_MODE is false) or external-player (a player outside the page asked for a stream while asleep). Changes not made in the range are not listed.",
       "gridPos": {
         "h": 6,
         "w": 12,

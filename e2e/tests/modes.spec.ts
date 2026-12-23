@@ -24,7 +24,7 @@ import { broadcasts, setBroadcastBlocked, setDirectPathBlocked, type Broadcast }
  * failing stream leaves it alone, and a stream someone opens moves to an engine of its own, and
  * back a minute after they leave. Hyperactive mode, turned on in the Settings dialog, gives every
  * stream an engine of its own. ALLOW_HYPERACTIVE_MODE=false turns it off and keeps it off, and
- * HIPERACTIVE_TIMEOUT ends it by itself. The other stream keeps its picture throughout. Then
+ * HYPERACTIVE_TIMEOUT ends it by itself. The other stream keeps its picture throughout. Then
  * NORMAL_TIMEOUT puts AceSwarm to sleep: every engine goes, the page shows the sleeping screen,
  * and its Wake up button or a player outside the page wakes it up. See e2e/README.md.
  */
@@ -341,13 +341,13 @@ test("with ALLOW_HYPERACTIVE_MODE=false, Hyperactive mode ends when the controll
   expect((await snapshot(request)).mode.mode).toBe("normal");
 });
 
-test("Hyperactive mode ends by itself after HIPERACTIVE_TIMEOUT, and the streams share again", async ({
+test("Hyperactive mode ends by itself after HYPERACTIVE_TIMEOUT, and the streams share again", async ({
   page,
   request,
 }) => {
   test.setTimeout(480_000);
   // Half a minute. The variable takes minutes, and fractions of one.
-  await stackUp({ HIPERACTIVE_TIMEOUT: "0.5" });
+  await stackUp({ HYPERACTIVE_TIMEOUT: "0.5" });
   await controllerIsUp(request);
   await expect
     .poll(async () => (await snapshot(request)).mode, { timeout: 30_000 })

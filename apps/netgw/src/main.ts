@@ -1,6 +1,15 @@
 import { createLogger } from "@aceswarm/shared/logger";
 import { createService, runService } from "@aceswarm/shared/service";
-import { loadConfig } from "./config.ts";
+import {
+  GEOIP_DB,
+  GEOIP_URL_TEMPLATE,
+  HANDSHAKE_MAX_AGE_SECONDS,
+  IGNORED_PEER_PORTS,
+  loadConfig,
+  PORT,
+  RUNTIME_DIR,
+  WIREGUARD_DIR,
+} from "./config.ts";
 import { SystemRunner } from "./exec.ts";
 import { Gateway } from "./gateway.ts";
 import { GeoIpDatabase, StaticGeoLookup } from "./geoip.ts";
@@ -20,15 +29,9 @@ await firewall.lockdown();
 const interfaces = await detectInterfaces(runner, config.ENGINE_SUBNET);
 logger.info(interfaces, "interfaces detected");
 
-const geo = new GeoIpDatabase(config.GEOIP_DB, logger);
+const geo = new GeoIpDatabase(GEOIP_DB, logger);
 const peerGeo = new StaticGeoLookup(StaticGeoLookup.parse(config.GEOIP_STATIC), geo);
-const tunnels = new TunnelManager(
-  runner,
-  config.WIREGUARD_DIR,
-  config.RUNTIME_DIR,
-  logger,
-  config.WIREGUARD_USERSPACE_FALLBACK,
-);
+const tunnels = new TunnelManager(runner, WIREGUARD_DIR, RUNTIME_DIR, logger);
 const gateway = new Gateway({
   tunnels,
   router: new Router({
@@ -39,17 +42,12 @@ const gateway = new Gateway({
     firewall,
     logger,
   }),
-  peers: new PeerTracker(
-    runner,
-    peerGeo,
-    config.ENGINE_SUBNET,
-    config.IGNORED_PEER_PORTS.map((port) => Number.parseInt(port, 10)),
-  ),
+  peers: new PeerTracker(runner, peerGeo, config.ENGINE_SUBNET, IGNORED_PEER_PORTS),
   firewall,
-  prober: new Prober(runner, config.PROBE_TARGETS, config.HANDSHAKE_MAX_AGE_SECONDS),
+  prober: new Prober(runner, config.PROBE_TARGETS, HANDSHAKE_MAX_AGE_SECONDS),
   interfaces,
   logger,
-  policyDir: config.WIREGUARD_DIR,
+  policyDir: WIREGUARD_DIR,
 });
 
 let ready = false;
@@ -86,7 +84,7 @@ const timers = [
 
 if (config.GEOIP_DOWNLOAD) {
   const refreshGeo = (): void => {
-    void geo.refresh(config.GEOIP_URL_TEMPLATE);
+    void geo.refresh(GEOIP_URL_TEMPLATE);
   };
   refreshGeo();
   timers.push(setInterval(refreshGeo, 24 * 60 * 60 * 1000));
@@ -94,10 +92,10 @@ if (config.GEOIP_DOWNLOAD) {
   await geo.load();
 }
 
-await runService(service, config.PORT, logger, () => {
+await runService(service, PORT, logger, () => {
   for (const timer of timers) {
     clearInterval(timer);
   }
   return Promise.resolve();
 });
-logger.info({ port: config.PORT, tunnels: tunnels.list().length }, "network gateway ready");
+logger.info({ port: PORT, tunnels: tunnels.list().length }, "network gateway ready");

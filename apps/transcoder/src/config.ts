@@ -2,16 +2,29 @@ import { envBool, envInt, parseEnv } from "@aceswarm/shared/env";
 import { z } from "zod";
 import type { PreviewMode } from "./ffmpeg-args.ts";
 
+// What the stack fixes: compose.yaml, the image and the controller rely on these.
+export const PORT = 8081;
+export const HLS_DIR = "/hls";
+
+export const AUDIO_BITRATE_KBPS = 160;
+/** How long a segment of the HLS outputs is at least. */
+export const SEGMENT_SECONDS = 2;
+export const PLAYLIST_SIZE = 6;
+export const THUMBNAIL_INTERVAL_SECONDS = 10;
+/**
+ * A source's reader waits this long for data from the engine before giving up (see `readSource`). A
+ * handover waits at least HANDOVER_TIMEOUT_SECONDS: a new engine on a slow swarm can take longer
+ * than this to deliver.
+ */
+export const INPUT_TIMEOUT_SECONDS = 60;
+
 const schema = z.object({
-  PORT: envInt(8081),
   /**
    * Addresses Docker gives containers on the engines network (its ip_range), engines included.
    * Requests from them are refused: engines run untrusted P2P software. The network's gateway
    * address is outside the range, because published ports can arrive through it.
    */
   ENGINE_IP_RANGE: z.cidrv4().default("172.31.250.128/25"),
-  HLS_DIR: z.string().default("/hls"),
-  FFMPEG_PATH: z.string().default("ffmpeg"),
   /**
    * video: smooth low-res preview (decodes every frame).
    * keyframes: decodes only keyframes, about one preview frame per second; far cheaper on CPUs
@@ -30,7 +43,6 @@ const schema = z.object({
   PREVIEW_HEIGHT: envInt(360),
   PREVIEW_FPS: envInt(15),
   PREVIEW_BITRATE_KBPS: envInt(600),
-  AUDIO_BITRATE_KBPS: envInt(160),
   /**
    * The full stream also carries every audio track of the broadcast as it is (surround sound, other
    * languages), behind the AAC stereo track the page plays: players outside the page can choose
@@ -47,17 +59,6 @@ const schema = z.object({
    * the broadcast's bitrate takes. Off, such a broadcast has its re-encoded video only.
    */
   ORIGINAL_VIDEO: envBool(true),
-  SEGMENT_SECONDS: envInt(2),
-  PLAYLIST_SIZE: envInt(6),
-  THUMBNAIL_INTERVAL_SECONDS: envInt(10),
-  /** How long a new source may take to deliver video while the old one keeps playing. */
-  HANDOVER_TIMEOUT_SECONDS: envInt(120),
-  /**
-   * A source's reader waits this long for data from the engine before giving up (see
-   * `readSource`). A handover waits at least HANDOVER_TIMEOUT_SECONDS: a new engine on a slow swarm
-   * can take longer than this to deliver.
-   */
-  INPUT_TIMEOUT_SECONDS: envInt(60),
   /**
    * A source whose live edge (the engine's newest data of the broadcast) did not move for this
    * long is stale: ffmpeg stops reading it, and nothing from it is published. A new source is only

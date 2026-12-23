@@ -32,7 +32,7 @@ export class ModeMetrics {
       name: "aceswarm_mode_changes_total",
       help:
         "Changes of AceSwarm's mode (hyperactive, normal, asleep), from one to another, by reason (asked: from " +
-        "the UI or the API, timeout: Hyperactive was not asked for again within HIPERACTIVE_TIMEOUT, or nobody " +
+        "the UI or the API, timeout: Hyperactive was not asked for again within HYPERACTIVE_TIMEOUT, or nobody " +
         "watched a stream in Normal for NORMAL_TIMEOUT, not-allowed: the controller started in a mode the admin no " +
         "longer allows, Hyperactive with ALLOW_HYPERACTIVE_MODE=false or Asleep with NORMAL_TIMEOUT=0, external-player: a player outside the page asked for a " +
         "stream's playlist while asleep)",
