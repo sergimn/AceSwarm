@@ -12,7 +12,7 @@ export interface PolicyMove {
   recovery: RecoveryState;
   policy: RecoveryPolicy;
   /** Slots shared by every stream that moves off a path that is off. */
-  slots: MoveSlots | undefined;
+  slots: MoveSlots;
   now: () => number;
   logger: Logger;
   setState: (state: StreamState, message: string | null) => void;
@@ -37,7 +37,7 @@ export async function leaveDisallowedPath(move: PolicyMove): Promise<RecoverySta
   }
   const from = move.from ?? "?";
   const wait = nextRecovery(recovery, move.policy, true).notBefore - move.now();
-  if (wait > 0 || slots?.tryTake() === false) {
+  if (wait > 0 || !slots.tryTake()) {
     const reason = wait > 0 ? `moving again in ${String(Math.ceil(wait / 1000))}s` : "other streams move first";
     move.setState("stalled", `path ${from} is off; ${reason}`);
     return recovery;
@@ -53,6 +53,6 @@ export async function leaveDisallowedPath(move: PolicyMove): Promise<RecoverySta
     // The wait counts from the failure: a move can take until the handover timeout to fail.
     return { failures: recovery.failures + 1, lastActionAt: move.now() };
   } finally {
-    slots?.release();
+    slots.release();
   }
 }

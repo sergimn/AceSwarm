@@ -42,17 +42,17 @@ export interface StreamPathsDeps {
   /** Latest network path status from the gateway (empty when it is unreachable). */
   paths: () => PathStatus[];
   /** Whether the network policy lets engines use a path (the direct path is off with WireGuard only). */
-  pathAllowed?: ((path: string) => boolean) | undefined;
+  pathAllowed: (path: string) => boolean;
   /** Number of running streams per path. */
   pathLoad: () => ReadonlyMap<string, number>;
   /** The favourite path from the settings, or null for none. */
-  favouritePath?: (() => string | null) | undefined;
-  /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
-  startHealth?: ((path: string) => StartHealthState) | undefined;
+  favouritePath: () => string | null;
+  /** Whether sessions start on a path (see `PathStartHealth`). */
+  startHealth: (path: string) => StartHealthState;
   /** Whether the canary checks a path that does not start streams (see `PathCanary.canCheck`). */
-  canaryChecks?: ((path: string) => boolean) | undefined;
+  canaryChecks: (path: string) => boolean;
   /** The stream's next session can open from its kept transport file (see `StreamRecord.opensFromFile`). */
-  opensFromFile?: (() => boolean) | undefined;
+  opensFromFile: () => boolean;
   strategy: PathStrategyName;
   logger: Logger;
   now?: (() => number) | undefined;
@@ -86,7 +86,7 @@ export class StreamPaths {
   }
 
   allowed(path: string): boolean {
-    return this.deps.pathAllowed?.(path) ?? true;
+    return this.deps.pathAllowed(path);
   }
 
   /** The gateway's paths that the policy lets the stream use. */
@@ -96,12 +96,12 @@ export class StreamPaths {
 
   /** Whether sessions start on the path (see `PathStartHealth`). */
   startHealth(path: string): StartHealthState {
-    return this.deps.startHealth?.(path) ?? "ok";
+    return this.deps.startHealth(path);
   }
 
   /** The path can't start the stream: a new session of it there can't load its content. */
   failing(path: string | null): boolean {
-    return path !== null && lookupFails(this.startHealth(path)) && this.deps.opensFromFile?.() !== true;
+    return path !== null && lookupFails(this.startHealth(path)) && !this.deps.opensFromFile();
   }
 
   /**
@@ -114,7 +114,7 @@ export class StreamPaths {
     return (
       path !== null &&
       this.failing(path) &&
-      this.deps.canaryChecks?.(path) === true &&
+      this.deps.canaryChecks(path) &&
       this.usable().some((other) => other.up && other.id !== path && !this.failing(other.id))
     );
   }
@@ -184,7 +184,7 @@ export class StreamPaths {
    * it is up, and it is not `avoided`. Undefined otherwise, and with no favourite.
    */
   favourite(): string | undefined {
-    const favourite = this.deps.favouritePath?.() ?? null;
+    const favourite = this.deps.favouritePath();
     return this.startable().find((path) => path.up && path.id === favourite)?.id;
   }
 

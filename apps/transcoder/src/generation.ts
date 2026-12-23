@@ -179,10 +179,10 @@ export class Generation {
    * Goes on where `old` is in its source, in the middle of the stream: the connection feeds this
    * run from here on, and it is the same attempt on the same session. So it gets what belongs to
    * the session rather than to one ffmpeg run: the live edge's watch, the handover it is part of,
-   * and the last frame players got (until its own first one, the stream's last
-   * frame is still that one, which `old` moves on while it writes out what it has: see
-   * `SourceFeeds.drain`). Where `old` could already publish, all of this run's output can:
-   * everything it reads comes after what was published.
+   * and the last frame players got (until its own first one, the stream's last frame is still that
+   * one, which `old` moves on while it writes out what it has: see `SourceFeeds.drain`). Where `old`
+   * could already publish, all of this run's output can: everything it reads comes after what was
+   * published.
    */
   takeOver(old: Generation, layout: Layout): void {
     old.successor = this;

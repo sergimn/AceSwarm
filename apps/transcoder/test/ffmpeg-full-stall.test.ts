@@ -275,7 +275,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
           generationStarted: (_id, reason) => {
             started.push({ reason, at: (Date.now() - liveSince) / 1000 });
           },
-          handover: () => undefined,
+          gaveUp: () => undefined,
           layoutChanged: () => undefined,
           layoutGap: () => undefined,
         });
@@ -333,7 +333,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
         generationStarted: (_id, reason) => {
           started.push({ reason, at: (Date.now() - liveSince) / 1000 });
         },
-        handover: () => undefined,
+        gaveUp: () => undefined,
         layoutChanged: () => undefined,
         layoutGap: () => undefined,
       });
@@ -380,7 +380,7 @@ describe.skipIf(FFMPEG === undefined)("ffmpeg with a broadcast that stops sendin
         generationStarted: (_id, reason) => {
           started.push(reason);
         },
-        handover: () => undefined,
+        gaveUp: () => undefined,
         layoutChanged: () => undefined,
         layoutGap: () => undefined,
       });

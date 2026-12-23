@@ -19,14 +19,24 @@ function path(id: string, score: number, up = true): PathStatus {
   };
 }
 
+/** Every path may be used and starts streams, and none is the favourite. */
+const ANY_PATH = {
+  pathAllowed: () => true,
+  pathLoad: () => new Map<string, number>(),
+  favouritePath: () => null,
+  startHealth: () => "ok" as const,
+  canaryChecks: () => false,
+  opensFromFile: () => false,
+  strategy: "sticky-best" as const,
+  logger: createLogger("test", "silent"),
+};
+
 /** A stream on the direct path that may also use two WireGuard paths, the first a bit better by its probes. */
 function paths(): StreamPaths {
   const all = [path("direct", 1), path("wg:a", 0.9), path("wg:b", 0.85)];
   return new StreamPaths({
+    ...ANY_PATH,
     paths: () => all,
-    pathLoad: () => new Map(),
-    strategy: "sticky-best",
-    logger: createLogger("test", "silent"),
   });
 }
 
@@ -67,12 +77,10 @@ describe("what a stream remembers about its paths", () => {
 /** A stream that may use `all` except the paths in `off`, with `favourite` set. */
 function withFavourite(favourite: string | null, all: PathStatus[], off: string[] = []): StreamPaths {
   return new StreamPaths({
+    ...ANY_PATH,
     paths: () => all,
     pathAllowed: (id) => !off.includes(id),
-    pathLoad: () => new Map(),
     favouritePath: () => favourite,
-    strategy: "sticky-best",
-    logger: createLogger("test", "silent"),
   });
 }
 
@@ -122,14 +130,12 @@ function withStartHealth(
   opensFromFile = false,
 ): StreamPaths {
   return new StreamPaths({
+    ...ANY_PATH,
     paths: () => all,
-    pathLoad: () => new Map(),
     favouritePath: () => "direct",
     startHealth: (id) => health[id] ?? "ok",
     canaryChecks,
     opensFromFile: () => opensFromFile,
-    strategy: "sticky-best",
-    logger: createLogger("test", "silent"),
   });
 }
 
@@ -211,10 +217,8 @@ describe("a path that can't start streams", () => {
 function onClock(all = [path("direct", 1), path("wg:a", 0.9), path("wg:b", 0.85)]) {
   const clock = { now: 0 };
   const streamPaths = new StreamPaths({
+    ...ANY_PATH,
     paths: () => all,
-    pathLoad: () => new Map(),
-    strategy: "sticky-best",
-    logger: createLogger("test", "silent"),
     now: () => clock.now,
   });
   return { clock, streamPaths };

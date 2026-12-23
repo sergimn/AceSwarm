@@ -86,15 +86,6 @@ export class DockerClient {
     this.baseUrl = baseUrl;
   }
 
-  async ping(): Promise<boolean> {
-    try {
-      await this.call("GET", "/_ping", undefined, [200]);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   /**
    * Whether the API is Docker's or Podman's (`GET /version`, which the socket proxy allows);
    * undefined when the answer names neither. Throws when the API doesn't answer.

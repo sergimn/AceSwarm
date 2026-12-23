@@ -132,7 +132,7 @@ describe("Pipeline with a run that goes on but is stuck", () => {
       generationStarted: (_id: string, reason: string) => {
         reasons.push(reason);
       },
-      handover: () => undefined,
+      gaveUp: () => undefined,
       layoutChanged: () => undefined,
       layoutGap: () => undefined,
     };
@@ -255,6 +255,25 @@ describe("Pipeline with a run that goes on but is stuck", () => {
     }
     expect(runs).toHaveLength(2);
     expect(instance.status()).toMatchObject({ lastFrameAt: new Date(clock.now).toISOString(), restartedAt });
+  });
+
+  it("says that the run which replaced a stuck one ended before any video", async () => {
+    const instance = start();
+    await instance.start("http://engine-1/play", false);
+    (children[0]?.stderr as PassThrough).write(H264);
+    for (let at = 1; at <= 10; at += 1) {
+      await second(0, true, at * 25);
+    }
+    await stalls(0, (at) => (10 + at) * 25);
+    const { lastFrameAt, restartedAt } = instance.status();
+    expect(restartedAt).not.toBeNull();
+    children[1]?.emit("exit", 183, null);
+    clock.now += 1000;
+    await instance.sync();
+    await nextTurn();
+    // The controller takes over from here: no other run starts by itself.
+    expect(runs).toHaveLength(2);
+    expect(instance.status()).toMatchObject({ state: "exited", exitCode: 183, lastFrameAt, restartedAt });
   });
 
   it("re-encodes the full stream when the copy that replaced a stalled one gets no segment either", async () => {

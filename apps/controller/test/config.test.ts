@@ -212,6 +212,14 @@ describe("tile previews", () => {
   });
 });
 
+describe("the longest wait between a stream's tries", () => {
+  it("is 5 minutes by default, and never 0: a stream that keeps failing would try again without a pause", () => {
+    expect(loadConfig({}).RECOVERY_MAX_DELAY_SECONDS).toBe(300);
+    expect(loadConfig({ RECOVERY_MAX_DELAY_SECONDS: "60" }).RECOVERY_MAX_DELAY_SECONDS).toBe(60);
+    expect(() => loadConfig({ RECOVERY_MAX_DELAY_SECONDS: "0" })).toThrow(/RECOVERY_MAX_DELAY_SECONDS/);
+  });
+});
+
 describe("engines network setting", () => {
   it("is read from what compose.yaml passes, and is off by default", () => {
     expect(loadConfig({}).ENGINES_NETWORK_INTERNAL).toBe(false);

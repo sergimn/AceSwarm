@@ -16,6 +16,7 @@ import { SharedEngines } from "../src/shared-engines.ts";
 import { StreamStore } from "../src/stream-store.ts";
 import { Viewers } from "../src/viewers.ts";
 import { WireguardStore } from "../src/wireguard-store.ts";
+import { ORCHESTRATOR_SETTINGS, SUPERVISOR_SETTINGS } from "./fixtures.ts";
 
 function path(id: string, up: boolean): PathStatus {
   return {
@@ -72,16 +73,8 @@ async function orchestratorWithGateway(answer: PathStatus[]) {
     netgw,
     metrics,
     logger,
-    settings: {
-      tickMs: 5,
-      stallAfterMs: 20_000,
-      startupGraceMs: 60_000,
-      recoveryBaseDelayMs: 1000,
-      recoveryMaxDelayMs: 60_000,
-      handoverTimeoutMs: 30_000,
-      pathStrategy: "sticky-best",
-      pathMinDwellMs: 300_000,
-    },
+    ...ORCHESTRATOR_SETTINGS,
+    settings: { ...SUPERVISOR_SETTINGS, tickMs: 5 },
     pathPollMs: 5,
     stopWaitMs: 500,
   });

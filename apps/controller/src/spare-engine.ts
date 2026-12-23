@@ -36,9 +36,9 @@ export interface SpareEngineDeps {
   settings: { recoveryMaxDelayMs: number };
   /**
    * Limits how many spares there are at once (shared by every stream): each is an engine more. A
-   * failed move without a free slot removes its engine. No limit without it.
+   * failed move without a free slot removes its engine.
    */
-  spareSlots?: MoveSlots | undefined;
+  spareSlots: MoveSlots;
   logger: Logger;
   now: () => number;
 }
@@ -95,11 +95,7 @@ export class SpareEngine {
     const spare = this.is(engine) ? this.spare : undefined;
     const failures = (spare?.failures ?? 0) + 1;
     // A new spare needs a slot; the spare being tried again has one.
-    if (
-      answered &&
-      failures < SPARE_MAX_FAILURES &&
-      (spare !== undefined || this.deps.spareSlots?.tryTake() !== false)
-    ) {
+    if (answered && failures < SPARE_MAX_FAILURES && (spare !== undefined || this.deps.spareSlots.tryTake())) {
       this.spare = { engine, path: move.target, session, commit: move.commit, failures, failedAt: this.deps.now() };
       this.deps.logger.info({ engine: engine.name, failures }, "keeping the new engine to try again on it");
       return true;
@@ -184,7 +180,7 @@ export class SpareEngine {
     const spare = this.spare;
     if (spare !== undefined) {
       this.spare = undefined;
-      this.deps.spareSlots?.release();
+      this.deps.spareSlots.release();
     }
     return spare;
   }

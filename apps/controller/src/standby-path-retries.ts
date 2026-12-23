@@ -98,7 +98,7 @@ export class StandbyPathRetries {
     for (const [path, retry] of this.rounds) {
       if (!context.up(path)) {
         this.rounds.delete(path);
-      } else if (lookupFails(context.startHealth?.(path) ?? "ok")) {
+      } else if (lookupFails(context.startHealth(path))) {
         retry.wasFailing = true;
       } else if (retry.wasFailing === true && retry.revived !== true) {
         retry.revived = true;

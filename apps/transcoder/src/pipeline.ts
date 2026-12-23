@@ -327,6 +327,9 @@ export class Pipeline {
     if (this.restartIfStuck(active) || this.fallBackToAllFrames(active)) {
       return;
     }
+    if (active.state === "exited") {
+      this.events.gaveUp(this.id, active.source);
+    }
     // What a run that handed over still writes out comes first (see `SourceFeeds.drain`).
     if (!draining && (await this.published.openGate(active))) {
       await this.published.publish(active, () => active === this.active);
@@ -403,7 +406,7 @@ export class Pipeline {
       );
       this.retire(pending);
       this.pending = undefined;
-      this.events.handover(this.id, "failed", pending.source);
+      this.events.gaveUp(this.id, pending.source);
     } else if (!timedOut && this.fallBackToAllFrames(pending)) {
       // Its ffmpeg starts again, and the handover goes on with that run.
     } else if (pending.state === "exited" || timedOut) {
@@ -411,7 +414,7 @@ export class Pipeline {
       this.logger.warn({ generation: pending.number, error: pending.error, stderr }, "handover failed");
       this.retire(pending);
       this.pending = undefined;
-      this.events.handover(this.id, "failed", pending.source);
+      this.events.gaveUp(this.id, pending.source);
     }
   }
 
@@ -457,7 +460,6 @@ export class Pipeline {
     // From the start of the new source's first run to its first segment, whichever run wrote it.
     const tookMs = this.now() - pending.handoverSince;
     this.logger.info({ generation: pending.number, tookMs }, "handover complete");
-    this.events.handover(this.id, "promoted", pending.source);
   }
 
   /** The input timeout of a handover: the usual one, or the handover timeout when that is longer. */

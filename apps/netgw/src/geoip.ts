@@ -11,8 +11,8 @@ export interface GeoLookup {
 }
 
 /**
- * Fixed address-to-country entries, consulted before the database. Used by the end-to-end tests
- * (whose runners reach each other on 192.0.2.0/24, which no database knows) and for private peers.
+ * Fixed address-to-country entries, consulted before the database. Only the
+ * end-to-end tests set them: their runners reach each other on 192.0.2.0/24, which no database knows.
  */
 export class StaticGeoLookup implements GeoLookup {
   private readonly entries: ReadonlyMap<string, string>;
@@ -60,10 +60,6 @@ export class GeoIpDatabase implements GeoLookup {
   constructor(path: string, logger: Logger) {
     this.path = path;
     this.logger = logger.child({ component: "geoip" });
-  }
-
-  get loaded(): boolean {
-    return this.reader !== undefined;
   }
 
   country(ip: string): string | undefined {

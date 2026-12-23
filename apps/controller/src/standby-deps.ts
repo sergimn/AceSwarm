@@ -30,16 +30,6 @@ export interface StandbySettings {
   policy: RecoveryPolicy;
 }
 
-export const DEFAULT_STANDBY_SETTINGS: StandbySettings = {
-  maxPaths: 0,
-  failoverAfterMs: 8000,
-  favouriteAfterMs: 20_000,
-  warmupMs: 90_000,
-  hotWithinMs: 10_000,
-  downGraceMs: 120_000,
-  policy: { baseDelayMs: 5000, maxDelayMs: 300_000 },
-};
-
 export interface StreamStandbysDeps {
   streamId: string;
   engines: EngineManager;
@@ -49,11 +39,8 @@ export interface StreamStandbysDeps {
   metrics: ControllerMetrics;
   logger: Logger;
   settings: StandbySettings;
-  /**
-   * Limits how many standbys start at once (shared by every stream): each starts an engine. No
-   * limit without it.
-   */
-  startSlots?: MoveSlots | undefined;
+  /** Limits how many standbys start at once (shared by every stream): each starts an engine. */
+  startSlots: MoveSlots;
   /** A generation number no other engine of the stream has (see `StreamEngines`). */
   nextGeneration: () => number;
   now: () => number;
@@ -78,8 +65,8 @@ export interface StandbyContext {
   /** Whether the stream may use the path at all: the gateway has it, and the policy allows it. */
   usable: (path: string) => boolean;
   up: (path: string) => boolean;
-  /** Whether sessions start on a path (see `PathStartHealth`); `ok` for every path without it. */
-  startHealth?: (path: string) => StartHealthState;
+  /** Whether sessions start on a path (see `PathStartHealth`). */
+  startHealth: (path: string) => StartHealthState;
   /**
    * The stream played lately, or started lately and never played (see `StreamFailover`): only then
    * do standbys start or start again. Otherwise they go, since a broadcast that is off for hours

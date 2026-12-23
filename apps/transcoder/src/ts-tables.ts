@@ -545,7 +545,7 @@ export class TsTables {
  * Tells when the layout of the stream it is fed changes mid-stream, for a reader that only needs
  * to know that it did. The first layout it learns of is no change.
  */
-export class LayoutChanges {
+export class LayoutChangeSignal {
   private readonly tables = new TsTables();
   private known = false;
   private pending = false;

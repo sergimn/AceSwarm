@@ -37,18 +37,17 @@ export function setCountries(gauge: Gauge<"stream" | "engine" | "country">, stre
 }
 
 /**
- * The live edge of the session a stream plays from: how old its newest data is, since when that
- * session's edge is the same, how far behind it the engine serves, and for how long the broadcast
- * sent nothing new. The last one is the stream's, not the session's: it goes on when a retry opens
- * a new session, whose own edge starts over (see `LiveEdgeView.quietSince`).
+ * The live edge of the session a stream plays from: how old its newest data is, how far behind it
+ * the engine serves, and for how long the broadcast sent nothing new. The last one is the stream's,
+ * not the session's: it goes on when a retry opens a new session, whose own edge starts over (see
+ * `LiveEdgeView.quietSince`).
  */
 export function setLiveEdgeGauges(
-  gauges: Record<"age" | "unchanged" | "behind" | "quiet", Gauge<"stream">>,
+  gauges: Record<"age" | "behind" | "quiet", Gauge<"stream">>,
   stream: StreamView,
   now: number,
 ): void {
   const edgeAt = stream.liveEdge?.edgeAt ?? null;
-  const advancedAt = stream.liveEdge?.advancedAt ?? null;
   const quietSince = stream.liveEdge?.quietSince ?? null;
   const behind = stream.liveEdge?.behindSeconds ?? null;
   if (behind !== null) {
@@ -56,9 +55,6 @@ export function setLiveEdgeGauges(
   }
   if (edgeAt !== null) {
     gauges.age.set({ stream: stream.id }, (now - Date.parse(edgeAt)) / 1000);
-  }
-  if (advancedAt !== null) {
-    gauges.unchanged.set({ stream: stream.id }, Math.max(0, (now - Date.parse(advancedAt)) / 1000));
   }
   if (quietSince !== null) {
     gauges.quiet.set({ stream: stream.id }, Math.max(0, (now - Date.parse(quietSince)) / 1000));

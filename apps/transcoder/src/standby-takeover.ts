@@ -169,8 +169,8 @@ export class StandbyTakeovers {
 
   /**
    * The stream's pipeline no longer opens the source it was taking over (`source`, or whichever it
-   * was): the stream stopped, the handover to it failed, or it goes to another. The standby's
-   * reader stops.
+   * was): the stream stopped, the handover to it failed, its run ended before anything came, or it
+   * goes to another. The standby's reader stops.
    */
   forget(stream: string, source?: string): void {
     const pending = this.pending.get(stream);

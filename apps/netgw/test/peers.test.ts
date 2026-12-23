@@ -220,7 +220,6 @@ describe("PeerTracker", () => {
         ].join("\n"),
       ),
     );
-    expect(tracker.all()).toEqual([]);
     expect(tracker.get(ENGINE)).toMatchObject({ connected: 0, active: null, uploading: null, countries: [] });
   });
 

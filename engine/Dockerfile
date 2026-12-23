@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# Acestream engine image used by AceSwarm (one container per stream, created by the controller).
+# Acestream engine image used by AceSwarm. The controller creates the containers: one per stream, or one per
+# network path that streams share (see docs/modes.md).
 #
 #  - linux/amd64: the official Linux build (3.2.11), packaged by martinbjeldbak/acestream-http-proxy.
 #  - linux/arm64: the Android build (3.2.17) wrapped for Linux by jopsis/acestream. On a Raspberry Pi
@@ -27,6 +28,7 @@ FROM engine-${TARGETARCH}
 USER 0:0
 COPY --from=busybox /bin/busybox /usr/local/lib/aceswarm/busybox
 COPY --chmod=0755 engine/entrypoint.sh /usr/local/lib/aceswarm/entrypoint.sh
+COPY --chmod=0644 engine/engine-options.sh /usr/local/lib/aceswarm/engine-options.sh
 # The license of AceSwarm's own scripts in this image, which travels with every copy of it.
 COPY --chmod=0644 LICENSE /usr/local/lib/aceswarm/LICENSE
 # Adds each line's level to the engine's log; the start scripts put its folder on PYTHONPATH. The
@@ -36,7 +38,7 @@ COPY --chmod=0755 engine/sitecustomize.py /usr/local/lib/aceswarm/python/sitecus
 # ACESWARM_DISK_CACHE_BYTES above 0 moves the x86 engine's stream cache from memory to a folder of
 # its own under /cache, where the controller mounts ENGINE_CACHE_DIR (see entrypoint.sh). The arm64
 # engine uses it through arm64-shim.py (see start-arm64.sh). ACESWARM_ENGINE_LOG_LEVEL is how much
-# the engine logs: debug, info or error (see the start scripts).
+# the engine logs: debug, info or error (see engine-options.sh).
 ENV ACESWARM_ENGINE_USER=1000:1000 \
     ACESWARM_LIVE_CACHE_BYTES=104857600 \
     ACESWARM_MEMORY_CACHE_BYTES=134217728 \

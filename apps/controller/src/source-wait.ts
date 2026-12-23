@@ -22,10 +22,10 @@ export class SourceWait {
   private readonly logger: Logger;
 
   /**
-   * `retryMs`: the first wait between steps (30 s by default). It doubles up to the usual maximum,
-   * and never gets shorter than `retryMs`.
+   * `retryMs`: the first wait between steps. It doubles up to the usual maximum, and never gets
+   * shorter than `retryMs`.
    */
-  constructor(logger: Logger, usual: RecoveryPolicy, retryMs = 30_000) {
+  constructor(logger: Logger, usual: RecoveryPolicy, retryMs: number) {
     this.logger = logger;
     const baseDelayMs = Math.max(retryMs, usual.baseDelayMs);
     this.policy = { baseDelayMs, maxDelayMs: Math.max(baseDelayMs, usual.maxDelayMs) };

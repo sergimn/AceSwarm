@@ -18,7 +18,7 @@ import { nextRecovery, type RecoveryPolicy, type RecoveryState } from "./recover
 import { staysOn } from "./second-sessions.ts";
 import type { FailureReport, SharedEngines } from "./shared-engines.ts";
 import { SpareEngine } from "./spare-engine.ts";
-import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "./standby.ts";
+import { StreamStandbys, type StandbySettings } from "./standby.ts";
 import type { MoveSlots } from "./stream-paths.ts";
 import type { StreamStore } from "./stream-store.ts";
 
@@ -36,21 +36,21 @@ export interface StreamEnginesDeps {
   netgw: NetgwClient;
   metrics: ControllerMetrics;
   /** The engines that streams on the same path share, used by a stream that shares. */
-  shared?: SharedEngines | undefined;
+  shared: SharedEngines;
   /**
    * Limits how many streams start an engine of their own at once (shared by every stream), to move
    * off a path the policy turned off or off a shared engine once the stream runs in full.
    */
-  policyMoves?: MoveSlots | undefined;
+  policyMoves: MoveSlots;
   /**
    * Limits how many spares there are at once (shared by every stream): each is an engine more. A
-   * failed move without a free slot removes its engine. No limit without it.
+   * failed move without a free slot removes its engine.
    */
-  spareSlots?: MoveSlots | undefined;
+  spareSlots: MoveSlots;
   /** Hot standbys on the other paths (see `StreamStandbys`). */
-  standby?: StandbySettings | undefined;
+  standby: StandbySettings;
   /** Limits how many standbys start at once (shared by every stream). */
-  standbyStarts?: MoveSlots | undefined;
+  standbyStarts: MoveSlots;
   now?: (() => number) | undefined;
 }
 
@@ -132,7 +132,7 @@ export class StreamEngines {
       netgw: deps.netgw,
       metrics: deps.metrics,
       logger: deps.logger,
-      settings: deps.standby ?? DEFAULT_STANDBY_SETTINGS,
+      settings: deps.standby,
       startSlots: deps.standbyStarts,
       nextGeneration: () => this.nextGeneration(),
       now: this.now,
@@ -210,7 +210,6 @@ export class StreamEngines {
       return this.remember(await this.deps.engines.revive(kept, assign));
     }
     const engine = await this.deps.engines.create(this.streamId, this.nextGeneration(), assign);
-    this.deps.metrics.engineStarts.inc({ stream: this.streamId });
     return this.remember(engine);
   }
 
@@ -231,7 +230,7 @@ export class StreamEngines {
    */
   async startShared(path: string, current: EngineHandle | undefined): Promise<EngineHandle> {
     this.startTried = true;
-    const shared = this.required();
+    const { shared } = this.deps;
     if (current?.sharedPath === path && shared.isCurrent(current)) {
       // Its session failed to start again, so check that the engine still answers.
       return shared.rejoin(current, this.streamId);
@@ -254,10 +253,7 @@ export class StreamEngines {
    */
   reportFailure(engine: EngineHandle, report: Omit<FailureReport, "hadVideo">): boolean {
     const hadVideo = this.playedOn === engine.containerId;
-    return (
-      engine.sharedPath !== null &&
-      this.deps.shared?.reportFailure(engine, this.streamId, { ...report, hadVideo }) === true
-    );
+    return engine.sharedPath !== null && this.deps.shared.reportFailure(engine, this.streamId, { ...report, hadVideo });
   }
 
   /** The stream's pipeline, its session's stats and its engine's peers, as they are now. */
@@ -503,7 +499,7 @@ export class StreamEngines {
 
   /** Whether the engine is the one new sessions on its shared path go to (false for the stream's own). */
   isCurrentShared(engine: EngineHandle): boolean {
-    return this.deps.shared?.isCurrent(engine) === true;
+    return this.deps.shared.isCurrent(engine);
   }
 
   /**
@@ -519,7 +515,7 @@ export class StreamEngines {
   ): Promise<EngineHandle> {
     if (shared) {
       await this.spare.drop("the stream moves to the shared engine");
-      const handle = await this.required().acquire(path, this.streamId);
+      const handle = await this.deps.shared.acquire(path, this.streamId);
       starting.engine = handle;
       return handle;
     }
@@ -538,7 +534,6 @@ export class StreamEngines {
       starting.engine = handle;
       await this.gateway.assign(handle.ip, path);
     });
-    this.deps.metrics.engineStarts.inc({ stream: this.streamId });
     return next;
   }
 
@@ -548,7 +543,7 @@ export class StreamEngines {
    */
   async release(engine: EngineHandle, reason: EngineEndReason = "moved"): Promise<void> {
     if (engine.sharedPath !== null) {
-      await this.deps.shared?.release(engine, this.streamId, this.playedOn === engine.containerId);
+      await this.deps.shared.release(engine, this.streamId, this.playedOn === engine.containerId);
       return;
     }
     await this.gateway.drop(engine.ip);
@@ -558,18 +553,11 @@ export class StreamEngines {
   /** Lets go of every engine of the stream: its place on a shared engine, its standbys and its own engines. */
   async releaseAll(engine: EngineHandle | undefined): Promise<void> {
     if (engine !== undefined && engine.sharedPath !== null) {
-      await this.deps.shared?.release(engine, this.streamId, this.playedOn === engine.containerId);
+      await this.deps.shared.release(engine, this.streamId, this.playedOn === engine.containerId);
     }
     await this.standbys.teardown();
     this.spare.clear();
     await this.gateway.dropAll();
     await this.deps.engines.removeAllFor(this.streamId, "stopped");
-  }
-
-  private required(): SharedEngines {
-    if (this.deps.shared === undefined) {
-      throw new Error("engine sharing is not available");
-    }
-    return this.deps.shared;
   }
 }

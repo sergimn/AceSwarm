@@ -253,10 +253,6 @@ export class Player {
     });
   }
 
-  get openStreamId(): string | undefined {
-    return this.streamId;
-  }
-
   open(stream: StreamView): void {
     this.streamId = stream.id;
     this.stream = stream;

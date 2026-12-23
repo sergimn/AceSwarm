@@ -633,8 +633,6 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
   // The retry's own edge started over; how long the broadcast is quiet did not.
   expect(await quiet()).toBeGreaterThanOrEqual(127);
   expect(await quiet()).toBeLessThan(137);
-  expect(await seconds("aceswarm_stream_live_edge_unchanged_seconds")).toBeGreaterThanOrEqual(13);
-  expect(await seconds("aceswarm_stream_live_edge_unchanged_seconds")).toBeLessThan(23);
 
   // The next retry's session has no live position yet, and still says since when.
   current = {
@@ -649,7 +647,6 @@ test("exports how long the broadcast is quiet from the stream's quiet time, not 
     },
   };
   expect(await quiet()).toBeGreaterThanOrEqual(187);
-  expect(await seconds("aceswarm_stream_live_edge_unchanged_seconds")).toBeUndefined();
 
   // While the stream plays, the edge of its live session keeps moving: about 0.
   const live = ago(1000);

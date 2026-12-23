@@ -201,10 +201,6 @@ export class Grid {
     this.onOpen = onOpen;
   }
 
-  get size(): number {
-    return this.tiles.size;
-  }
-
   firstTile(): HTMLElement | undefined {
     return this.container.querySelector<HTMLElement>(".tile") ?? undefined;
   }

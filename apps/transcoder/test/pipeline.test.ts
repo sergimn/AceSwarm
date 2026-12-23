@@ -83,7 +83,7 @@ describe("Pipeline", () => {
     };
     const events = {
       generationStarted: () => undefined,
-      handover: () => undefined,
+      gaveUp: () => undefined,
       layoutChanged: () => undefined,
       layoutGap: () => undefined,
     };
@@ -404,7 +404,7 @@ describe("Pipeline with a source's live edge", () => {
     };
     const events = {
       generationStarted: () => undefined,
-      handover: () => undefined,
+      gaveUp: () => undefined,
       layoutChanged: () => undefined,
       layoutGap: () => undefined,
     };
