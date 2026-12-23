@@ -251,11 +251,18 @@ export class Navigator {
     // the grid's left edge leads to the sticky rail beside it.
     let next: HTMLElement | undefined;
     if (vertical) {
-      next = nearest(
-        current,
-        others.filter((item) => stickyPart(item, root) === part),
-        direction,
-      );
+      const scrolling = others.filter((item) => stickyPart(item, root) === part);
+      // The end of the page comes after all of it. The row under the focused tile can be too short to
+      // have a tile below it, as the disabled streams' often is: the footer, nearer by its column,
+      // would be next, and the row skipped.
+      if (!inPageEnd(current)) {
+        next = nearest(
+          current,
+          scrolling.filter((item) => !inPageEnd(item)),
+          direction,
+        );
+      }
+      next ??= nearest(current, scrolling, direction);
     }
     next ??= nearest(current, others, direction);
     if (next === undefined) {

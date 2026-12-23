@@ -16,8 +16,11 @@ import {
 } from "./format.ts";
 import type { PageTime } from "./liveness.ts";
 import type { PreviewManager } from "./previews.ts";
+import { groupStreams, placeTaker } from "./stream-order.ts";
 
 const THUMBNAIL_REFRESH_MS = 10_000;
+/** How long the tiles take to slide to their new places when a stream is disabled or enabled. */
+const SLIDE_MS = 300;
 const PREVIEW_STATES = new Set(["playing", "buffering", "stalled", "recovering", "switching"]);
 
 function statRow(label: string, value: HTMLElement): HTMLElement {
@@ -27,6 +30,8 @@ function statRow(label: string, value: HTMLElement): HTMLElement {
 class Tile {
   readonly element: HTMLButtonElement;
   readonly video: HTMLVideoElement;
+  /** Which of the two groups of tiles it is in (see `groupStreams`). */
+  enabled: boolean;
   private readonly poster: HTMLImageElement;
   private readonly name: HTMLElement;
   private readonly badge: HTMLElement;
@@ -45,11 +50,17 @@ class Tile {
   private countryKey: string | undefined;
 
   constructor(stream: StreamView, onOpen: (id: string) => void) {
+    this.enabled = stream.enabled;
     this.video = h("video", {
       className: "tile-video",
       attrs: { muted: true, playsinline: true, "aria-hidden": "true" },
     });
-    this.poster = h("img", { className: "tile-poster", attrs: { alt: "", loading: "lazy", decoding: "async" } });
+    // Missing until its first picture is here: a browser draws a frame around an image without one,
+    // which is all a disabled stream would show.
+    this.poster = h("img", {
+      className: "tile-poster missing",
+      attrs: { alt: "", loading: "lazy", decoding: "async" },
+    });
     this.poster.addEventListener("error", () => {
       this.poster.classList.add("missing");
     });
@@ -90,6 +101,7 @@ class Tile {
   }
 
   update(stream: StreamView, snapshot: Snapshot, time: PageTime): void {
+    this.enabled = stream.enabled;
     const state = shownState(stream);
     this.element.dataset["state"] = state;
     this.element.setAttribute("aria-label", `${stream.name}, ${STATE_LABELS[state]}`);
@@ -171,12 +183,17 @@ class Tile {
   }
 }
 
-/** The home screen grid: one tile per stream, kept in sync with the live snapshot. */
+/**
+ * The home screen grid: one tile per stream, kept in sync with the live snapshot. The disabled
+ * streams come last, under a heading.
+ */
 export class Grid {
   private readonly container: HTMLElement;
   private readonly previews: PreviewManager;
   private readonly onOpen: (id: string) => void;
   private readonly tiles = new Map<string, Tile>();
+  /** Above the disabled streams, while there are any. */
+  private readonly heading = h("h2", { className: "group-heading", text: "Disabled", attrs: { hidden: true } });
 
   constructor(container: HTMLElement, previews: PreviewManager, onOpen: (id: string) => void) {
     this.container = container;
@@ -200,36 +217,96 @@ export class Grid {
   }
 
   render(snapshot: Snapshot, time: PageTime): void {
-    const seen = new Set<string>();
-    let previous: Element | null = null;
-    for (const stream of snapshot.streams) {
-      seen.add(stream.id);
-      let tile = this.tiles.get(stream.id);
-      if (tile === undefined) {
-        tile = new Tile(stream, this.onOpen);
-        this.tiles.set(stream.id, tile);
-        this.previews.register(tile.video, stream.hls.preview);
-      }
-      tile.update(stream, snapshot, time);
-      this.previews.setWanted(tile.video, stream.enabled && PREVIEW_STATES.has(stream.state));
-      // Keep DOM order equal to the snapshot order without moving nodes that are already placed
-      // (moving the focused tile would drop focus).
-      const expected: Element | null =
-        previous === null ? this.container.firstElementChild : previous.nextElementSibling;
-      if (expected !== tile.element) {
-        if (previous === null) {
-          this.container.prepend(tile.element);
-        } else {
-          previous.after(tile.element);
-        }
-      }
-      previous = tile.element;
-    }
+    const { streams } = snapshot;
+    const listed = new Set(streams.map((stream) => stream.id));
     for (const [id, tile] of this.tiles) {
-      if (!seen.has(id)) {
+      if (!listed.has(id)) {
         this.previews.unregister(tile.video);
         tile.element.remove();
         this.tiles.delete(id);
+      }
+    }
+    const moving = streams.filter(
+      (stream) => (this.tiles.get(stream.id)?.enabled ?? stream.enabled) !== stream.enabled,
+    );
+    const before = moving.length === 0 ? undefined : this.places();
+    // The tiles that change groups leave the page first. The others are then in order already, and
+    // stay in it: a tile that is moved drops its focus.
+    let focused: string | undefined;
+    for (const { id } of moving) {
+      const element = this.tiles.get(id)?.element;
+      if (element === document.activeElement) {
+        focused = id;
+      }
+      element?.remove();
+    }
+
+    const { enabled, disabled } = groupStreams(streams);
+    this.heading.hidden = disabled.length === 0;
+    const elements = [
+      ...enabled.map((stream) => this.renderTile(stream, snapshot, time)),
+      this.heading,
+      ...disabled.map((stream) => this.renderTile(stream, snapshot, time)),
+    ];
+    let previous: Element | null = null;
+    for (const element of elements) {
+      const expected: Element | null =
+        previous === null ? this.container.firstElementChild : previous.nextElementSibling;
+      if (expected !== element) {
+        if (previous === null) {
+          this.container.prepend(element);
+        } else {
+          previous.after(element);
+        }
+      }
+      previous = element;
+    }
+
+    if (focused !== undefined) {
+      // The stream was disabled or enabled from another device. The remote's focus stays where it is
+      // on the screen, instead of going with the tile, which may leave the screen.
+      this.tiles.get(placeTaker(streams, focused))?.element.focus({ preventScroll: true });
+    }
+    if (before !== undefined) {
+      this.slideFrom(before);
+    }
+  }
+
+  private renderTile(stream: StreamView, snapshot: Snapshot, time: PageTime): HTMLElement {
+    let tile = this.tiles.get(stream.id);
+    if (tile === undefined) {
+      tile = new Tile(stream, this.onOpen);
+      this.tiles.set(stream.id, tile);
+      this.previews.register(tile.video, stream.hls.preview);
+    }
+    tile.update(stream, snapshot, time);
+    this.previews.setWanted(tile.video, stream.enabled && PREVIEW_STATES.has(stream.state));
+    return tile.element;
+  }
+
+  /** Where the tiles and the heading are in the grid, whatever is drawn scaled or still sliding. */
+  private places(): Map<HTMLElement, { left: number; top: number }> {
+    const shown = [...this.container.children].filter(
+      (child): child is HTMLElement => child instanceof HTMLElement && !child.hidden,
+    );
+    return new Map(shown.map((element) => [element, { left: element.offsetLeft, top: element.offsetTop }]));
+  }
+
+  /** Slides what is somewhere else than it was `before`, so that the eye can follow a tile to its new place. */
+  private slideFrom(before: ReadonlyMap<HTMLElement, { left: number; top: number }>): void {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+    for (const [element, { left, top }] of this.places()) {
+      const from = before.get(element);
+      if (from !== undefined && (from.left !== left || from.top !== top)) {
+        element.animate(
+          [
+            { transform: `translate(${String(from.left - left)}px, ${String(from.top - top)}px)` },
+            { transform: "none" },
+          ],
+          { duration: SLIDE_MS, easing: "ease" },
+        );
       }
     }
   }

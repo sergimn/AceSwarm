@@ -264,6 +264,27 @@ a {
   gap: var(--gap);
 }
 
+/*
+ * Above the disabled streams, which come last in the grid and in the Streams dialog: a small title,
+ * and a line across the rest of the width.
+ */
+.group-heading {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 1em;
+}
+
+.group-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
 .tile {
   position: relative;
   display: block;
@@ -334,8 +355,9 @@ a {
   opacity: 1;
 }
 
-.tile[data-state="stopped"] .tile-media {
-  filter: grayscale(1) brightness(0.5);
+/* A disabled stream has no picture: its tile is plain, and still stands out from the page. */
+.tile[data-state="stopped"] .tile-placeholder {
+  background: var(--surface);
 }
 
 .tile-top {
@@ -363,6 +385,10 @@ a {
   font-weight: 600;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.tile[data-state="stopped"] .tile-name {
+  color: var(--muted);
 }
 
 .tile-stats {
@@ -902,6 +928,10 @@ p.form-error {
   font-weight: 600;
 }
 
+.row.disabled .row-title {
+  color: var(--muted);
+}
+
 .row-sub {
   overflow: hidden;
   color: var(--muted);
@@ -913,6 +943,10 @@ p.form-error {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.group-heading + .rows {
+  margin-top: 8px;
 }
 
 /* A disabled stream has one Enable button in the place of Restart and Disable. Those two stay in
