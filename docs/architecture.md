@@ -80,7 +80,7 @@ Disabling (or removing) a stream stops its supervisor in the background: once th
 
 ### Controller restarts
 
-Engines, the transcoder and its ffmpeg runs keep going while the controller restarts (after an update, say), so streams don't stop:
+Engines, the transcoder and its ffmpeg runs keep going while the controller restarts, so streams don't stop (an update to another version replaces the transcoder too, so there they do, and start again):
 
 - **The playback is taken over.** `streams.json` also keeps the engine session the transcoder reads. A restarted controller takes over the stream's engine, then that session, as long as the engine still knows it and the transcoder's ffmpeg still reads it. Nothing restarts, so there is no new ffmpeg run and no discontinuity. Otherwise (the engine or the transcoder restarted too) the stream starts as usual, and the saved session is stopped, so no engine pulls it for nobody. A stream whose previous run stopped in the middle of a move or a failover also starts as usual: the transcoder may still cut over to the other engine, which the new run doesn't know. While the transcoder can't be reached, the stream neither starts nor stops anything, and tries again.
 - **Also in Normal mode.** A stream that ran on an engine of its own when the controller stopped (someone watched it) takes that engine over too, though the new run doesn't know its viewers yet, and stays there until they had time to report again (see [Modes](#modes)).
