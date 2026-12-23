@@ -125,6 +125,6 @@ function footer(version: string, imagePrefix: string): string {
     "docker compose up -d",
     "```",
     "",
-    "Unless the notes above say to run `docker compose down` first, streams keep playing through the update. An engine that was running goes on with its image until the controller replaces it with a new engine, and the next engine has this release's.",
+    "When the notes above say so, run `docker compose down` first. Streams stop for a short time during the update and start again by themselves. An engine that was running goes on with its image until the controller replaces it with a new engine, and the next engine has this release's.",
   ].join("\n");
 }

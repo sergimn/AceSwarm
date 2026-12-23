@@ -11,13 +11,13 @@ Ace Swarm collects your Acestream streams in one place. You watch them in a brow
 
 - **Self-healing.** A stream that stalls recovers by itself, without touching the others.
 - **Hot standby.** The stream you watch also runs on your other network paths and fails over within seconds. See [Hot standby](docs/hot-standby.md).
-- **VPN.** Add WireGuard profiles as extra network paths, or keep every stream off the direct connection. See [WireGuard](docs/wireguard.md).
+- **VPN.** Add WireGuard profiles as extra network paths, and use only those if you want. See [WireGuard](docs/wireguard.md).
 - **External players and IPTV.** Open a stream in VLC, or give an IPTV app one playlist of your streams. See [External players](docs/external-players.md).
-- **Monitoring.** Optional Grafana dashboards and alerts for stream health, peers and network paths. See [Monitoring](docs/monitoring.md).
+- **Monitoring.** Optional Grafana dashboards and Prometheus alerts for stream health, peers and network paths. See [Monitoring](docs/monitoring.md).
 
 ## Quick start
 
-You need an x86_64 or arm64 machine with Docker and its Compose plugin, or with [Podman 5](docs/configuration.md#podman) and Docker Compose. On a Raspberry Pi 5, read [its notes](docs/configuration.md#raspberry-pi-5) first.
+You need an x86_64 or arm64 machine with Docker and its Compose plugin, or with Podman 5 and Docker Compose. With [Podman](docs/configuration.md#podman) or on a [Raspberry Pi 5](docs/configuration.md#raspberry-pi-5), read the notes in the configuration guide first.
 
 ```sh
 git clone https://github.com/sergimn/AceSwarm.git
@@ -35,7 +35,7 @@ Open `http://<host>:8080`. Choose **Add**, paste an Acestream ID and give the en
 
 ### Updating
 
-Read the release's notes on the [Releases page](https://github.com/sergimn/AceSwarm/releases) first: they say what changed and what you need to do. Streams keep playing through the update, unless the notes tell you to stop Ace Swarm first.
+Read the release's notes on the [Releases page](https://github.com/sergimn/AceSwarm/releases) first: they say what changed and what you need to do. Streams stop for a short time during the update and start again by themselves.
 
 ```sh
 git fetch --tags
