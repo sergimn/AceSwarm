@@ -4,15 +4,11 @@ import { describeError } from "@aceswarm/shared/http";
 import { z } from "zod";
 import { Mutex, readJsonFile, writeJsonFile } from "./json-file.ts";
 
-/**
- * The file. One from before the modes has `sharedEngines` and `hotStandby` instead of `mode`: the
- * modes replaced both, so they are left out, and such a file starts in Normal.
- */
 const fileSchema = z.object({
   version: z.literal(1),
-  mode: z.enum(ACTIVITY_MODES).default("normal"),
-  hyperactiveUntil: z.number().nullable().default(null),
-  favouritePath: z.string().min(1).nullable().default(null),
+  mode: z.enum(ACTIVITY_MODES),
+  hyperactiveUntil: z.number().nullable(),
+  favouritePath: z.string().min(1).nullable(),
 });
 
 /** The settings, and when Hyperactive goes back to Normal, which only the controller needs. */

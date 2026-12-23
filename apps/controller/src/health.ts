@@ -74,8 +74,7 @@ export function lastSignOfVideo(pipeline: PipelineStatus | undefined): number | 
     return undefined;
   }
   const frame = Date.parse(pipeline.lastFrameAt);
-  // A transcoder older than the field sends none: no change, as far as the controller can tell.
-  const layoutChangedAt = pipeline.layoutChangedAt ?? null;
+  const { layoutChangedAt } = pipeline;
   // Once the run that took over failed, nothing is coming of the change.
   return layoutChangedAt === null || pipeline.state === "exited" ? frame : Math.max(frame, Date.parse(layoutChangedAt));
 }
@@ -93,8 +92,8 @@ function restartedAfterVideo(
   lastFrame: number | undefined,
   graceMs: number,
 ): number | undefined {
-  const restartedAt = pipeline?.restartedAt;
-  if (restartedAt === undefined || restartedAt === null || lastFrame === undefined) {
+  const restartedAt = pipeline?.restartedAt ?? null;
+  if (restartedAt === null || lastFrame === undefined) {
     return undefined;
   }
   const at = Date.parse(restartedAt);
@@ -108,7 +107,7 @@ function restartedAfterVideo(
  * source whose live edge stopped is "stale-source": its broadcast sends nothing new, so restarting
  * things locally can't bring video back. A source that is stale only because its engine serves a
  * broadcast that goes on too far behind (`lagging`) is stalled instead: that is local, and a new
- * engine fixes it. (A transcoder that doesn't say why a source is stale gets the wait, as before.)
+ * engine fixes it.
  * A stream whose transcoder started ffmpeg again by itself after its video is starting (see
  * `restartedAfterVideo`): neither a stall nor a reason to fail over to a standby early.
  */

@@ -16,5 +16,5 @@ it("names the runtime the engines network setting doesn't suit", () => {
 
 it("has no title while nothing is wrong", () => {
   expect(setupProblemTitle({ runtime: "docker", internal: false, problem: null })).toBe("");
-  expect(setupProblemTitle({ runtime: null, internal: null, problem: null })).toBe("");
+  expect(setupProblemTitle({ runtime: null, internal: false, problem: null })).toBe("");
 });

@@ -8,6 +8,7 @@ const USUAL = { baseDelayMs: 5000, maxDelayMs: 300_000 };
 function edge(state: LiveEdgeView["state"], edgeAtSeconds: number | null): LiveEdgeView {
   return {
     state,
+    staleBecause: state === "stale" ? "quiet" : null,
     edgeAt: edgeAtSeconds === null ? null : new Date(edgeAtSeconds * 1000).toISOString(),
     advancedAt: null,
     quietSince: null,

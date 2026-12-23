@@ -50,23 +50,14 @@ export class TranscoderClient {
 
   /**
    * Has the transcoder read exactly these standby sources of the stream, which keeps them pulling
-   * the stream (see `StreamStandbys`), also before the stream has a pipeline. Returns their status,
-   * or undefined from a transcoder that reads standbys only while the stream has a pipeline, and
-   * has none.
+   * the stream (see `StreamStandbys`), also before the stream has a pipeline. Returns their status.
    */
-  async setStandbys(id: string, sources: StandbySource[]): Promise<StandbyReaderStatus[] | undefined> {
-    try {
-      return await requestJson<StandbyReaderStatus[]>(`${this.baseUrl}/standbys/${encodeURIComponent(id)}`, {
-        method: "PUT",
-        body: { sources },
-        timeoutMs: 3000,
-      });
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 404) {
-        return undefined;
-      }
-      throw error;
-    }
+  async setStandbys(id: string, sources: StandbySource[]): Promise<StandbyReaderStatus[]> {
+    return requestJson<StandbyReaderStatus[]>(`${this.baseUrl}/standbys/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      body: { sources },
+      timeoutMs: 3000,
+    });
   }
 
   /**
@@ -110,16 +101,6 @@ export class TranscoderClient {
       throw error;
     }
   }
-}
-
-/**
- * The transcoder's client for one stream's supervisor: every pipeline it starts is told whether
- * the stream runs in full (see `PipelineRequest.inFull`), as `inFull` says at that moment.
- */
-export function startingInFull(client: TranscoderClient, inFull: () => boolean): TranscoderClient {
-  const start: TranscoderClient["start"] = async (id, request, handover) =>
-    client.start(id, { ...request, inFull: request.inFull ?? inFull() }, handover);
-  return Object.assign(Object.create(client) as TranscoderClient, { start });
 }
 
 /** Client for the network gateway, which owns the WireGuard tunnels and per-engine routing. */

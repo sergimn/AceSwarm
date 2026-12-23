@@ -21,6 +21,9 @@ function pipeline(overrides: Partial<PipelineStatus> = {}): PipelineStatus {
     error: null,
     pendingSource: null,
     liveEdge: null,
+    restartedAt: null,
+    original: false,
+    inFull: true,
     ...overrides,
   };
 }
@@ -122,17 +125,18 @@ describe("evaluateHealth after the transcoder started ffmpeg again by itself", (
     expect(evaluateHealth(restarted(30_000, { state: "exited", error: "x" })).state).toBe("stalled");
   });
 
-  it("goes by the attempt alone for a stream that never had video, or a transcoder that doesn't say", () => {
+  it("goes by the attempt alone for a stream that never had video, or a transcoder that started ffmpeg once", () => {
     const never = pipeline({ lastFrameAt: null, restartedAt: ago(1000) });
     expect(evaluateHealth(inputs({ attemptStartedAt: NOW - 90_000, pipeline: never })).state).toBe("stalled");
-    const older = pipeline({ lastFrameAt: ago(45_000) });
-    expect(evaluateHealth(inputs({ pipeline: older })).state).toBe("stalled");
+    const once = pipeline({ lastFrameAt: ago(45_000) });
+    expect(evaluateHealth(inputs({ pipeline: once })).state).toBe("stalled");
   });
 });
 
 function stale(advancedAt: number, behindSeconds = 0, quietSince = advancedAt): LiveEdgeView {
   return {
     state: "stale",
+    staleBecause: "quiet",
     edgeAt: new Date(advancedAt).toISOString(),
     advancedAt: new Date(advancedAt).toISOString(),
     quietSince: new Date(quietSince).toISOString(),
@@ -188,12 +192,10 @@ describe("a broadcast that changes its layout mid-stream", () => {
     });
   });
 
-  it("takes a transcoder that doesn't report layout changes yet as one whose stream had none", () => {
-    // An older transcoder's status has no such field at all.
-    const older = pipeline({ lastFrameAt: ago(5000) });
-    delete older.layoutChangedAt;
-    expect(lastSignOfVideo(older)).toBe(NOW - 5000);
-    expect(evaluateHealth(inputs({ pipeline: older }))).toEqual({
+  it("goes by the last frame while the layout never changed", () => {
+    const steady = pipeline({ lastFrameAt: ago(5000) });
+    expect(lastSignOfVideo(steady)).toBe(NOW - 5000);
+    expect(evaluateHealth(inputs({ pipeline: steady }))).toEqual({
       state: "playing",
       healthy: true,
       reason: "receiving video",
@@ -265,7 +267,14 @@ describe("a source whose live edge stopped", () => {
 
   it("waits for video while a new source's live edge has not moved yet", () => {
     const waiting = pipeline({
-      liveEdge: { state: "waiting", edgeAt: null, advancedAt: null, quietSince: null, behindSeconds: null },
+      liveEdge: {
+        state: "waiting",
+        staleBecause: null,
+        edgeAt: null,
+        advancedAt: null,
+        quietSince: null,
+        behindSeconds: null,
+      },
     });
     expect(evaluateHealth(inputs({ pipeline: waiting })).state).toBe("starting");
   });

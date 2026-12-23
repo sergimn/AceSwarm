@@ -3105,7 +3105,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Whether ACESWARM_ENGINES_INTERNAL in .env suits the container runtime: false on Docker, true on Podman. The wrong value can keep the network gateway from getting engine traffic it can forward, and streams from starting (always on Docker, and on Podman where it masquerades engine traffic): set it, then run docker compose down and docker compose up -d. The UI and the controller's log say the same. The controller asks the Docker API which runtime it is when it starts (aceswarm_engines_network_setting_wrong); \"Not known\" until it answered, and when the setting isn't checked: an API that is neither Docker's nor Podman's, or a compose.yaml that doesn't pass the controller the setting (one from before the check).",
+      "description": "Whether ACESWARM_ENGINES_INTERNAL in .env suits the container runtime: false on Docker, true on Podman. The wrong value can keep the network gateway from getting engine traffic it can forward, and streams from starting (always on Docker, and on Podman where it masquerades engine traffic): set it, then run docker compose down and docker compose up -d. The UI and the controller's log say the same. The controller asks the Docker API which runtime it is when it starts (aceswarm_engines_network_setting_wrong); \"Not known\" until it answered, and when the API is neither Docker's nor Podman's.",
       "gridPos": {
         "h": 8,
         "w": 4,
@@ -3383,7 +3383,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engine image line is the image new engines start from (ENGINE_IMAGE, aceswarm_engine_image_info). The engines lines count the running engines by the version and commit of their image (aceswarm_engine_images): an engine keeps its image until the controller replaces it with a new engine, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. unknown: an image that doesn't say its version (one of your own, or from before versions); a service from before versions has no line.",
+      "description": "Which version of AceSwarm each part runs, and the commit it was built from (aceswarm_build_info): the controller with its page, the transcoder and the network gateway. The engine image line is the image new engines start from (ENGINE_IMAGE, aceswarm_engine_image_info). The engines lines count the running engines by the version and commit of their image (aceswarm_engine_images): an engine keeps its image until the controller replaces it with a new engine, so engines that started before an update run the old one for a while. Parts are only promised to work together when they run the same version; the page and the AceSwarmVersionMismatch alert say when they don't. unknown: an image that doesn't say its version (one of your own).",
       "gridPos": {
         "h": 8,
         "w": 12,

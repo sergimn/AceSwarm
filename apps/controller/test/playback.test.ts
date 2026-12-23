@@ -24,6 +24,9 @@ const running: PipelineStatus = {
   error: null,
   pendingSource: null,
   liveEdge: null,
+  restartedAt: null,
+  original: false,
+  inFull: true,
 };
 
 /** Waits for a handover to `source` while the transcoder answers with `answers`, one per check. */

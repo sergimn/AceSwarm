@@ -31,6 +31,8 @@ export interface StreamEnginesDeps {
   settings: { recoveryMaxDelayMs: number };
   ace: AcestreamClient;
   transcoder: TranscoderClient;
+  /** Whether the stream runs in full, for each pipeline it starts (see `PipelineRequest.inFull`). */
+  inFull: () => boolean;
   netgw: NetgwClient;
   metrics: ControllerMetrics;
   /** The engines that streams on the same path share, used by a stream that shares. */
@@ -362,10 +364,17 @@ export class StreamEngines {
       const reused = await this.spare.session(engine);
       const session = reused ?? (await move.openSession(engine));
       opened = session;
+      const { transcoder, inFull } = this.deps;
+      const { playbackUrl: source, statUrl: stat } = session;
       const pipeline =
         move.handover === undefined
-          ? await this.deps.transcoder.start(this.streamId, { source: session.playbackUrl, stat: session.statUrl })
-          : await handOverTo(this.deps.transcoder, this.streamId, session, reused !== undefined, move.handover);
+          ? await transcoder.start(this.streamId, { source, stat, inFull: inFull() })
+          : await handOverTo(
+              transcoder,
+              this.streamId,
+              { session, reused: reused !== undefined, inFull },
+              move.handover,
+            );
       // The move is done: a later failure must not remove the engine the stream now plays from.
       starting.engine = undefined;
       if (this.spare.is(engine)) {
@@ -397,6 +406,7 @@ export class StreamEngines {
       gateway: this.gateway,
       standbys: this.standbys,
       transcoder: this.deps.transcoder,
+      inFull: this.deps.inFull,
       ace: this.deps.ace,
       shared: this.deps.shared,
       remember: async (engine) => this.remember(engine),

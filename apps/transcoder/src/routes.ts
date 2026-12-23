@@ -7,11 +7,11 @@ import { SLATE_NAME } from "./slate.ts";
 
 const idParams = z.object({ id: z.string().regex(/^[a-z0-9]{6,32}$/) });
 const httpUrl = z.url({ protocol: /^https?$/ });
-const startBody = z.object({ source: httpUrl, stat: httpUrl.optional(), inFull: z.boolean().optional() });
+const startBody = z.object({ source: httpUrl, stat: httpUrl.optional(), inFull: z.boolean() });
 const inFullBody = z.object({ inFull: z.boolean() });
 const startQuery = z.object({ handover: z.enum(["true", "false"]).default("false") });
 /** A stream has a standby on at most a few other paths; the limit only guards against mistakes. */
-const standbySource = z.union([httpUrl, z.object({ source: httpUrl, stat: httpUrl.optional() })]);
+const standbySource = z.object({ source: httpUrl, stat: httpUrl.optional() });
 const standbysBody = z.object({ sources: z.array(standbySource).max(16) });
 /** The transcoder's HTTP API: the controller's, and the playlists and segments players get through it. */
 export function registerRoutes(service: Service, manager: PipelineManager): void {
@@ -30,14 +30,8 @@ export function registerRoutes(service: Service, manager: PipelineManager): void
     const body = startBody.safeParse(request.body);
     const query = startQuery.safeParse(request.query);
     return params.success && body.success && query.success
-      ? manager.start(
-          params.data.id,
-          body.data.source,
-          query.data.handover === "true",
-          body.data.stat,
-          body.data.inFull,
-        )
-      : reply.code(400).send({ error: "expected /pipelines/:id?handover=bool with { source, stat?, inFull? }" });
+      ? manager.start(params.data.id, body.data, query.data.handover === "true")
+      : reply.code(400).send({ error: "expected /pipelines/:id?handover=bool with { source, stat?, inFull }" });
   });
 
   app.put("/pipelines/:id/in-full", async (request, reply) => {

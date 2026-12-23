@@ -33,7 +33,7 @@ describe("the browser's tile previews choice", () => {
     expect(loadPreviewChoice(memoryStorage({ "aceswarm.previewMode": "anything" }).storage)).toBe("video");
   });
 
-  it("is kept in the browser, under the key earlier versions used", () => {
+  it("is kept in the browser", () => {
     const { items, storage } = memoryStorage();
     savePreviewChoice("thumbnails", storage);
     expect(items.get("aceswarm.previewMode")).toBe("thumbnails");

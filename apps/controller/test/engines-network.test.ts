@@ -259,22 +259,6 @@ describe("the check", () => {
     check.stop();
   });
 
-  test("doesn't run when compose.yaml doesn't pass the setting, and says so", async () => {
-    const { logger, lines } = recordingLogger();
-    const registry = new Registry();
-    const runtime = vi.fn((): Promise<ContainerRuntime> => Promise.resolve("podman"));
-    const check = new EnginesNetworkCheck({ runtime, internal: undefined, logger, registry });
-    check.start();
-    await Promise.resolve();
-    expect(runtime).not.toHaveBeenCalled();
-    expect(lines.map(({ level, message }) => [level, message])).toEqual([
-      ["info", expect.stringMatching(/doesn't pass the controller ACESWARM_ENGINES_INTERNAL/)],
-    ]);
-    expect(check.view()).toEqual({ runtime: null, internal: null, problem: null });
-    expect(await gaugeLines(registry)).toEqual([]);
-    check.stop();
-  });
-
   test("stops asking once stopped", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const runtime = vi.fn((): Promise<ContainerRuntime> => Promise.reject(new Error("no answer")));

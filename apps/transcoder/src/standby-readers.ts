@@ -401,9 +401,8 @@ export class StandbyReaders {
     this.decoder = options.decoder;
   }
 
-  /** Reads exactly these sources from now on (a bare URL is a source without a stat URL). */
-  set(sources: readonly (string | StandbySource)[]): StandbyReaderStatus[] {
-    const wanted = sources.map((source) => (typeof source === "string" ? { source } : source));
+  /** Reads exactly these sources from now on. */
+  set(wanted: readonly StandbySource[]): StandbyReaderStatus[] {
     for (const [source, reader] of this.readers) {
       if (wanted.every((candidate) => candidate.source !== source)) {
         void reader.close();

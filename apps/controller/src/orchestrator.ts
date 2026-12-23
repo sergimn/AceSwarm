@@ -63,8 +63,8 @@ export interface OrchestratorDeps {
   standbyStartsMax?: number;
   /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
   thumbnailsOnly?: boolean;
-  /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`); not known without it. */
-  enginesNetwork?: () => EnginesNetworkView;
+  /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`). */
+  enginesNetwork: () => EnginesNetworkView;
   /** What the admin set about the modes (see `ActivityModes`). */
   modes?: ModeSettings;
   /** How often the mode checks whether Hyperactive's or Normal's time is up (5 s by default). */
@@ -287,7 +287,7 @@ export class Orchestrator {
       },
       tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly === true },
       viewerPingSeconds: Math.round(this.deps.viewers.pingMs / 1000),
-      enginesNetwork: this.deps.enginesNetwork?.() ?? { runtime: null, internal: null, problem: null },
+      enginesNetwork: this.deps.enginesNetwork(),
     };
   }
 

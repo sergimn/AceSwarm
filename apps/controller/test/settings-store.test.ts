@@ -42,26 +42,12 @@ test("starts in Normal with no favourite path, and keeps changes across restarts
   expect(JSON.parse(cleared)).toMatchObject({ favouritePath: null });
 });
 
-test("starts in Normal, keeping the favourite path, for a file from before the modes", async () => {
-  const directory = await tempDirectory();
-  for (const old of [
-    { version: 1, sharedEngines: false, hotStandby: true, favouritePath: "direct" },
-    { version: 1, sharedEngines: true, hotStandby: false, favouritePath: "direct" },
-  ]) {
-    await writeFile(join(directory, "settings.json"), JSON.stringify(old));
-    const store = new SettingsStore(directory);
-    expect(await store.load()).toBeNull();
-    expect(store.stored()).toEqual({ mode: "normal", hyperactiveUntil: null, favouritePath: "direct" });
-    // What the modes replaced is not written again.
-    await store.update({ mode: "hyperactive" });
-    const written = JSON.parse(await readFile(join(directory, "settings.json"), "utf8")) as object;
-    expect(Object.keys(written)).toEqual(["version", "mode", "hyperactiveUntil", "favouritePath"]);
-  }
-});
-
 test("doesn't take a mode it doesn't know", async () => {
   const directory = await tempDirectory();
-  await writeFile(join(directory, "settings.json"), JSON.stringify({ version: 1, mode: "turbo" }));
+  await writeFile(
+    join(directory, "settings.json"),
+    JSON.stringify({ version: 1, mode: "turbo", hyperactiveUntil: null, favouritePath: null }),
+  );
   const store = new SettingsStore(directory);
   expect(await store.load()).toContain("unknown format");
   expect(store.get()).toEqual({ mode: "normal", favouritePath: null });

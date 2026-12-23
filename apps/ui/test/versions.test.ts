@@ -43,19 +43,18 @@ describe("describeVersions", () => {
     expect([text.reload, text.services, text.engines]).toEqual([undefined, undefined, undefined]);
   });
 
-  it("names the services that run another version, in plain words for one from before versions", () => {
+  it("names the services that run another version", () => {
     const text = describeVersions(
       view({
         services: [
           { service: "controller", version: "1.2.0", commit: "" },
           { service: "transcoder", version: "1.1.0", commit: "" },
-          { service: "netgw", version: "unknown", commit: "" },
+          { service: "netgw", version: "1.0.0", commit: "" },
         ],
       }),
     );
     expect(text.services).toBe(
-      "The transcoder runs 1.1.0 and the network gateway runs a version from before Ace Swarm showed versions, " +
-        "while the controller runs 1.2.0. The parts of Ace Swarm only work with parts of the same version: " +
+      "The transcoder runs 1.1.0 and the network gateway runs 1.0.0, while the controller runs 1.2.0. The parts of Ace Swarm only work with parts of the same version: " +
         "update them all to one version (Updating, in the README).",
     );
   });
@@ -122,7 +121,7 @@ describe("describeVersions", () => {
       }),
     );
     expect(several.engines).toBe(
-      "3 engines run an older engine image (1.1.0 or a version from before Ace Swarm showed versions): " +
+      "3 engines run an older engine image (1.1.0 or an unknown version): " +
         "each moves to the current one when the controller replaces it with a new engine.",
     );
   });
