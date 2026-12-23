@@ -63,6 +63,8 @@ async function rig(paths = [path("direct")]) {
   /** The users each path's engine has now, and the paths engines were asked for, in order. */
   const users = new Set<string>();
   const engines: string[] = [];
+  /** Whether each engine was said to be of use when its user left it, in order. */
+  const ofUse: boolean[] = [];
   const running: string[] = [];
   const settled: { id: string; pendingId: string }[] = [];
   const settings = { favourite: null as string | null, paths };
@@ -75,8 +77,9 @@ async function rig(paths = [path("direct")]) {
         users.add(user);
         return Promise.resolve({ baseUrl: id } as EngineHandle);
       },
-      releaseStandby: (_engine, user) => {
+      releaseStandby: (_engine, user, played) => {
         users.delete(user);
+        ofUse.push(played);
         return Promise.resolve();
       },
       view: () => running.map((id) => ({ path: id, engine: id, streams: 1, standbys: 0, retiring: false })),
@@ -101,7 +104,7 @@ async function rig(paths = [path("direct")]) {
     lookup.tick();
     await lookup.idle();
   };
-  return { lookup, run, store, clock, contents, answers, asked, users, engines, running, settled, settings };
+  return { lookup, run, store, clock, contents, answers, asked, users, engines, ofUse, running, settled, settings };
 }
 
 const add = async (store: StreamStore, aceId = CONTENT_ID, name?: string): Promise<string> =>
@@ -225,6 +228,51 @@ test("tries again after a wait that doubles, up to the longest one, and at once 
   expect(lookup.view(ID)).toMatchObject({ failed: false, message: "looking up its infohash" });
   await lookup.idle();
   expect(store.list()).toHaveLength(1);
+});
+
+test("a path it was not looked up on is tried at once: a new one, one that is back, and all once there are any", async () => {
+  const { run, store, clock, engines, settings } = await rig([path("direct")]);
+  settings.favourite = "direct";
+  await store.add({ aceId: "d0".repeat(20), isInfohash: false });
+  await run();
+  expect(engines).toEqual(["direct"]);
+  clock.now += 1000;
+  await run();
+  expect(engines).toHaveLength(1);
+
+  settings.paths = [path("direct"), path("wg:a")];
+  await run();
+  expect(engines).toEqual(["direct", "direct", "wg:a"]);
+  // Only once for each: from here on its wait goes on.
+  await run();
+  expect(engines).toHaveLength(3);
+  // Going away is no reason to try, coming back is.
+  settings.paths = [path("direct")];
+  await run();
+  expect(engines).toHaveLength(3);
+  settings.paths = [path("direct"), path("wg:a")];
+  await run();
+  expect(engines).toHaveLength(5);
+
+  // Asleep, there is none.
+  settings.paths = [];
+  await run();
+  expect(engines).toHaveLength(5);
+  settings.paths = [path("direct")];
+  await run();
+  expect(engines).toHaveLength(6);
+});
+
+test("an engine that finds nothing isn't kept for that", async () => {
+  const { run, store, clock, ofUse } = await rig();
+  await store.add({ aceId: "d0".repeat(20), isInfohash: false });
+  await run();
+  clock.now += FIRST_RETRY_MS;
+  await run();
+  expect(ofUse).toEqual([false, false]);
+  await add(store);
+  await run();
+  expect(ofUse).toEqual([false, false, true]);
 });
 
 test("a stream that is in the list already says so for a while, and then leaves the list", async () => {

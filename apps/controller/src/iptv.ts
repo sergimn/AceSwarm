@@ -32,8 +32,8 @@ function listedName(name: string): string {
  *
  * A disabled stream is left out: it has no such playlist (the proxy answers 404 for it), so an
  * app would list a channel that doesn't play. One that is enabled is listed whatever its state:
- * while it has no video its playlist shows the slate. So is one whose infohash is still being looked
- * up: it has no playlist yet, and gets another address once it has its infohash.
+ * while it has no video its playlist shows the slate. One whose infohash is still being looked up
+ * is left out too: it has no playlist yet, and can get another address with its infohash.
  *
  * The group is there for more than its own sake: it puts a double quote before the name, and the
  * apps that look for one there then find a name with a comma in it whole.

@@ -346,12 +346,15 @@ test("a stream that is in the list already, added by its other ID, says so and g
   await tile.click();
   await expect(page.getByText("Test pattern again can't play yet")).toBeVisible();
   await expect(page.getByRole("dialog", { name: "Player" })).toBeHidden();
+  await expect(tile).toBeFocused();
   const metrics = await (await request.get("/metrics")).text();
   expect(metrics).not.toContain(again.id);
   expect(metricValue(metrics, "aceswarm_streams_without_infohash", "")).toBe(1);
 
   await expect(tile).toBeHidden({ timeout: 60_000 });
   await expect(page.locator(".tile")).toHaveCount(3);
+  // The remote goes on from a tile that is still there: the last one, as it was the last.
+  await expect(page.locator(".tile").last()).toBeFocused();
   expect((await snapshot(request)).streams.map((stream) => stream.infohash)).toEqual(
     bc.map(({ infohash }) => infohash),
   );

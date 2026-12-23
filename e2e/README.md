@@ -253,8 +253,8 @@ sequenceDiagram
   C->>E: getstream?infohash=INFOHASH
   E-->>C: playback URL
   C-->>T: playing, ID = the first 10 characters of INFOHASH
-  T->>C: add the same broadcast's bare INFOHASH (API)
-  C-->>T: "already in the list"
+  T->>C: add acestream://CONTENT_ID again (API)
+  C-->>T: "already in the list as ...", and gone after 30 s
 ```
 
 ### Stall recovery

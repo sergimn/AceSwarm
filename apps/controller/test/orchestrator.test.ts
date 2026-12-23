@@ -899,6 +899,23 @@ test("a stream whose infohash no engine finds says so, and can be looked up agai
   expect(next.orchestrator.getStream(other.id)).toBeUndefined();
 });
 
+test("a change to a stream isn't lost when its infohash is found at that moment", async () => {
+  // The value is the infohash itself, so the stream keeps its ID.
+  const { start } = await harness();
+  const { orchestrator, store } = await start({ mode: "asleep" });
+  const { id } = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: false });
+  const found = store.settle(id, { infohash: INFOHASH, title: undefined, transportFile: null });
+  const disabled = orchestrator.updateStream(id, { enabled: false });
+  expect(await found).toMatchObject({ stream: { id } });
+  expect(await disabled).toMatchObject({ id, infohash: INFOHASH, enabled: false });
+
+  const other = await orchestrator.addStream({ aceId: "d0".repeat(20), isInfohash: false });
+  const renamed = orchestrator.updateStream(other.id, { name: "Mine" });
+  await store.settle(other.id, { infohash: "d0".repeat(20), title: "Title", transportFile: null });
+  expect(await renamed).toMatchObject({ id: other.id, name: "Mine" });
+  expect(store.get(other.id)).toMatchObject({ name: "Mine" });
+});
+
 test("asleep, no engine is asked for an infohash until AceSwarm wakes up", async () => {
   const setup = await harness({ contentIds: new Map([["c0".repeat(20), INFOHASH]]) });
   const { orchestrator } = await setup.start({ mode: "asleep" });

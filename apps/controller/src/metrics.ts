@@ -256,7 +256,7 @@ export class ControllerMetrics {
         "that came from: its own session (own) or a hot standby on another path (standby)",
       labelNames: ["from"],
       // A stream on a path that delivers starts within seconds; one that fails on a path tries again
-      // after 45 to 90 seconds, and one whose broadcast is off waits for it.
+      // after about 45 seconds, and one whose broadcast is off waits for it.
       buckets: [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600, 1800],
       registers,
     });

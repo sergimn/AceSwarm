@@ -57,6 +57,8 @@ interface Lookup extends LookupView {
   /** When it is looked up next; a duplicate leaves the list then. */
   at: number;
   waitMs: number;
+  /** The paths it was last looked up on that have been up ever since: any other is worth a try at once. */
+  tried: Set<string>;
   /** What an engine found, once it turned out that another stream has that infohash. */
   duplicate: FoundStream | undefined;
 }
@@ -74,7 +76,8 @@ type Answer = { found: FoundStream } | { refused: boolean };
  * path after the other until an engine finds it, by the path's shared engine; while a path has none,
  * one is started, which goes again like every shared engine nobody uses. A value that may be of
  * either kind is asked for as both at once: only the right one is found. When no path finds it, it is
- * looked up again after a wait that doubles each time.
+ * looked up again after a wait that doubles each time, or as soon as there is a path it was not
+ * looked up on (a new one, one that came back, or all of them once AceSwarm wakes up).
  *
  * Two streams with one infohash are the same: the one that turns out to be in the list already says
  * so for `DUPLICATE_SHOWN_MS`, and then leaves it.
@@ -105,12 +108,20 @@ export class InfohashLookup {
         this.lookups.delete(id);
       }
     }
+    const paths = new Set(this.deps.paths().map((path) => path.id));
+    for (const lookup of this.lookups.values()) {
+      lookup.tried = lookup.tried.intersection(paths);
+    }
+    if (paths.size === 0) {
+      return;
+    }
     for (const stream of pending) {
-      if (this.running.size >= LOOKUPS_AT_ONCE || this.deps.paths().length === 0) {
+      if (this.running.size >= LOOKUPS_AT_ONCE) {
         return;
       }
       const lookup = this.of(stream.id);
-      if (!lookup.running && lookup.at <= this.now()) {
+      const newPath = lookup.duplicate === undefined && !paths.isSubsetOf(lookup.tried);
+      if (!lookup.running && (lookup.at <= this.now() || newPath)) {
         this.start(stream, lookup);
       }
     }
@@ -151,6 +162,7 @@ export class InfohashLookup {
       running: false,
       at: 0,
       waitMs: FIRST_RETRY_MS,
+      tried: new Set<string>(),
       failed: false,
       since: this.now(),
       message: LOOKING_UP,
@@ -178,7 +190,9 @@ export class InfohashLookup {
 
   private async run(stream: PendingStream, lookup: Lookup): Promise<void> {
     const shown = lookup.duplicate;
-    const answer = shown === undefined ? await this.lookUp(stream) : { found: shown };
+    const order = this.inOrder();
+    lookup.tried = new Set(order);
+    const answer = shown === undefined ? await this.lookUp(stream, order) : { found: shown };
     if (!("found" in answer)) {
       this.fail(
         lookup,
@@ -225,9 +239,9 @@ export class InfohashLookup {
   }
 
   /** Asks on one path after the other. `refused` when every path's engine said that it found nothing. */
-  private async lookUp(stream: PendingStream): Promise<Answer> {
+  private async lookUp(stream: PendingStream, paths: readonly string[]): Promise<Answer> {
     let refused = true;
-    for (const path of this.inOrder()) {
+    for (const path of paths) {
       // The path may have gone meanwhile, or AceSwarm fallen asleep.
       if (this.deps.paths().every(({ id }) => id !== path)) {
         refused = false;
@@ -270,10 +284,12 @@ export class InfohashLookup {
     // Not a stream's ID: the engine would take the lookup for a session of that stream.
     const user = `lookup-${randomUUID()}`;
     const engine = await this.deps.shared.acquire(path, user, "standby");
+    let found = false;
     try {
       const ask = async (by: AskedBy): Promise<LookedUp> =>
         this.deps.ace.lookUp(engine.baseUrl, by, stream.given, ANSWER_TIMEOUT_MS);
       const { infohash, title, transportFile } = await Promise.any([ask("content_id"), ask("infohash")]);
+      found = true;
       return {
         infohash,
         title: nameFromTitle(title),
@@ -283,7 +299,8 @@ export class InfohashLookup {
             : null,
       };
     } finally {
-      await this.deps.shared.releaseStandby(engine, user, true);
+      // An engine that finds nothing isn't kept for it: streams nobody can find would keep it for good.
+      await this.deps.shared.releaseStandby(engine, user, found);
     }
   }
 }

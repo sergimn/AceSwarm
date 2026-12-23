@@ -385,6 +385,11 @@ export class Orchestrator {
   }
 
   async updateStream(id: string, patch: Pick<StreamPatch, "name" | "enabled">): Promise<StreamView | undefined> {
+    // First as one that waits for its infohash: it may get it at any moment, and never loses it again.
+    const pending = await this.deps.store.updatePending(id, patch);
+    if (pending !== undefined) {
+      return this.view(pending);
+    }
     // A stream being disabled loses its supervisor, which knows when it last had video: that is
     // saved with the change, so the stream shows it from the first moment it is off.
     const stopping = patch.enabled === false ? this.supervisors.get(id) : undefined;
@@ -393,8 +398,7 @@ export class Orchestrator {
       stopping === undefined ? patch : { ...patch, lastFrameAt: stopping.view().lastFrameAt },
     );
     if (updated === undefined) {
-      const pending = await this.deps.store.updatePending(id, patch);
-      return pending && this.view(pending);
+      return undefined;
     }
     if (!updated.enabled) {
       // Nobody watches a stream that is off. A page says so itself once it knows; a player outside
