@@ -90,7 +90,6 @@ export class PipelineManager {
   /** The streams whose layout gap histogram has been set to zero (see `start`). */
   private readonly gapsFromZero = new Set<string>();
   readonly generations: Counter<"stream" | "reason">;
-  readonly handovers: Counter<"stream" | "result">;
   readonly layoutChanges: Counter<"stream" | "kind" | "run">;
   readonly layoutGaps: Histogram<"stream">;
   readonly slates: Counter<"stream">;
@@ -119,12 +118,6 @@ export class PipelineManager {
       name: "aceswarm_pipeline_starts_total",
       help: "ffmpeg runs started per stream, by reason",
       labelNames: ["stream", "reason"],
-      registers,
-    });
-    this.handovers = new Counter({
-      name: "aceswarm_pipeline_handovers_total",
-      help: "Make-before-break handovers per stream, by result",
-      labelNames: ["stream", "result"],
       registers,
     });
     this.layoutChanges = new Counter({
@@ -163,34 +156,24 @@ export class PipelineManager {
     // The client calls collect() on every scrape; one gauge refreshes all of them. It is registered
     // before the gauges it fills, because a scrape reads each metric in turn: the ones before it
     // would show the previous scrape's values.
-    const total: Gauge = new Gauge({
-      name: "aceswarm_pipelines",
-      help: "Number of pipelines",
+    const fps = new Gauge<"stream">({
+      name: "aceswarm_pipeline_fps",
+      help:
+        "Frames per second the stream's ffmpeg processes, as it reports it: its average since it started. " +
+        "No value while no ffmpeg runs for the stream",
+      labelNames: ["stream"],
       registers,
       collect: () => {
-        running.reset();
         fps.reset();
-        lastFrame.reset();
         decoding.reset();
         fullMode.reset();
         videoCodec.reset();
-        standbyReaders.reset();
-        for (const [stream, readers] of this.standbys) {
-          for (const reader of readers.status()) {
-            standbyReaders.inc({ stream, state: reader.state });
-          }
-        }
-        for (const status of this.list()) {
-          running.set({ stream: status.id }, status.state === "running" ? 1 : 0);
-          if (status.fps !== null) {
-            fps.set({ stream: status.id }, status.fps);
-          }
-          if (status.lastFrameAt !== null) {
-            lastFrame.set({ stream: status.id }, Date.parse(status.lastFrameAt) / 1000);
-          }
-        }
         for (const [stream, pipeline] of this.pipelines) {
-          // A stream before its first run has none of these.
+          const { mode, videoCodec: codec, fps: framesPerSecond } = pipeline.status();
+          if (framesPerSecond !== null) {
+            fps.set({ stream }, framesPerSecond);
+          }
+          // A stream before its first run has none of the others.
           const current = pipeline.decoding();
           if (current === undefined) {
             continue;
@@ -198,7 +181,6 @@ export class PipelineManager {
           for (const candidate of DECODINGS) {
             decoding.set({ stream, decoding: candidate }, candidate === current ? 1 : 0);
           }
-          const { mode, videoCodec: codec } = pipeline.status();
           for (const candidate of FULL_MODES) {
             fullMode.set({ stream, mode: candidate }, candidate === mode ? 1 : 0);
           }
@@ -206,28 +188,7 @@ export class PipelineManager {
             videoCodec.set({ stream, codec }, 1);
           }
         }
-        total.set(this.pipelines.size);
       },
-    });
-    const running = new Gauge({
-      name: "aceswarm_pipeline_running",
-      help: "1 while the stream's ffmpeg is producing video",
-      labelNames: ["stream"],
-      registers,
-    });
-    const fps = new Gauge({
-      name: "aceswarm_pipeline_fps",
-      help:
-        "Frames per second the stream's ffmpeg processes, as it reports it: its average since it started. " +
-        "No value while no ffmpeg runs for the stream",
-      labelNames: ["stream"],
-      registers,
-    });
-    const lastFrame = new Gauge({
-      name: "aceswarm_pipeline_last_frame_timestamp_seconds",
-      help: "Unix time of the last video frame of the stream that players could get",
-      labelNames: ["stream"],
-      registers,
     });
     const decoding = new Gauge({
       name: "aceswarm_pipeline_decoding",
@@ -258,12 +219,6 @@ export class PipelineManager {
       labelNames: ["stream", "codec"],
       registers,
     });
-    const standbyReaders = new Gauge({
-      name: "aceswarm_standby_readers",
-      help: "Standby sessions on other paths the transcoder reads to keep them hot, by state",
-      labelNames: ["stream", "state"],
-      registers,
-    });
   }
 
   list(): PipelineStatus[] {
@@ -292,11 +247,8 @@ export class PipelineManager {
           generationStarted: (stream, reason) => {
             this.generations.inc({ stream, reason });
           },
-          handover: (stream, result, source) => {
-            this.handovers.inc({ stream, result });
-            if (result === "failed") {
-              this.takeovers.forget(stream, source);
-            }
+          gaveUp: (stream, source) => {
+            this.takeovers.forget(stream, source);
           },
           layoutChanged: (stream, kind, run) => {
             this.layoutChanges.inc({ stream, kind, run });

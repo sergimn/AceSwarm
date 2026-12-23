@@ -108,7 +108,7 @@ describe("Pipeline decoding key frames only", () => {
       generationStarted: (_id: string, reason: string) => {
         reasons.push(reason);
       },
-      handover: () => undefined,
+      gaveUp: () => undefined,
       layoutChanged: () => undefined,
       layoutGap: () => undefined,
     };

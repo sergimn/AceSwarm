@@ -1,8 +1,10 @@
+import { Registry } from "@prometheus-io/client";
 import type { PipelineStatus } from "@aceswarm/shared/api-types";
 import { createLogger } from "@aceswarm/shared/logger";
 import { expect, test } from "vitest";
 import { EngineError, type AcestreamClient, type EngineSession } from "../src/acestream.ts";
 import type { EngineHandle } from "../src/engines.ts";
+import { ControllerMetrics } from "../src/metrics.ts";
 import type { SessionOpen, SessionOpens } from "../src/session-opens.ts";
 import { StreamRecord, type StreamRecordDeps } from "../src/stream-record.ts";
 import type { KeptTransportFile, StreamConfig, StreamStore } from "../src/stream-store.ts";
@@ -101,6 +103,7 @@ function record(
     ace,
     store,
     opens,
+    metrics: new ControllerMetrics(new Registry(), () => ({ streams: [], paths: [] })),
     logger: createLogger("test", "silent"),
     gateway: { pathOf: (ip: string) => (ip === engine.ip ? gateway.path : undefined) },
     failedToOpen: (path: string, loadFailed: boolean) => {

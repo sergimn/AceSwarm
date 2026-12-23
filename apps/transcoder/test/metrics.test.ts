@@ -114,7 +114,6 @@ describe("the transcoder's metrics", () => {
     // before it collected would be a step behind here.
     const running = await scrape();
     expect(running("aceswarm_pipeline_fps", "s1")).toBe("1140.93");
-    expect(running("aceswarm_pipeline_running", "s1")).toBe("1");
     expect(running("aceswarm_pipeline_fps", "s2")).toBe("873.95");
 
     // The first one's ffmpeg ends: its last value must not stay as a flat line.
@@ -122,10 +121,8 @@ describe("the transcoder's metrics", () => {
     children[0]?.emit("exit", 255, null);
     const ended = await scrape();
     expect(ended("aceswarm_pipeline_fps", "s1")).toBeUndefined();
-    expect(ended("aceswarm_pipeline_running", "s1")).toBe("0");
     // The other stream's goes on.
     expect(ended("aceswarm_pipeline_fps", "s2")).toBe("873.95");
-    expect(ended("aceswarm_pipeline_running", "s2")).toBe("1");
 
     // A new run of the first one reports its own.
     await manager.start("s1", { source: "http://e1/play", inFull: true }, false);

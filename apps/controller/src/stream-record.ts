@@ -28,11 +28,11 @@ export interface StreamRecordDeps {
   /** The gateway paths of the stream's own engines. */
   gateway: EnginePaths;
   /** Records every try to open a session, per network path. */
-  opens?: SessionOpens | undefined;
-  /** Where the stream data of the stream's sessions is counted (see `SessionBytes`); nowhere without it. */
-  metrics?: Pick<ControllerMetrics, "sessionBytes"> | undefined;
+  opens: SessionOpens;
+  /** Where the stream data of the stream's sessions is counted (see `SessionBytes`). */
+  metrics: Pick<ControllerMetrics, "sessionBytes">;
   /** Told the path when the stream's own session failed there, and whether its content did not load (see `openSession`). */
-  failedToOpen?: ((path: string, loadFailed: boolean) => void) | undefined;
+  failedToOpen: (path: string, loadFailed: boolean) => void;
 }
 
 /** A start of the stream from its kept transport file, on `engine`. */
@@ -77,7 +77,7 @@ export class StreamRecord {
     this.deps = deps;
     this.savedFrameAt = config.lastFrameAt;
     this.playback = new SavedPlayback(config.id, deps, deps.logger);
-    this.bytes = new SessionBytes(config.id, deps.metrics?.sessionBytes);
+    this.bytes = new SessionBytes(config.id, deps.metrics.sessionBytes);
     this.transportFile = new TransportFileKeeper(config, {
       ace: deps.ace,
       store: deps.store,
@@ -124,7 +124,7 @@ export class StreamRecord {
       if (fileStart !== undefined && pipeline?.source === fileStart.playbackUrl && pipeline.lastFrameAt !== null) {
         this.fileStart = undefined;
         this.fileDoubted = false;
-        this.deps.opens?.playedFromFile(fileStart.engine, fileStart.afterFailedLookup);
+        this.deps.opens.playedFromFile(fileStart.engine, fileStart.afterFailedLookup);
       }
     }
     this.note(pipeline);
@@ -202,7 +202,7 @@ export class StreamRecord {
   };
 
   /** Whether sessions start on a path, for any stream (see `SessionOpens.startHealth`). */
-  readonly startHealth = (path: string): StartHealthState => this.deps.opens?.startHealth(path) ?? "ok";
+  readonly startHealth = (path: string): StartHealthState => this.deps.opens.startHealth(path);
 
   /**
    * Starts an engine session. `by` says what the session is for, which the count of tries per
@@ -225,7 +225,7 @@ export class StreamRecord {
       return await this.open(engine, by);
     } catch (error) {
       if (by === "stream" && path !== undefined) {
-        this.deps.failedToOpen?.(path, failedOpenResult(error) === "load-failed");
+        this.deps.failedToOpen(path, failedOpenResult(error) === "load-failed");
       }
       throw error;
     }
@@ -242,7 +242,7 @@ export class StreamRecord {
     if (file === null || unplayed !== undefined) {
       return this.openByInfohash(engine, by);
     }
-    if (this.deps.opens?.lookupMayFail(engine) === true) {
+    if (this.deps.opens.lookupMayFail(engine)) {
       return (await this.openFromFile(engine, { by, moves }, file, false)) ?? (await this.openByInfohash(engine, by));
     }
     try {
@@ -272,7 +272,7 @@ export class StreamRecord {
     const open = async (): Promise<EngineSession> =>
       this.deps.ace.startSessionFromFile(engine.baseUrl, file.data, randomUUID());
     try {
-      const session = await (this.deps.opens?.run({ stream, infohash, engine, by, via: "kept-file" }, open) ?? open());
+      const session = await this.deps.opens.run({ stream, infohash, engine, by, via: "kept-file" }, open);
       if (by === "stream" && moves === this.moves) {
         this.fileStart = { playbackUrl: session.playbackUrl, engine, afterFailedLookup };
       }
@@ -289,7 +289,7 @@ export class StreamRecord {
   private async openByInfohash(engine: EngineHandle, by: OpenBy): Promise<EngineSession> {
     const { id: stream, infohash } = this.config;
     const open = async (): Promise<EngineSession> => this.deps.ace.startSession(engine.baseUrl, infohash, randomUUID());
-    const session = await (this.deps.opens?.run({ stream, infohash, engine, by }, open) ?? open());
+    const session = await this.deps.opens.run({ stream, infohash, engine, by }, open);
     if (by === "stream") {
       this.fileDoubted = false;
     }
@@ -317,7 +317,7 @@ export class StreamRecord {
   async takeOver(engine: EngineHandle, now: number): Promise<RunningPlayback | undefined> {
     const running = await this.playback.takeOver(engine, now);
     if (running !== undefined) {
-      this.deps.opens?.tookOver({ engine, infohash: this.config.infohash });
+      this.deps.opens.tookOver({ engine, infohash: this.config.infohash });
     }
     return running;
   }

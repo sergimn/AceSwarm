@@ -13,7 +13,7 @@ import { DEFAULT_LIVE_EDGE_SETTINGS, LiveEdge, type LiveEdgeSettings, type Watch
 import { LastPcrs } from "./pcr.ts";
 import { answerOf, isTextAnswer } from "./engine-answers.ts";
 import { TsPackets } from "./ts-packets.ts";
-import { LayoutChanges } from "./ts-tables.ts";
+import { LayoutChangeSignal } from "./ts-tables.ts";
 
 export interface StandbyReaderSettings {
   /** A connection that brings no data for this long is dropped and opened again. */
@@ -211,7 +211,7 @@ class StandbyReader {
     };
     arm();
     const packets = new TsPackets();
-    const layouts = new LayoutChanges();
+    const layouts = new LayoutChangeSignal();
     let withoutVideo = 0;
     try {
       // The playback URL redirects to the stream itself.
@@ -358,7 +358,7 @@ async function streamOf(response: Response): Promise<NonNullable<Response["body"
     throw new Error(`the engine answered ${String(response.status)}`);
   }
   if (isTextAnswer(response)) {
-    // Not its stream: what an engine says to a reader it turns away (see `EngineReader`).
+    // Not its stream: what an engine that isn't ready says (see `EngineReader`).
     throw new Error(`the engine answered "${await answerOf(response)}" instead of video`);
   }
   return response.body;

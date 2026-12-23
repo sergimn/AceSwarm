@@ -6,7 +6,9 @@ import type { NetgwClient, TranscoderClient } from "../src/clients.ts";
 import type { AcestreamClient, EngineSession } from "../src/acestream.ts";
 import type { EngineHandle, EngineManager, OnEngineAddress } from "../src/engines.ts";
 import { ControllerMetrics } from "../src/metrics.ts";
-import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbyContext, type StandbySettings } from "../src/standby.ts";
+import { StreamStandbys, type StandbyContext, type StandbySettings } from "../src/standby.ts";
+import { MoveSlots } from "../src/stream-paths.ts";
+import { STANDBY_SETTINGS } from "./fixtures.ts";
 
 /**
  * A stream's standbys over fakes: engines that start at once, and a transcoder whose readers get
@@ -69,7 +71,8 @@ function standbysOf(settings: Partial<StandbySettings>) {
     netgw: { assign: () => Promise.resolve(), unassign: () => Promise.resolve() } as unknown as NetgwClient,
     metrics,
     logger: createLogger("test", "silent"),
-    settings: { ...DEFAULT_STANDBY_SETTINGS, ...settings },
+    settings: { ...STANDBY_SETTINGS, ...settings },
+    startSlots: new MoveSlots(10),
     nextGeneration: () => (generation += 1),
     now: () => clock.now,
   });
@@ -81,6 +84,7 @@ function standbysOf(settings: Partial<StandbySettings>) {
     candidates: candidates.filter((path) => more.down?.includes(path) !== true),
     usable: () => true,
     up: (path) => more.down?.includes(path) !== true,
+    startHealth: () => "ok",
     active: true,
     sparePath: undefined,
     transcoderSources: [],
@@ -354,7 +358,7 @@ test("for a start, a hot standby on a lower path counts only once it is stable, 
   expect(fake.standbys.hasHot((path) => path === "wg:b", 0, true)).toBe(true);
 
   // Hot at every check for `favouriteAfterMs` since the last one, which found it hot first: stable.
-  await checkFor(DEFAULT_STANDBY_SETTINGS.favouriteAfterMs / 1000 - 2);
+  await checkFor(STANDBY_SETTINGS.favouriteAfterMs / 1000 - 2);
   expect(fake.standbys.hasHot(any, 0, true)).toBe(false);
   await checkFor(2);
   expect(fake.standbys.hasHot(any, 0, true)).toBe(true);

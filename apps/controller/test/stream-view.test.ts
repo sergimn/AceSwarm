@@ -82,8 +82,7 @@ describe("streamView", () => {
       original: "/hls/s1/original/index.m3u8",
       thumbnail: "/hls/s1/thumbnail.jpg",
     });
-    // A run that copies H.264, a transcoder that doesn't say, no pipeline yet, a stream that is off.
-    expect(addresses({ ...pipelineAt(null), original: false }).original).toBeNull();
+    // A run that copies H.264, no pipeline yet, a stream that is off.
     expect(addresses(pipelineAt(null)).original).toBeNull();
     expect(addresses().original).toBeNull();
     expect(streamView(stream, 0).hls.original).toBeNull();

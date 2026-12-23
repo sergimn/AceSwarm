@@ -8,6 +8,7 @@ import { ActivityModes, HyperactiveNotAllowedError, type ModeSettings } from "..
 import { ModeMetrics } from "../src/mode-metrics.ts";
 import { SettingsStore } from "../src/settings-store.ts";
 import { Viewers } from "../src/viewers.ts";
+import { MODE_SETTINGS } from "./fixtures.ts";
 
 const MINUTE = 60_000;
 
@@ -32,7 +33,7 @@ async function setup(settings: Partial<ModeSettings> = {}, directory?: string) {
   const modes = new ActivityModes({
     store,
     viewers,
-    settings: { hyperactiveAllowed: true, hyperactiveTimeoutMs: 10 * MINUTE, ...settings },
+    settings: { ...MODE_SETTINGS, hyperactiveTimeoutMs: 10 * MINUTE, ...settings },
     metrics,
     logger: createLogger("test", "silent"),
     now: wall,

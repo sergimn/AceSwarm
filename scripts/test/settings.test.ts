@@ -51,6 +51,25 @@ describe("settings", () => {
     expect(new Set(notPassed)).toEqual(new Set(forE2e[service]));
   });
 
+  it.each(Object.entries(services))("the %s reads every setting compose.yaml passes it", (service, loadConfig) => {
+    const read = new Set([...Object.keys(loadConfig({})), "LOG_LEVEL"]);
+    expect(Object.keys(environmentOf(compose, service)).filter((name) => !read.has(name))).toEqual([]);
+  });
+
+  it.each(Object.keys(services))("each setting of the %s comes from the variable of its name", (service) => {
+    const others = Object.entries(environmentOf(compose, service))
+      .map(([name, value]) => ({ name, variable: /^\$\{(\w+)/.exec(value)?.[1] ?? name }))
+      .filter(({ name, variable }) => variable !== name && !variable.startsWith("ACESWARM_"));
+    expect(others).toEqual([]);
+  });
+
+  it("compose.yaml passes the log level to every service of AceSwarm's own", () => {
+    // Each service's logger reads it, rather than its config.
+    for (const service of [...Object.keys(services), "cleanup"]) {
+      expect(environmentOf(compose, service)["LOG_LEVEL"], service).toBe("${LOG_LEVEL:-info}");
+    }
+  });
+
   it.each(Object.entries(forE2e))("the E2E stack uses the settings of the %s that only it has", (service, names) => {
     const passed = Object.keys(environmentOf(read("e2e/compose.e2e.yaml"), service));
     expect(passed).toEqual(expect.arrayContaining(names ?? []));

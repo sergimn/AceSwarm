@@ -529,6 +529,21 @@ describe("lookups", () => {
     expect(fake.shared.view()).toMatchObject([{ path: "wg:a", engine: again.name, streams: 0 }]);
   });
 
+  test("a lookup that finds nothing doesn't shorten how long the engine stays after a stream", async () => {
+    const { shared, removed, clock } = pool();
+    const engine = await shared.acquire("direct", "s1");
+    await shared.acquire("direct", "lookup-1", "lookup");
+    await shared.release(engine, "lookup-1", false);
+    clock.now += settings.idleTimeoutMs;
+    // The stream never got video from it, but it kept the engine in use until now.
+    await shared.release(engine, "s1", false);
+    await shared.sweepIdle(true);
+    expect(removed).toEqual([]);
+    clock.now += settings.idleTimeoutMs;
+    await shared.sweepIdle(true);
+    expect(removed).toEqual([engine.containerId]);
+  });
+
   test("lookups don't count when every stream on the engine fails", async () => {
     const { shared } = pool();
     const engine = await shared.acquire("direct", "s1");

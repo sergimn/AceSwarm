@@ -43,17 +43,17 @@ function highest(now: number | null, before: number | null): number | null {
  */
 export class SessionBytes {
   private readonly stream: string;
-  private readonly counter: Counter<"stream" | "direction"> | undefined;
+  private readonly counter: Counter<"stream" | "direction">;
   /** The session the stream started to play from that it opened for that, until its first poll. */
   private fromStart: EngineSession | undefined;
   private last: Totals | undefined;
 
-  constructor(stream: string, counter: Counter<"stream" | "direction"> | undefined) {
+  constructor(stream: string, counter: Counter<"stream" | "direction">) {
     this.stream = stream;
     this.counter = counter;
     // From zero: Prometheus sees no increase in a series that first shows up with a value.
-    counter?.inc({ stream, direction: "down" }, 0);
-    counter?.inc({ stream, direction: "up" }, 0);
+    counter.inc({ stream, direction: "down" }, 0);
+    counter.inc({ stream, direction: "up" }, 0);
   }
 
   /**
@@ -82,8 +82,8 @@ export class SessionBytes {
     const before = previous ?? (fromStart ? { downloaded: 0, uploaded: 0 } : stats);
     const down = grown(stats.downloaded, before.downloaded);
     const up = grown(stats.uploaded, before.uploaded);
-    this.counter?.inc({ stream: this.stream, direction: "down" }, down);
-    this.counter?.inc({ stream: this.stream, direction: "up" }, up);
+    this.counter.inc({ stream: this.stream, direction: "down" }, down);
+    this.counter.inc({ stream: this.stream, direction: "up" }, up);
     this.last = {
       statUrl: session.statUrl,
       downloaded: highest(stats.downloaded, before.downloaded),

@@ -11,7 +11,6 @@ import { STANDBY_MAX_FAILURES, StandbyPathRetries } from "./standby-path-retries
 import { StandbyReaderSync } from "./standby-reader-sync.ts";
 import { standbyViews } from "./standby-view.ts";
 
-export { DEFAULT_STANDBY_SETTINGS } from "./standby-deps.ts";
 export type { StandbyContext, StandbySettings, StreamStandbysDeps, TakenStandby } from "./standby-deps.ts";
 
 /**
@@ -313,13 +312,17 @@ export class StreamStandbys {
     if (standby.engine !== undefined && (this.isHot(standby) || quietMs < this.deps.settings.warmupMs)) {
       return;
     }
-    const slot = this.takeSlot();
-    if (slot === false) {
+    if (!this.deps.startSlots.tryTake()) {
       // Other standbys start first.
       return;
     }
     if (standby.engine === undefined) {
-      this.run(standby, "could not start its engine or session", () => standby.start(context.openSession), slot);
+      this.run(
+        standby,
+        "could not start its engine or session",
+        () => standby.start(context.openSession),
+        this.releaseSlot,
+      );
       return;
     }
     // Without data for too long, it starts again, unless that was its last try.
@@ -327,10 +330,10 @@ export class StreamStandbys {
     const quiet = `no data for ${String(Math.round(quietMs / 1000))}s`;
     const note = standby.readerNote;
     if (this.fail(standby, note === undefined ? quiet : `${quiet}: ${note}`, note ?? quiet)) {
-      slot?.();
+      this.releaseSlot();
       return;
     }
-    this.run(standby, "could not start again", () => standby.startAgain(context.openSession), slot);
+    this.run(standby, "could not start again", () => standby.startAgain(context.openSession), this.releaseSlot);
   }
 
   /**
@@ -359,8 +362,7 @@ export class StreamStandbys {
     const full = this.standbys.size >= this.limit();
     const wanted = full ? [context.favourite].filter((path) => path !== undefined) : context.candidates;
     const path = wanted.find((candidate) => missing(candidate));
-    const slot = path === undefined ? false : this.takeSlot();
-    if (path === undefined || slot === false) {
+    if (path === undefined || !this.deps.startSlots.tryTake()) {
       return;
     }
     if (full) {
@@ -369,7 +371,12 @@ export class StreamStandbys {
     const standby = new StandbyEngine(path, this.engineDeps);
     this.standbys.set(path, standby);
     this.logger.info({ path }, "starting a standby");
-    this.run(standby, "could not start its engine or session", () => standby.start(context.openSession), slot);
+    this.run(
+      standby,
+      "could not start its engine or session",
+      () => standby.start(context.openSession),
+      this.releaseSlot,
+    );
   }
 
   /** Drops the standby on the worst path, or first one whose path is down, for the favourite path's. */
@@ -383,18 +390,9 @@ export class StreamStandbys {
     }
   }
 
-  /** A start slot (see `startSlots`): its release, undefined without a limit, false while all are taken. */
-  private takeSlot(): (() => void) | undefined | false {
-    const slots = this.deps.startSlots;
-    if (slots === undefined) {
-      return undefined;
-    }
-    return slots.tryTake()
-      ? () => {
-          slots.release();
-        }
-      : false;
-  }
+  private readonly releaseSlot = (): void => {
+    this.deps.startSlots.release();
+  };
 
   private limit(): number {
     return this.deps.settings.maxPaths === 0 ? Infinity : this.deps.settings.maxPaths;

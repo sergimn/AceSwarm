@@ -61,8 +61,8 @@ interface Instance {
   /** Last failure of each stream on this engine, and whether the stream had played from it. */
   readonly failures: Map<string, { at: number; hadVideo: boolean }>;
   /**
-   * Where the idle timeout starts, once no stream uses it: when the last stream that played from it
-   * left, or the first stream that didn't (or when it became ready without one).
+   * Where the idle timeout starts, once no stream or lookup uses it: when the last stream that played
+   * from it left, or, when none did, when it was first without a user (also when it became ready).
    */
   idleSince: number | undefined;
   retiring: boolean;
@@ -190,16 +190,12 @@ export class SharedEngines {
     }
     leave(instance, streamId);
     instance.failures.delete(streamId);
-    if (played || instance.idleSince === undefined) {
+    if (played || (instance.idleSince === undefined && !inUse(instance))) {
       instance.idleSince = this.now();
     }
     if (instance.retiring && instance.users.size === 0) {
       await this.remove(instance, "replaced", "no streams left on it");
     }
-  }
-
-  get settings(): SharedEngineSettings {
-    return this.deps.settings;
   }
 
   /** Whether new sessions on the engine's path go to this engine; false once it was replaced. */
@@ -420,7 +416,6 @@ export class SharedEngines {
       const generation = (this.generations.get(path) ?? 0) + 1;
       this.generations.set(path, generation);
       handle = await this.deps.engines.createShared(path, generation, onAddress);
-      this.deps.metrics.engineStarts.inc({ stream: "" });
     }
     if (instance.ip !== handle.ip) {
       await this.route(instance, handle.ip);

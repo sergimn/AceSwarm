@@ -176,10 +176,6 @@ export class PeerTracker {
     );
   }
 
-  all(): PeerStats[] {
-    return this.stats.values().toArray();
-  }
-
   /**
    * The traffic of every engine with each of its peers, most traffic first: the addresses that
    * answered it and exchanged at least PEER_MIN_BYTES with it. An address that never sent the engine

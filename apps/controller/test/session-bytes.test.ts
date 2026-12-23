@@ -101,8 +101,9 @@ test("a total lower than before is an older answer, and it counts nothing, as on
   expect(await values()).toEqual({ "s1 down": 7_500_000, "s1 up": 4096 });
 });
 
-test("without a counter it still tells whether the session uploaded", () => {
-  const bytes = new SessionBytes("s1", undefined);
+test("it tells whether the session uploaded", () => {
+  const { counter: made } = counter();
+  const bytes = new SessionBytes("s1", made);
   const own = session("a");
   bytes.playing(own, true);
   bytes.saw(own, stats(100, 0));

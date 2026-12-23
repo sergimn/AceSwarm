@@ -10,11 +10,10 @@ const WRAP = 2 ** 33;
  * point at least `SEGMENT_SECONDS` after the switch, and it is published a second or so later. The
  * controller fails a stream over to a hot standby after 8 s without new video
  * (`STANDBY_FAILOVER_SECONDS`), so the copy comes back only where, from each cut point of the
- * wait, the first segment would have been no longer than this (or than a segment, where
- * `SEGMENT_SECONDS` is longer). A broadcast whose cut points are further apart, or too unevenly
- * spaced, keeps being re-encoded. Two cut points come no further apart than this either, whatever
- * the segments, nor than half the stall time (shorter only for a stall time under 10 s, as in tests:
- * `FULL_OUTPUT_STALL_SECONDS` is at least 10).
+ * wait, the first segment would have been no longer than this (or than `segmentMs`, if that is
+ * longer). A broadcast whose cut points are further apart, or too unevenly spaced, keeps being
+ * re-encoded. Two cut points come no further apart than this either, nor than half the stall time
+ * (shorter only for a stall time under 10 s, as in tests: `FULL_OUTPUT_STALL_SECONDS` is at least 10).
  */
 export const MAX_FIRST_SEGMENT_MS = 5000;
 /**

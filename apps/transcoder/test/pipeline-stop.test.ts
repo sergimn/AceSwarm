@@ -53,7 +53,7 @@ vi.mock("node:fs/promises", async (original) => {
 
 const events = {
   generationStarted: () => undefined,
-  handover: () => undefined,
+  gaveUp: () => undefined,
   layoutChanged: () => undefined,
   layoutGap: () => undefined,
 };

@@ -5,7 +5,7 @@ import {
   crc32,
   describeLayout,
   formatOf,
-  LayoutChanges,
+  LayoutChangeSignal,
   streamPids,
   TsTables,
   videoCodecOf,
@@ -436,9 +436,9 @@ describe("TsTables", () => {
   });
 });
 
-describe("LayoutChanges", () => {
+describe("LayoutChangeSignal", () => {
   it("takes the first layout for no change, and tells of each later one once", () => {
-    const changes = new LayoutChanges();
+    const changes = new LayoutChangeSignal();
     const push = (bytes: Uint8Array): void => {
       for (let at = 0; at < bytes.length; at += 188) {
         changes.packet(bytes, at);

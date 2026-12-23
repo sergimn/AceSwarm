@@ -224,19 +224,13 @@ describe("a source whose engine serves a broadcast that goes on too far behind",
     });
   });
 
-  it("is a stale source when the transcoder says the broadcast is quiet, or doesn't say why", () => {
-    for (const staleBecause of ["quiet", null, undefined] as const) {
-      const liveEdge = {
-        ...stale(NOW - 2000, 103, NOW - 660_000),
-        ...(staleBecause !== undefined && { staleBecause }),
-      };
-      const health = evaluateHealth(inputs({ pipeline: pipeline({ liveEdge }) }));
-      expect(health).toEqual({
-        state: "stale-source",
-        healthy: false,
-        reason: "no new data from the broadcast for 11m",
-      });
-    }
+  it("is a stale source when the transcoder says the broadcast is quiet", () => {
+    const quiet = pipeline({ liveEdge: stale(NOW - 2000, 103, NOW - 660_000) });
+    expect(evaluateHealth(inputs({ pipeline: quiet }))).toEqual({
+      state: "stale-source",
+      healthy: false,
+      reason: "no new data from the broadcast for 11m",
+    });
   });
 });
 

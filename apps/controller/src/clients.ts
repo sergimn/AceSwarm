@@ -78,10 +78,6 @@ export class TranscoderClient {
     }
   }
 
-  async list(): Promise<PipelineStatus[]> {
-    return requestJson<PipelineStatus[]>(`${this.baseUrl}/pipelines`, { timeoutMs: 3000 });
-  }
-
   /**
    * Tells the transcoder whether the stream runs in full (see `PipelineRequest.inFull`). Returns
    * false when the stream has no pipeline there.

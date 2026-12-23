@@ -18,6 +18,7 @@ import { SharedEngines } from "../src/shared-engines.ts";
 import { StreamStore } from "../src/stream-store.ts";
 import { Viewers } from "../src/viewers.ts";
 import { WireguardStore } from "../src/wireguard-store.ts";
+import { MODE_SETTINGS, ORCHESTRATOR_SETTINGS, SUPERVISOR_SETTINGS } from "./fixtures.ts";
 
 const INFOHASH = "6d325cda6ed591647ef5e91edd043147bce8be30";
 const LOAD_FAILED = "start session: failed to load content";
@@ -282,16 +283,8 @@ async function harness(options: HarnessOptions = {}) {
       netgw,
       metrics,
       logger,
-      settings: {
-        tickMs: 5,
-        stallAfterMs: 20_000,
-        startupGraceMs: 60_000,
-        recoveryBaseDelayMs: 1000,
-        recoveryMaxDelayMs: 60_000,
-        handoverTimeoutMs: 30_000,
-        pathStrategy: "sticky-best",
-        pathMinDwellMs: 300_000,
-      },
+      ...ORCHESTRATOR_SETTINGS,
+      settings: { ...SUPERVISOR_SETTINGS, tickMs: 5 },
       stopWaitMs: 500,
       ...rest,
     });
@@ -305,7 +298,7 @@ async function harness(options: HarnessOptions = {}) {
 test("in Normal, a stream nobody watches plays from its path's shared engine, and one someone watches from its own", async () => {
   const { start, events } = await harness();
   const viewers = new Viewers({ pingMs: 60_000 });
-  const modes = { hyperactiveAllowed: true, hyperactiveTimeoutMs: 600_000, watchedHoldMs: 100 };
+  const modes = { ...MODE_SETTINGS, watchedHoldMs: 100 };
   const { orchestrator } = await start({ mode: "normal", viewers, modes });
   expect(orchestrator.snapshot().mode).toEqual({ mode: "normal", hyperactiveAllowed: true });
   const { id } = await orchestrator.addStream({ aceId: INFOHASH, isInfohash: true });
@@ -498,7 +491,7 @@ test("a controller that starts asleep starts no stream, and removes every stream
 
 test("Hyperactive is refused, and nothing changes, while the admin doesn't allow it", async () => {
   const { start } = await harness();
-  const modes = { hyperactiveAllowed: false, hyperactiveTimeoutMs: 600_000 };
+  const modes = { ...MODE_SETTINGS, hyperactiveAllowed: false };
   const { orchestrator } = await start({ mode: "normal", modes });
   expect(orchestrator.snapshot().mode).toEqual({ mode: "normal", hyperactiveAllowed: false });
   await expect(orchestrator.updateSettings({ mode: "hyperactive", favouritePath: "direct" })).rejects.toThrow(

@@ -141,8 +141,8 @@ function unwrap<T>(envelope: Envelope<T>, what: string): T {
 }
 
 /**
- * Client for the Acestream engine HTTP API (see docs.acestream.net/developers). Each stream uses
- * its own engine, so the controller is the only client and reads each stream exactly once.
+ * Client for the Acestream engine HTTP API (see docs.acestream.net/developers). The controller is
+ * the engines' only client: it opens and stops the sessions, and the transcoder reads their video.
  */
 export class AcestreamClient {
   /** What the engine says about itself; also how to tell that it answers. */

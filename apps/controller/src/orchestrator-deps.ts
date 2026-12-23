@@ -33,19 +33,19 @@ export interface OrchestratorDeps {
   logger: Logger;
   settings: SupervisorSettings;
   /** How many streams at once may keep the new engine of a failed move (see `StreamEngines.move`). */
-  maxKeptEngines?: number;
-  /** When the canary engine checks a path that may not start streams (see `PathCanary`); off without it, or with a delay of 0. */
-  canary?: { delayMs: number; maxWaitMs: number };
+  maxKeptEngines: number;
+  /** When the canary engine checks a path that may not start streams (see `PathCanary`); never with a delay of 0. */
+  canary: { delayMs: number; maxWaitMs: number };
   /** Hot standbys on the other paths (see `StreamStandbys`). */
-  standby?: StandbySettings;
-  /** How many standbys start at once across every stream (10 by default). */
-  standbyStartsMax?: number;
-  /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS); off by default. */
-  thumbnailsOnly?: boolean;
+  standby: StandbySettings;
+  /** How many standbys start at once across every stream. */
+  standbyStartsMax: number;
+  /** The admin allows thumbnails only in the tiles (LOW_CPU_PREVIEWS). */
+  thumbnailsOnly: boolean;
   /** Whether the engines network suits the container runtime (see `EnginesNetworkCheck`). */
   enginesNetwork: () => EnginesNetworkView;
   /** What the admin set about the modes (see `ActivityModes`). */
-  modes?: ModeSettings;
+  modes: ModeSettings;
   /** How often the mode checks whether Hyperactive's or Normal's time is up (5 s by default). */
   modeCheckMs?: number;
   pathPollMs?: number;

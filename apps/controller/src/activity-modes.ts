@@ -27,21 +27,9 @@ export interface ModeSettings {
   hyperactiveTimeoutMs: number;
   /** How long a stream runs in full after its last viewer left (`WATCHED_HOLD_MS` by default; tests shorten it). */
   watchedHoldMs?: number;
-  /**
-   * How long Normal lasts with nobody watching any stream before AceSwarm falls asleep
-   * (NORMAL_TIMEOUT); 0 never does. 20 minutes when not given.
-   */
-  normalTimeoutMs?: number;
+  /** How long Normal lasts with nobody watching any stream before AceSwarm falls asleep (NORMAL_TIMEOUT); 0 never does. */
+  normalTimeoutMs: number;
 }
-
-/** NORMAL_TIMEOUT's default: 20 minutes. */
-const DEFAULT_NORMAL_TIMEOUT_MS = 1_200_000;
-
-export const DEFAULT_MODE_SETTINGS: ModeSettings = {
-  hyperactiveAllowed: true,
-  hyperactiveTimeoutMs: 600_000,
-  normalTimeoutMs: DEFAULT_NORMAL_TIMEOUT_MS,
-};
 
 /** Why AceSwarm wakes up (see `ActivityModes.wake`): the page's Wake up, or a player outside the page. */
 export type WakeReason = "asked" | "external-player";
@@ -122,7 +110,7 @@ export class ActivityModes {
     this.idleSince = this.monotonic();
     await this.locked(async () => {
       const { mode, hyperactiveUntil } = this.deps.store.stored();
-      if (mode === "asleep" && this.normalTimeoutMs === 0) {
+      if (mode === "asleep" && this.deps.settings.normalTimeoutMs === 0) {
         await this.change("normal", null, "not-allowed");
       }
       if (mode !== "hyperactive") {
@@ -207,7 +195,7 @@ export class ActivityModes {
   private async expire(): Promise<void> {
     const { mode, hyperactiveUntil } = this.deps.store.stored();
     if (mode === "normal") {
-      const timeoutMs = this.normalTimeoutMs;
+      const timeoutMs = this.deps.settings.normalTimeoutMs;
       if (timeoutMs > 0 && this.idleFor() >= timeoutMs) {
         await this.change("asleep", null, "timeout");
       }
@@ -236,10 +224,6 @@ export class ActivityModes {
       this.idleSince = Math.max(this.idleSince, this.monotonic() - Math.max(0, this.now() - watched));
     }
     return this.monotonic() - this.idleSince;
-  }
-
-  private get normalTimeoutMs(): number {
-    return this.deps.settings.normalTimeoutMs ?? DEFAULT_NORMAL_TIMEOUT_MS;
   }
 
   /** When Hyperactive asked for now ends; null when it doesn't by itself. */

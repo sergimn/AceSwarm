@@ -17,7 +17,7 @@ import { StreamPaths } from "./stream-paths.ts";
 import { StreamRecord } from "./stream-record.ts";
 import { streamView } from "./stream-view.ts";
 import type { StreamConfig } from "./stream-store.ts";
-import { IN_FULL_AFTER_RESTART_MS, type SupervisorDeps } from "./supervisor-deps.ts";
+import type { SupervisorDeps } from "./supervisor-deps.ts";
 
 export type { SupervisorDeps, SupervisorSettings } from "./supervisor-deps.ts";
 
@@ -201,7 +201,7 @@ export class StreamSupervisor {
     const { state, stateSince, message, pipeline, stats, peers, engine } = this;
     const standbys = this.engines.standbys.view();
     const live = { state, stateSince, message, pipeline, stats, peers, recoveries: this.steps.taken, engine, standbys };
-    return streamView(this.stream, this.deps.viewers?.() ?? 0, live);
+    return streamView(this.stream, this.deps.viewers(), live);
   }
 
   /**
@@ -220,12 +220,12 @@ export class StreamSupervisor {
    * reports nobody watching (see `SupervisorDeps.pagePlays`).
    */
   private playsInFull(): boolean {
-    return this.inFull() || this.deps.pagePlays?.() === true;
+    return this.inFull() || this.deps.pagePlays();
   }
 
   /** The stream shares its path's engine with the other streams there: it doesn't run in full. */
   private get sharing(): boolean {
-    return this.deps.shared !== undefined && !this.inFull();
+    return !this.inFull();
   }
 
   /**
@@ -240,7 +240,7 @@ export class StreamSupervisor {
     if (!(await this.engines.ownEngineRuns())) {
       return false;
     }
-    const forMs = this.deps.inFullAfterRestartMs ?? IN_FULL_AFTER_RESTART_MS;
+    const forMs = this.deps.inFullAfterRestartMs;
     this.inFullUntil = this.now() + forMs;
     this.logger.info({ forSeconds: Math.round(forMs / 1000) }, "taking over the stream's own engine after a restart");
     return true;

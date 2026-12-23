@@ -18,7 +18,7 @@ import { EngineGoneError, type EngineHandle, type EngineManager, type OnEngineAd
 import { ControllerMetrics } from "../src/metrics.ts";
 import type { SessionOpens } from "../src/session-opens.ts";
 import type { FailureReport, SharedEngines } from "../src/shared-engines.ts";
-import { DEFAULT_STANDBY_SETTINGS, StreamStandbys, type StandbySettings } from "../src/standby.ts";
+import { StreamStandbys, type StandbySettings } from "../src/standby.ts";
 import {
   defaultStreamName,
   isUnnamed,
@@ -27,19 +27,11 @@ import {
   type StreamStore,
 } from "../src/stream-store.ts";
 import { MoveSlots } from "../src/stream-paths.ts";
-import { StreamSupervisor, type SupervisorSettings } from "../src/supervisor.ts";
-import { IN_FULL_AFTER_RESTART_MS } from "../src/supervisor-deps.ts";
+import { StreamSupervisor } from "../src/supervisor.ts";
+import { STANDBY_SETTINGS, SUPERVISOR_SETTINGS as settings } from "./fixtures.ts";
 
-const settings: SupervisorSettings = {
-  tickMs: 1000,
-  stallAfterMs: 20_000,
-  startupGraceMs: 60_000,
-  recoveryBaseDelayMs: 1000,
-  recoveryMaxDelayMs: 60_000,
-  handoverTimeoutMs: 30_000,
-  pathStrategy: "sticky-best",
-  pathMinDwellMs: 300_000,
-};
+/** How long a stream that took over its own engine after a controller restart runs in full. */
+const IN_FULL_AFTER_RESTART_MS = 150_000;
 
 const direct: PathStatus = {
   id: "direct",
@@ -170,15 +162,15 @@ interface Fakes {
   /** While on, starting an engine fails the way a Docker API error does. */
   failEngineStarts?: { on: boolean };
   /**
-   * While on, the stream runs in full: on an engine of its own, with hot standbys on the other paths
-   * (off by default: it then plays from a shared engine, or without `shared`, from an engine of its
-   * own without standbys).
+   * While on, the stream runs in full: on an engine of its own, with hot standbys on the other paths.
+   * Not given, it plays from a shared engine with `shared`, and otherwise runs in full with none of
+   * its standbys started.
    */
   runsInFull?: { on: boolean };
   /** Whether the page's player asks for the stream's full playlist (see `SupervisorDeps.pagePlays`). */
   pagePlays?: { on: boolean };
   standby?: Partial<StandbySettings>;
-  /** Whether sessions start on each path (`ok` for one it doesn't name); no count of the tries without it. */
+  /** Whether sessions start on each path (`ok` for one it doesn't name). */
   startHealth?: Record<string, StartHealthState>;
   /** Whether the canary checks a path that doesn't start streams (on by default, with `startHealth`). */
   canaryChecks?: { on: boolean };
@@ -232,6 +224,7 @@ function opensWith(health: Readonly<Record<string, StartHealthState>>, assigned:
   return {
     run: async (_open: unknown, attempt: () => Promise<unknown>) => attempt(),
     tookOver: () => undefined,
+    playedFromFile: () => undefined,
     startHealth,
     // As the real one on a path that is not ok: a stream with a kept transport file opens from it first.
     lookupMayFail: (engine: { ip: string }) =>
@@ -586,19 +579,19 @@ function supervisor(paths: PathStatus[], fakes: Fakes = {}) {
     logger: createLogger("test", "silent"),
     settings,
     paths: () => paths,
-    ...(fakes.pathAllowed !== undefined && { pathAllowed: fakes.pathAllowed }),
-    ...(fakes.policyMoves !== undefined && { policyMoves: fakes.policyMoves }),
-    ...(fakes.spareSlots !== undefined && { spareSlots: fakes.spareSlots }),
-    ...(fakes.shared !== undefined && { shared: fakes.shared }),
-    ...(fakes.standbyStarts !== undefined && { standbyStarts: fakes.standbyStarts }),
-    ...(fakes.startHealth !== undefined && {
-      opens: opensWith(fakes.startHealth, assigned),
-      canaryChecks: () => fakes.canaryChecks?.on !== false,
-    }),
-    runsInFull: () => fakes.runsInFull?.on === true,
+    pathAllowed: fakes.pathAllowed ?? (() => true),
+    policyMoves: fakes.policyMoves ?? new MoveSlots(2),
+    spareSlots: fakes.spareSlots ?? new MoveSlots(2),
+    shared: fakes.shared ?? ({ isCurrent: () => false } as unknown as SharedEngines),
+    standbyStarts:
+      fakes.standbyStarts ?? new MoveSlots(fakes.runsInFull === undefined && fakes.shared === undefined ? 0 : 10),
+    opens: opensWith(fakes.startHealth ?? {}, assigned),
+    canaryChecks: () => fakes.startHealth !== undefined && fakes.canaryChecks?.on !== false,
+    inFullAfterRestartMs: IN_FULL_AFTER_RESTART_MS,
+    runsInFull: () => fakes.runsInFull?.on ?? fakes.shared === undefined,
     pagePlays: () => fakes.pagePlays?.on === true,
     favouritePath: () => fakes.favourite?.path ?? null,
-    standby: { ...DEFAULT_STANDBY_SETTINGS, ...fakes.standby },
+    standby: { ...STANDBY_SETTINGS, ...fakes.standby },
     viewers: () => fakes.viewers ?? 0,
     pathLoad: () => new Map(),
     now: () => clock.now,
@@ -1522,8 +1515,8 @@ describe("moving a stream to another path", () => {
     ]);
     expect(instance.path).toBe("direct");
     expect(handovers).toEqual([`${replacement.baseUrl}/play`]);
-    // Both the start and the move told the transcoder that the stream doesn't run in full.
-    expect(fake.toldInFull).toEqual([false, false]);
+    // Both the start and the move told the transcoder that the stream runs in full.
+    expect(fake.toldInFull).toEqual([true, true]);
     // The metrics label it as kept, on the path it is on.
     expect(instance.engines.kept).toEqual({ engine: replacement.name, path: "wg:a" });
 
@@ -3075,19 +3068,34 @@ async function startsFromStandby(fake: { metrics: ControllerMetrics }, all = fal
   return values.filter(({ value }) => all || value > 0).map(({ labels, value }) => ({ ...labels, value }));
 }
 
-/** The engine shared by the streams on `path`. */
-function sharedOn(path: string, id: number): EngineHandle {
-  const ip = `172.31.250.${String(id)}`;
-  const name = `aceswarm-engine-shared-${path}-1`;
-  return {
-    ...engine,
-    containerId: `shared-${path}`,
-    name,
-    streamId: "",
-    ip,
-    baseUrl: `http://${ip}:6878`,
-    sharedPath: path,
-  };
+/** The engine that the streams on the direct path share. */
+const onDirect: EngineHandle = {
+  ...engine,
+  containerId: "shared-direct",
+  name: "aceswarm-engine-shared-direct-1",
+  streamId: "",
+  ip: "172.31.250.20",
+  baseUrl: "http://172.31.250.20:6878",
+  sharedPath: "direct",
+};
+
+/** The direct path's shared engine: each call that takes it (which waits for `ready`) or lets go of it. */
+function sharedOnDirect(ready: Promise<unknown> = Promise.resolve()) {
+  const calls: string[] = [];
+  const shared = {
+    acquire: async (path: string) => {
+      calls.push(`acquire ${path}`);
+      await ready;
+      return onDirect;
+    },
+    release: (handle: EngineHandle) => {
+      calls.push(`release ${handle.sharedPath ?? "?"}`);
+      return Promise.resolve();
+    },
+    isCurrent: () => true,
+    reportFailure: () => false,
+  } as unknown as SharedEngines;
+  return { shared, calls };
 }
 
 describe("hot standby on the other paths", () => {
@@ -3180,7 +3188,7 @@ describe("hot standby on the other paths", () => {
   test("fails over to the hot standby soon after video stops, without starting an engine", async () => {
     const fake = await withStandby();
     fake.sources.delete(play(main));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("wg:a");
     // A failover, not a start.
@@ -3215,7 +3223,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby();
     // The broadcast pauses, then moves its video: the transcoder starts ffmpeg again on the same session.
     fake.sources.delete(play(main));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     fake.real.layoutChangedAt = new Date(fake.clock.now - 1000).toISOString();
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
@@ -3233,11 +3241,11 @@ describe("hot standby on the other paths", () => {
   test("fails over when no video comes of a layout change", async () => {
     const fake = await withStandby();
     fake.sources.delete(play(main));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     fake.real.layoutChangedAt = new Date(fake.clock.now - 1000).toISOString();
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("wg:a");
     expect(fake.handovers).toEqual([play(standbyEngine)]);
@@ -3248,7 +3256,7 @@ describe("hot standby on the other paths", () => {
     // No frame for longer than a failover takes, but the broadcast changed its layout five seconds
     // ago. The standby got data since, so it would do for a failover: it is only too soon for one.
     fake.sources.delete(play(main));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     fake.real.layoutChangedAt = new Date(fake.clock.now - 5000).toISOString();
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
@@ -3271,7 +3279,7 @@ describe("hot standby on the other paths", () => {
     // stream's last frame: but not newer than the change, so it stopped with the stream.
     standbyData.clear();
     fake.real.layoutChangedAt = new Date(lastFrameAt + 6000).toISOString();
-    fake.clock.now = lastFrameAt + 6000 + DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 500;
+    fake.clock.now = lastFrameAt + 6000 + STANDBY_SETTINGS.failoverAfterMs + 500;
     await fake.instance.tick();
     expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "hot" }]);
     expect(fake.instance.path).toBe("direct");
@@ -3282,7 +3290,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby();
     expect(fake.saved()).toMatchObject({ ownEngine: main.name, session: { playbackUrl: play(main) } });
     fake.sources.delete(play(main));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.saved()).toMatchObject({
       ownEngine: standbyEngine.name,
@@ -3369,16 +3377,17 @@ describe("hot standby on the other paths", () => {
       expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "hot" }]);
     });
 
-    test("removes its standbys when hot standby is turned off", async () => {
+    test("removes its standbys once it shares its path's engine", async () => {
       const runsInFull = { on: true };
-      const fake = await stuck({ runsInFull });
+      const { shared } = sharedOnDirect();
+      const fake = await stuck({ runsInFull, shared });
       expect(fake.instance.view().standbys).toHaveLength(1);
       runsInFull.on = false;
       fake.clock.now += 6000;
       await fake.instance.tick();
       await settle();
       expect(fake.instance.view().standbys).toEqual([]);
-      expect(fake.removed).toEqual([standbyEngine.containerId]);
+      expect(fake.removed).toEqual(expect.arrayContaining([main.containerId, standbyEngine.containerId]));
     });
 
     test("removes its standbys once it has not played for a while", async () => {
@@ -3475,7 +3484,7 @@ describe("hot standby on the other paths", () => {
       expect(await sessionBytes(fake)).toEqual({ down: 1_000_000, up: 0 });
 
       sources.delete(play(standbyEngine));
-      fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+      fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
       await fake.instance.tick();
       expect(fake.instance.path).toBe("direct");
       await fake.instance.tick();
@@ -3758,7 +3767,7 @@ describe("hot standby on the other paths", () => {
         );
         // The lower path delivers first, but the stream would stay there: it waits for the better
         // path, or until the lower one has delivered steadily for a while.
-        await observeFor(fake, DEFAULT_STANDBY_SETTINGS.favouriteAfterMs / 1000 - 5);
+        await observeFor(fake, STANDBY_SETTINGS.favouriteAfterMs / 1000 - 5);
         expect(fake.instance.path).toBe("direct");
         expect(fake.handovers).toEqual([]);
         expect(fake.instance.view()).toMatchObject({ state: "starting", message: "opening stream" });
@@ -4055,7 +4064,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby({ standbyData, standby: { policy } });
     fake.sources.delete(play(main));
     fake.sources.delete(play(standbyEngine));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
     expect(fake.instance.view()).toMatchObject({ state: "stalled", engine: { name: main.name } });
@@ -4082,7 +4091,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby({ standbyData, standby: { policy }, hold });
     fake.sources.delete(play(main));
     fake.sources.delete(play(standbyEngine));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     // The check sees the stall, and then the engine answers again while the failover waits.
     const gate = latch();
     hold.stats = new Map([[`${main.baseUrl}/stat`, gate.promise]]);
@@ -4117,7 +4126,7 @@ describe("hot standby on the other paths", () => {
     await settle();
     expect(fake.instance.view().standbys).toMatchObject([{ path: "direct", engine: { name: main.name } }]);
     expect(fake.removed).toEqual([]);
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.downGraceMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.downGraceMs + 1000;
     await fake.instance.tick();
     await settle();
     expect(fake.removed).toEqual([main.containerId]);
@@ -4170,7 +4179,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby({ standbyData, arrives, standby: { policy } });
     fake.sources.delete(play(main));
     fake.sources.delete(play(standbyEngine));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
     // The transcoder kept reading the standby, and its video comes now.
@@ -4193,7 +4202,7 @@ describe("hot standby on the other paths", () => {
     const fake = await withStandby({ standbyData, standby: { policy, warmupMs: 0 } });
     fake.sources.delete(play(main));
     fake.sources.delete(play(standbyEngine));
-    fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+    fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
     await fake.instance.tick();
     expect(fake.instance.path).toBe("direct");
     // The transcoder took over the standby's session from its reader, so no data comes from it
@@ -4310,11 +4319,13 @@ describe("hot standby on the other paths", () => {
   });
 
   test("gives a short phrase when a standby can't start, not the error with its address", async () => {
-    const runsInFull = { on: false };
+    // Other streams' standbys start first.
+    const standbyStarts = new MoveSlots(1);
+    standbyStarts.tryTake();
     const failEngineStarts = { on: false };
-    const fake = await withStandby({ runsInFull, failEngineStarts, standbyData: new Set() });
+    const fake = await withStandby({ standbyStarts, failEngineStarts, standbyData: new Set() });
     failEngineStarts.on = true;
-    runsInFull.on = true;
+    standbyStarts.release();
     await fake.instance.tick();
     await settle();
     expect(fake.instance.view().standbys).toMatchObject([
@@ -4446,7 +4457,7 @@ describe("hot standby on the other paths", () => {
   });
 
   describe("with a favourite path", () => {
-    const { favouriteAfterMs } = DEFAULT_STANDBY_SETTINGS;
+    const { favouriteAfterMs } = STANDBY_SETTINGS;
 
     test("starts a stream on the favourite path", async () => {
       const fake = supervisor([direct, vpn], { favourite: { path: "wg:a" } });
@@ -4508,7 +4519,7 @@ describe("hot standby on the other paths", () => {
       // No data for longer than a standby stays hot without. It was hot for 20 s meanwhile, but
       // with no data lately the stream does not move to it.
       standbyData.clear();
-      await checkFor(fake, DEFAULT_STANDBY_SETTINGS.hotWithinMs / 1000 + 1);
+      await checkFor(fake, STANDBY_SETTINGS.hotWithinMs / 1000 + 1);
       expect(fake.instance.path).toBe("direct");
       expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "warming" }]);
       standbyData.add(play(standbyEngine));
@@ -4538,7 +4549,7 @@ describe("hot standby on the other paths", () => {
       await checkFor(fake, 12);
       // Its video stops while the standby goes on. Until a failover is due it still counts as playing.
       fake.sources.delete(play(main));
-      await checkFor(fake, DEFAULT_STANDBY_SETTINGS.failoverAfterMs / 1000 - 1);
+      await checkFor(fake, STANDBY_SETTINGS.failoverAfterMs / 1000 - 1);
       expect(fake.instance.path).toBe("direct");
       // The standby is hot for 20 s on this check, and no video came for 8 s: that is a failover.
       await checkFor(fake, 1);
@@ -4582,7 +4593,7 @@ describe("hot standby on the other paths", () => {
       favourite.path = "wg:a";
       // No check runs while the step waits: only the timer asks the transcoder about the standbys.
       standbyData.clear();
-      fake.clock.now += DEFAULT_STANDBY_SETTINGS.hotWithinMs + 1000;
+      fake.clock.now += STANDBY_SETTINGS.hotWithinMs + 1000;
       await fake.instance.observe();
       expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "warming" }]);
       standbyData.add(play(standbyEngine));
@@ -4645,8 +4656,8 @@ describe("hot standby on the other paths", () => {
       expect(fake.instance.view().standbys).toMatchObject([{ path: "wg:a", state: "failed", engine: null }]);
     });
 
-    test("stays where it is while hot standby is off", async () => {
-      const fake = await awayFrom("wg:a", { runsInFull: { on: false } });
+    test("stays where it is while no standby can start there", async () => {
+      const fake = await awayFrom("wg:a", { standbyStarts: new MoveSlots(0) });
       await checkFor(fake, 60);
       expect(fake.instance.path).toBe("direct");
       expect(fake.instance.view().standbys).toEqual([]);
@@ -4804,7 +4815,7 @@ describe("hot standby on the other paths", () => {
         { path: "wg:b", state: "hot", engine: { name: own(3).name } },
       ]);
       sources.delete(play(main));
-      fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+      fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
       await fake.instance.tick();
       expect(fake.instance.path).toBe("wg:b");
       expect(fake.instance.view().recoveries).toBe(1);
@@ -4812,29 +4823,8 @@ describe("hot standby on the other paths", () => {
   });
 
   describe("of a stream that comes from or goes to a shared engine", () => {
-    const onDirect = sharedOn("direct", 20);
-
-    /** The direct path's shared engine: each call that takes it (which waits for `ready`) or lets go of it. */
-    function sharedEngines(ready: Promise<unknown> = Promise.resolve()) {
-      const calls: string[] = [];
-      const shared = {
-        acquire: async (path: string) => {
-          calls.push(`acquire ${path}`);
-          await ready;
-          return onDirect;
-        },
-        release: (handle: EngineHandle) => {
-          calls.push(`release ${handle.sharedPath ?? "?"}`);
-          return Promise.resolve();
-        },
-        isCurrent: () => true,
-        reportFailure: () => false,
-      } as unknown as SharedEngines;
-      return { shared, calls };
-    }
-
     test("a stream that took over its own engine after a controller restart keeps standbys until it moves to the shared engine", async () => {
-      const pool = sharedEngines();
+      const pool = sharedOnDirect();
       const sources = new Set([play(main), play(standbyEngine), play(onDirect)]);
       const fake = supervisor([direct, vpn], {
         found: [main],
@@ -4868,7 +4858,7 @@ describe("hot standby on the other paths", () => {
     test("starts from a standby if someone watches it while its shared engine starts, and leaves that engine at once", async () => {
       const engineReady = latch();
       const sessionOpen = latch();
-      const pool = sharedEngines(engineReady.promise);
+      const pool = sharedOnDirect(engineReady.promise);
       const sources = new Set([onDirect, standbyEngine, own(3)].map((handle) => play(handle)));
       const runsInFull = { on: false };
       const fake = supervisor([direct, vpn], {
@@ -4916,7 +4906,7 @@ describe("hot standby on the other paths", () => {
     });
 
     test("starts on the shared engine once the standbys that raced its start are gone", async () => {
-      const pool = sharedEngines();
+      const pool = sharedOnDirect();
       const sessionOpen = latch();
       const runsInFull = { on: true };
       const fake = supervisor([direct, vpn], {
@@ -4945,7 +4935,7 @@ describe("hot standby on the other paths", () => {
     });
 
     test("fails over from the shared engine to a standby of its own", async () => {
-      const pool = sharedEngines();
+      const pool = sharedOnDirect();
       const sources = new Set([play(onDirect), play(standbyEngine)]);
       const runsInFull = { on: false };
       const fake = supervisor([direct, vpn], {
@@ -4971,7 +4961,7 @@ describe("hot standby on the other paths", () => {
       });
 
       sources.delete(play(onDirect));
-      fake.clock.now += DEFAULT_STANDBY_SETTINGS.failoverAfterMs + 1000;
+      fake.clock.now += STANDBY_SETTINGS.failoverAfterMs + 1000;
       await fake.instance.tick();
       expect(fake.instance.view()).toMatchObject({
         path: "wg:a",
@@ -5371,7 +5361,7 @@ describe("a path that can't start streams", () => {
 describe("telling the transcoder whether the stream runs in full", () => {
   test("starts the pipeline with it, and tells the transcoder whenever it changes", async () => {
     const runsInFull = { on: false };
-    const fake = supervisor([direct], { runsInFull });
+    const fake = supervisor([direct], { runsInFull, shared: sharedOnDirect().shared });
     await fake.instance.tick();
     expect(fake.toldInFull).toEqual([false]);
     // The transcoder says what it was told: nothing more to tell.

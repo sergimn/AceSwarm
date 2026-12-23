@@ -291,6 +291,24 @@ describe("standby readers of a stream", () => {
     }
   });
 
+  test("a start on a standby's source that ends before anything came stops the standby's reader", async () => {
+    const engines = fakeEngines();
+    await manager.start("s1", { source: "http://e1/play", inFull: true }, false);
+    manager.setStandbys("s1", [{ source: "http://e2/play" }]);
+    await vi.waitFor(() => {
+      expect(engines.aborted()).toEqual([false]);
+    });
+    // The stream's own ffmpeg ended, so the failover has no picture to keep: it starts on the standby at once.
+    children[0]?.emit("exit", 183, null);
+    await manager.start("s1", { source: "http://e2/play", inFull: true }, true);
+    await manager.get("s1")?.sync();
+    expect(manager.get("s1")?.status()).toMatchObject({ source: "http://e2/play", pendingSource: null });
+    expect(engines.aborted()).toEqual([false]);
+    children[1]?.emit("exit", 183, null);
+    await manager.get("s1")?.sync();
+    expect(engines.aborted()).toEqual([true]);
+  });
+
   test("a pipeline that can't start on a standby's source stops its reader, and the next list has it read again", async () => {
     const engines = fakeEngines();
     // Its output directory can't be made: a file is in the way.

@@ -108,7 +108,7 @@ export class RecoveryLadder {
    */
   async restartByHand(engine: EngineHandle): Promise<void> {
     if (engine.sharedPath !== null) {
-      this.deps.shared?.restart(engine);
+      this.deps.shared.restart(engine);
     }
     // Someone stepped in: it acts now, and the ladder's waits start over from this step.
     this.recovery = { failures: 0, lastActionAt: undefined };
@@ -183,7 +183,7 @@ export class RecoveryLadder {
       this.engine !== undefined &&
       !this.paths.isDown(path) &&
       !this.paths.avoided(path) &&
-      this.engines.reportFailure(this.engine, { watched: (this.deps.viewers?.() ?? 0) > 0, ...report })
+      this.engines.reportFailure(this.engine, { watched: this.deps.viewers() > 0, ...report })
     );
   }
 

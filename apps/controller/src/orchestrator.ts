@@ -12,7 +12,7 @@ import type {
 import { describeError } from "@aceswarm/shared/http";
 import type { Logger } from "@aceswarm/shared/logger";
 import { isPathAllowed, type NetworkPolicy } from "@aceswarm/shared/network-policy";
-import { ActivityModes, DEFAULT_MODE_SETTINGS } from "./activity-modes.ts";
+import { ActivityModes } from "./activity-modes.ts";
 import type { KeptEngine } from "./engine-places.ts";
 import { InfohashLookup } from "./infohash-lookup.ts";
 import type { OrchestratorDeps } from "./orchestrator-deps.ts";
@@ -20,7 +20,6 @@ import { PathCanary, playingStreams } from "./path-canary.ts";
 import { Teardowns } from "./teardowns.ts";
 import { NetworkChanges } from "./network-changes.ts";
 import { SessionOpens } from "./session-opens.ts";
-import { DEFAULT_STANDBY_SETTINGS, type StandbySettings } from "./standby.ts";
 import type { NewStream, PendingStream, StreamConfig, StreamPatch } from "./stream-store.ts";
 import { MoveSlots } from "./stream-paths.ts";
 import { pendingStreamView, streamView } from "./stream-view.ts";
@@ -69,7 +68,6 @@ export class Orchestrator {
    * engine (or a session on a path's shared engine), and starting them all at once would load the host.
    */
   private readonly standbyStarts: MoveSlots;
-  private readonly standby: StandbySettings;
   /** Every try to open a session, added up into whether sessions start on each network path. */
   private readonly opens: SessionOpens;
   /** Checks a path that may not start streams with an engine of its own; undefined while it is off. */
@@ -82,9 +80,8 @@ export class Orchestrator {
 
   constructor(deps: OrchestratorDeps) {
     this.deps = deps;
-    this.spareSlots = new MoveSlots(deps.maxKeptEngines ?? 2);
-    this.standbyStarts = new MoveSlots(deps.standbyStartsMax ?? 10);
-    this.standby = deps.standby ?? DEFAULT_STANDBY_SETTINGS;
+    this.spareSlots = new MoveSlots(deps.maxKeptEngines);
+    this.standbyStarts = new MoveSlots(deps.standbyStartsMax);
     this.logger = deps.logger.child({ component: "orchestrator" });
     this.teardowns = new Teardowns(this.logger);
     this.modes = new ActivityModes({
@@ -93,7 +90,7 @@ export class Orchestrator {
       changed: () => {
         this.applyMode();
       },
-      settings: deps.modes ?? DEFAULT_MODE_SETTINGS,
+      settings: deps.modes,
       metrics: deps.metrics.modes,
       logger: deps.logger,
     });
@@ -128,7 +125,7 @@ export class Orchestrator {
     });
     const canary = deps.canary;
     this.canary =
-      canary === undefined || canary.delayMs === 0
+      canary.delayMs === 0
         ? undefined
         : new PathCanary({
             ...canary,
@@ -247,14 +244,14 @@ export class Orchestrator {
       wireguardOnly: this.deps.policy.get().wireguardOnly,
       mode: this.modes.view(),
       hotStandby: {
-        maxPaths: this.standby.maxPaths,
-        failoverSeconds: Math.round(this.standby.failoverAfterMs / 1000),
+        maxPaths: this.deps.standby.maxPaths,
+        failoverSeconds: Math.round(this.deps.standby.failoverAfterMs / 1000),
       },
       favouritePath: {
         path: this.deps.settingsStore.get().favouritePath,
-        stableSeconds: Math.round(this.standby.favouriteAfterMs / 1000),
+        stableSeconds: Math.round(this.deps.standby.favouriteAfterMs / 1000),
       },
-      tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly === true },
+      tilePreviews: { thumbnailsOnly: this.deps.thumbnailsOnly },
       viewerPingSeconds: Math.round(this.deps.viewers.pingMs / 1000),
       enginesNetwork: this.deps.enginesNetwork(),
     };
@@ -634,7 +631,7 @@ export class Orchestrator {
       pathAllowed: (path) => this.pathAllowed(path),
       policyMoves: this.policyMoves,
       spareSlots: this.spareSlots,
-      standby: this.standby,
+      standby: this.deps.standby,
       standbyStarts: this.standbyStarts,
       pathLoad: () => this.pathLoad(),
       opens: this.opens,

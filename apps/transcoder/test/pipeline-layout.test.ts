@@ -78,7 +78,7 @@ describe("Pipeline following what its source carries", () => {
   const children: FakeChild[] = [];
   /** Why each ffmpeg run started, in the same order. */
   const reasons: string[] = [];
-  const handovers: string[] = [];
+  const failedHandovers: string[] = [];
   /** Every layout change the pipeline told of, as its kind and its run (see `PipelineEvents.layoutChanged`). */
   const changes: string[] = [];
   /** How long players waited at each change, in ms, as the pipeline told (see `PipelineEvents.layoutGap`). */
@@ -94,7 +94,7 @@ describe("Pipeline following what its source carries", () => {
     runs.length = 0;
     children.length = 0;
     reasons.length = 0;
-    handovers.length = 0;
+    failedHandovers.length = 0;
     changes.length = 0;
     gaps.length = 0;
     clock.now = 1_000_000;
@@ -137,8 +137,8 @@ describe("Pipeline following what its source carries", () => {
       generationStarted: (_id: string, reason: string) => {
         reasons.push(reason);
       },
-      handover: (_id: string, result: string) => {
-        handovers.push(result);
+      gaveUp: (_id: string, source: string) => {
+        failedHandovers.push(source);
       },
       layoutChanged: (_id: string, kind: string, run: string) => {
         changes.push(`${kind} ${run}`);
@@ -922,7 +922,7 @@ describe("Pipeline following what its source carries", () => {
 
       await wrote(3, 1);
       expect(await playlist(instance)).toEqual(["g1:0", "g1:1", "g1:2", "g3:0"]);
-      expect(handovers).toEqual(["promoted"]);
+      expect(failedHandovers).toEqual([]);
       expect(instance.status()).toMatchObject({ source: "http://e2/play", pendingSource: null, mode: "transcode" });
       expect(opened[0]?.stopped).toBe(true);
     });
@@ -947,7 +947,7 @@ describe("Pipeline following what its source carries", () => {
       const shown = clock.now;
       await wrote(2, 2);
       await instance.sync();
-      expect(handovers).toEqual(["promoted"]);
+      expect(failedHandovers).toEqual([]);
       expect(await playlist(instance)).toEqual(["g1:0", "g1:1", "g1:2", "g3:0", "g2:0", "g2:1"]);
       // Players get a source that never changed its layout: the other one's change is not about it.
       expect(instance.status()).toMatchObject({
@@ -970,10 +970,10 @@ describe("Pipeline following what its source carries", () => {
       opened[1]?.layout(layoutOf(211));
       clock.now += 19_000;
       await instance.sync();
-      expect(handovers).toEqual([]);
+      expect(failedHandovers).toEqual([]);
       clock.now += 2000;
       await instance.sync();
-      expect(handovers).toEqual(["failed"]);
+      expect(failedHandovers).toEqual(["http://e2/play"]);
       expect(instance.status()).toMatchObject({ source: "http://e1/play", pendingSource: null });
       expect(opened[1]?.stopped).toBe(true);
     });

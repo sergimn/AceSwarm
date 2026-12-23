@@ -248,7 +248,6 @@ export class StandbyEngine {
       await this.forgetEngine(this.deps.engines.ownName(this.deps.streamId, generation), "it did not start");
       throw error;
     }
-    this.deps.metrics.engineStarts.inc({ stream: this.deps.streamId });
     if (this.ip !== this.engine.ip) {
       await this.route(this.engine.ip);
     }

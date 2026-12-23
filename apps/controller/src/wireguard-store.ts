@@ -1,8 +1,8 @@
-import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { WireguardProfileView } from "@aceswarm/shared/api-types";
 import { isValidProfileName, parseWireguardConfig, summarizeWireguard } from "@aceswarm/shared/wireguard";
-import { Mutex } from "./json-file.ts";
+import { Mutex, writeTextFile } from "./json-file.ts";
 
 export class InvalidProfileError extends Error {
   readonly problems: string[];
@@ -54,11 +54,7 @@ export class WireguardStore {
       throw new InvalidProfileError(parsed.errors);
     }
     return this.mutex.run(async () => {
-      const path = join(this.directory, `${name}.conf`);
-      const temporary = `${path}.tmp`;
-      await writeFile(temporary, text.endsWith("\n") ? text : `${text}\n`, { mode: 0o600 });
-      await chmod(temporary, 0o600);
-      await rename(temporary, path);
+      await writeTextFile(join(this.directory, `${name}.conf`), text.endsWith("\n") ? text : `${text}\n`);
       return {
         name,
         ...summarizeWireguard(parsed.config),

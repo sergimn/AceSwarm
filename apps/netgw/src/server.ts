@@ -18,16 +18,16 @@ export function registerMetrics(service: Service, gateway: Gateway): void {
   // The client calls collect() on every scrape; one gauge refreshes all of them. It is registered
   // before the gauges it fills, because a scrape reads each metric in turn: the ones before it
   // would show the previous scrape's values.
-  const total: Gauge = new Gauge({
-    name: "aceswarm_paths",
-    help: "Number of network paths (direct plus tunnels)",
+  const up = new Gauge<"path">({
+    name: "aceswarm_path_up",
+    help: "1 when the path passes its probes",
+    labelNames: ["path"],
     registers,
     collect: () => {
-      for (const gauge of [up, rtt, loss, score, handshake, engines, peers]) {
+      for (const gauge of [up, rtt, loss, score, engines]) {
         gauge.reset();
       }
-      const paths = gateway.paths();
-      for (const path of paths) {
+      for (const path of gateway.paths()) {
         const labels = { path: path.id };
         up.set(labels, path.up ? 1 : 0);
         score.set(labels, path.score);
@@ -37,29 +37,9 @@ export function registerMetrics(service: Service, gateway: Gateway): void {
         if (path.loss !== null) {
           loss.set(labels, path.loss);
         }
-        if (path.handshakeAgeSeconds !== null) {
-          handshake.set(labels, path.handshakeAgeSeconds);
-        }
         engines.set(labels, gateway.router.list().filter((assignment) => assignment.path === path.id).length);
       }
-      for (const stats of gateway.peers.all()) {
-        peers.set({ engine_ip: stats.ip, kind: "connected" }, stats.connected);
-        if (stats.active !== null) {
-          peers.set({ engine_ip: stats.ip, kind: "active" }, stats.active);
-        }
-        if (stats.uploading !== null) {
-          peers.set({ engine_ip: stats.ip, kind: "uploading" }, stats.uploading);
-        }
-      }
-      total.set(paths.length);
     },
-  });
-
-  const up = new Gauge({
-    name: "aceswarm_path_up",
-    help: "1 when the path passes its probes",
-    labelNames: ["path"],
-    registers,
   });
   const rtt = new Gauge({
     name: "aceswarm_path_rtt_seconds",
@@ -79,31 +59,11 @@ export function registerMetrics(service: Service, gateway: Gateway): void {
     labelNames: ["path"],
     registers,
   });
-  const handshake = new Gauge({
-    name: "aceswarm_path_handshake_age_seconds",
-    help: "Seconds since the last WireGuard handshake",
-    labelNames: ["path"],
-    registers,
-  });
   const engines = new Gauge({
     name: "aceswarm_path_engines",
     help: "Engines routed through each path",
     labelNames: ["path"],
     registers,
-  });
-  const peers = new Gauge({
-    name: "aceswarm_engine_peers",
-    help: "Peers seen in the gateway's connection table per engine (connected: answered, active: sent the engine a block of stream data, uploading: got a block of stream data from it)",
-    labelNames: ["engine_ip", "kind"],
-    registers,
-  });
-  const wireguardOnly: Gauge = new Gauge({
-    name: "aceswarm_gateway_wireguard_only",
-    help: "1 while the gateway keeps engines off the direct path (WireGuard only)",
-    registers,
-    collect: () => {
-      wireguardOnly.set(gateway.policy().wireguardOnly ? 1 : 0);
-    },
   });
 }
 
@@ -113,7 +73,6 @@ export function registerRoutes(service: Service, gateway: Gateway): void {
   app.get("/paths", () => gateway.paths());
   app.get("/policy", () => gateway.policy());
   app.get("/assignments", () => gateway.router.list());
-  app.get("/peers", () => gateway.peers.all());
   // What every engine exchanged with each of its peers, for the controller's metrics.
   app.get("/peer-traffic", () => gateway.peers.traffic());
 

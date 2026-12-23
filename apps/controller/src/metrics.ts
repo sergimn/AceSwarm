@@ -149,7 +149,6 @@ export class ControllerMetrics {
   readonly startsFromStandby: Counter<"stream" | "path" | "choice">;
   /** Tries to move to a shared engine that opened no second session of the stream's content there (see `staysOn`). */
   readonly secondSessionsAvoided: Counter<"stream">;
-  readonly engineStarts: Counter<"stream">;
   readonly engineOomKills: Counter<"stream">;
   readonly sharedEngineRestarts: Counter<"path" | "reason">;
   /** How long each run of an engine lasted, by kind of engine and why it ended (see `EngineRuns`). */
@@ -203,12 +202,6 @@ export class ControllerMetrics {
         "Tries of a stream to move to a path's shared engine that opened no second session of its content there, " +
         "because the engine was the one the stream plays from. A move that fails and is tried again counts again. " +
         "A stop of one session of a content ends every session of it on that engine",
-      labelNames: ["stream"],
-      registers,
-    });
-    this.engineStarts = new Counter({
-      name: "aceswarm_engine_starts_total",
-      help: "Engine containers created per stream",
       labelNames: ["stream"],
       registers,
     });
@@ -280,7 +273,7 @@ export class ControllerMetrics {
       registers,
       collect: () => {
         const current = snapshot();
-        const liveEdge = [liveEdgeAge, liveEdgeStill, liveEdgeBehind, sourceQuiet];
+        const liveEdge = [liveEdgeAge, liveEdgeBehind, sourceQuiet];
         const gauges = [info, state, up, frameAge, ...liveEdge, peers, countries, speed, engineStatus, path];
         const ofEngines = Object.values(engineFigures);
         const others = [...ofEngines, viewers, watching, sharedStreams, kept];
@@ -304,7 +297,7 @@ export class ControllerMetrics {
             up.set(labels, stream.state === "playing" ? 1 : 0);
           }
           setFrameAge(frameAge, stream, now, sources.runningSince?.(stream.id));
-          const edgeGauges = { age: liveEdgeAge, unchanged: liveEdgeStill, behind: liveEdgeBehind, quiet: sourceQuiet };
+          const edgeGauges = { age: liveEdgeAge, behind: liveEdgeBehind, quiet: sourceQuiet };
           setLiveEdgeGauges(edgeGauges, stream, now);
           if (stream.peers.connected !== null) {
             peers.set({ ...labels, kind: "connected" }, stream.peers.connected);
@@ -392,16 +385,6 @@ export class ControllerMetrics {
     const liveEdgeAge = new Gauge({
       name: "aceswarm_stream_live_edge_age_seconds",
       help: "Age of the newest data of the broadcast the stream's engine knows of (livepos.last), by the broadcaster's clock, which can be off",
-      labelNames: ["stream"],
-      registers,
-    });
-    const liveEdgeStill = new Gauge({
-      name: "aceswarm_stream_live_edge_unchanged_seconds",
-      help:
-        "Seconds since the live edge of the stream's current engine session last moved or was first seen, by our clock. " +
-        "It is the session's: it starts over when a retry opens a session on another window, though the broadcast " +
-        "sends nothing new. Past STALE_SOURCE_SECONDS that session is stale. " +
-        "For how long the broadcast is quiet, see aceswarm_stream_source_quiet_seconds",
       labelNames: ["stream"],
       registers,
     });
