@@ -11,7 +11,18 @@
     "enabled": true,
     "schedule": ["before 6am on the first day of the month"]
   },
+  "npm": {
+    "description": "Lock file maintenance has no release date either. With this, renovate/stability-days passes because npm is held to the 30 days (--before), and a lock file that npm cannot build that way is an error instead of being built without it.",
+    "minimumReleaseAgePackageManagerSync": true
+  },
   "packageRules": [
+    {
+      "description": "Renovate holds a Docker Hub digest back until its tag was pushed 30 days ago, but its pull request has no date to check again, so renovate/stability-days would stay pending for ever. Let it pass. Only for Docker Hub: GHCR and other registries give no date at all, so their digests stay held.",
+      "matchDatasources": ["docker"],
+      "matchPackageNames": ["docker.io/**", "docker/**"],
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "minimumReleaseAgeBehaviour": "timestamp-optional"
+    },
     {
       "description": "typescript-eslint supports TypeScript < 6.1; lift this once it supports newer versions.",
       "matchPackageNames": ["typescript"],
