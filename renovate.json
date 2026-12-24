@@ -17,9 +17,10 @@
   },
   "packageRules": [
     {
-      "description": "Renovate holds a Docker Hub digest back until its tag was pushed 30 days ago, but its pull request has no date to check again, so renovate/stability-days would stay pending for ever. Let it pass. Only for Docker Hub: GHCR and other registries give no date at all, so their digests stay held.",
+      "description": "Renovate holds a new digest of a Docker Hub version tag back until that tag was pushed 30 days ago, but the pull request has no date to check again, so renovate/stability-days would stay pending for ever. Let it pass. Only for version tags: Renovate ages no digest of a tag such as latest, and GHCR and other registries give no date at all, so those stay held.",
       "matchDatasources": ["docker"],
       "matchPackageNames": ["docker.io/**", "docker/**"],
+      "matchCurrentValue": "/^v?\\d+(\\.\\d+)*(-.*)?$/",
       "matchUpdateTypes": ["digest", "pinDigest"],
       "minimumReleaseAgeBehaviour": "timestamp-optional"
     },
