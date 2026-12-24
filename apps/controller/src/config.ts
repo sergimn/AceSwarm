@@ -128,7 +128,7 @@ const schema = z
       .string()
       .default("")
       .refine((dir) => dir === "" || isHostFolder(dir), {
-        message:
+        error:
           "ENGINE_CACHE_DIR has to be the full path of a folder on the host, such as /mnt/ssd/aceswarm-cache " +
           '(it starts with "/", is not "/" itself, and has no "." or ".." parts)',
       }),
