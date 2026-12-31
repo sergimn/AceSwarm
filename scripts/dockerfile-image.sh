@@ -8,9 +8,9 @@
 set -euo pipefail
 
 dockerfile="$1" stage="$2"
-image="$(awk -v stage="$stage" '$1 == "FROM" && $3 == "AS" && $4 == stage { print $2 }' "$dockerfile")"
+image="$(awk -v stage="$stage" '$1 == "FROM" && $2 ~ /@sha256:/ && $3 == "AS" && $4 == stage { print $2 }' "$dockerfile")"
 if [[ -z "$image" ]]; then
-  echo "$dockerfile has no line \"FROM <image> AS $stage\"" >&2
+  echo "$dockerfile has no line \"FROM <image>@sha256:... AS $stage\"" >&2
   exit 1
 fi
 echo "$image"

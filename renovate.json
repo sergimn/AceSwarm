@@ -17,10 +17,10 @@
   },
   "customDatasources": {
     "nodejs-npm": {
-      "description": "The npm that each Node.js LTS release ships, from Node.js 26 on, dated by the first release that shipped it.",
+      "description": "The npm that each LTS release of Node.js 26 ships, dated by the first release that shipped it. Only the major that .node-version is on, because another one can ship a newer npm. In the pull request that moves to a new Node.js major, change the major here and set packageManager by hand.",
       "defaultRegistryUrlTemplate": "https://nodejs.org/dist/index.json",
       "transformTemplates": [
-        "{\"releases\": $each($[lts and $contains(version, /^v(2[6-9]|[3-9][0-9])[.]/)]{npm: $sort(date)[0]}, function($date, $npm) { {\"version\": $npm, \"releaseTimestamp\": $date} })}"
+        "{\"releases\": $each($[lts and $contains(version, /^v26[.]/)]{npm: $sort(date)[0]}, function($date, $npm) { {\"version\": $npm, \"releaseTimestamp\": $date} })}"
       ]
     }
   },
@@ -44,10 +44,11 @@
       "groupName": "Node.js"
     },
     {
-      "description": "packageManager names the npm that the pinned Node.js ships, which is the npm CI and the images run. Its versions come from Node.js's own list of releases, not from the npm registry, so it changes with Node.js, in the same pull request, and never on its own. CI fails if the two differ.",
+      "description": "packageManager names the npm that the pinned Node.js ships, which is the npm CI and the images run. Its versions come from Node.js's own list of releases, not from the npm registry, so it changes with Node.js, in the same pull request, also when Node.js brings a new npm major (separateMajorMinor). CI fails if the two differ.",
       "matchDepTypes": ["packageManager"],
       "matchPackageNames": ["npm"],
       "overrideDatasource": "custom.nodejs-npm",
+      "separateMajorMinor": false,
       "groupName": "Node.js"
     },
     {

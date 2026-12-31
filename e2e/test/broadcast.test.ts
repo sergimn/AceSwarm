@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -21,7 +21,10 @@ describe("broadcast.sh", () => {
     directory = mkdtempSync(join(tmpdir(), "aceswarm-broadcast-"));
     // Writes down what it is asked to do, one line for each call.
     writeFileSync(join(directory, "docker"), `#!/bin/sh\necho "$*" >>"${join(directory, "docker.log")}"\n`);
+    // Runs the tracker, which these tests don't need.
+    writeFileSync(join(directory, "node"), "#!/bin/sh\n");
     chmodSync(join(directory, "docker"), 0o755);
+    chmodSync(join(directory, "node"), 0o755);
   });
 
   afterEach(() => {
@@ -44,26 +47,10 @@ describe("broadcast.sh", () => {
     expect(dockerCalls(["input", "1"])).toContain(` ${imageOf("Dockerfile", "ffmpeg")} -hide_banner `);
   });
 
-  it("reads a broadcast's content ID with the x86_64 engine image of the engine's Dockerfile", () => {
-    // One broadcast that is live already, as far as the script can tell: its files and its engine's log.
-    writeFileSync(join(directory, "count"), "1\n");
-    mkdirSync(join(directory, "1/publish"), { recursive: true });
-    mkdirSync(join(directory, "1/cache"));
-    writeFileSync(join(directory, "1/publish/bc1.acelive"), "transport file");
-    writeFileSync(join(directory, `1/cache/live.${"a".repeat(40)}.0`), "");
-    writeFileSync(
-      join(directory, "docker"),
-      `#!/bin/sh
-echo "$*" >>"${join(directory, "docker.log")}"
-case "$1" in
-  logs) echo "stream status changed: -1->1" ;;
-  run) echo '{"content_id": "${"b".repeat(40)}"}' ;;
-esac
-`,
-    );
-    expect(dockerCalls(["wait"])).toContain(
-      ` ${imageOf("engine/Dockerfile", "engine-amd64")} --get-file-info-with-id `,
-    );
+  it("runs the broadcast sources with the x86_64 engine image of the engine's Dockerfile", () => {
+    const calls = dockerCalls(["start", "127.0.0.1", "1"]);
+    expect(calls).toContain(` --entrypoint /app/start-engine ${imageOf("engine/Dockerfile", "engine-amd64")} `);
+    expect(calls).toContain(` ${imageOf("Dockerfile", "ffmpeg")} -hide_banner `);
   });
 
   it("takes another image from the environment", () => {
@@ -71,10 +58,13 @@ esac
   });
 });
 
-it("dockerfile-image.sh fails when the Dockerfile has no such stage", () => {
-  const script = join(REPOSITORY, "scripts/dockerfile-image.sh");
-  const result = spawnSync("bash", [script, join(REPOSITORY, "Dockerfile"), "missing"], { encoding: "utf8" });
-  expect(result.status).toBe(1);
-  expect(result.stdout).toBe("");
-  expect(result.stderr).toContain('no line "FROM <image> AS missing"');
+describe("dockerfile-image.sh", () => {
+  // The stage "runtime" starts from an ARG, not from an image that is written there.
+  it.each(["missing", "runtime"])("fails when the stage %s of the Dockerfile has no pinned image", (stage) => {
+    const script = join(REPOSITORY, "scripts/dockerfile-image.sh");
+    const result = spawnSync("bash", [script, join(REPOSITORY, "Dockerfile"), stage], { encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(`no line "FROM <image>@sha256:... AS ${stage}"`);
+  });
 });
