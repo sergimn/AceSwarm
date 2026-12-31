@@ -5,7 +5,7 @@
  * flags, and the other way round. ffmpeg lists its packets with their flags in its `framecrc`
  * format. It also shows what key frames only decoding makes of each kind.
  *
- * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image (see
+ * It only runs with `FFMPEG_BIN` set to the ffmpeg binary of the transcoder image (see
  * `ffmpeg-gaps.test.ts` for how to take it out):
  *
  *   FFMPEG_BIN=$PWD/ffmpeg npx vitest run apps/transcoder/test/ffmpeg-cut-points.test.ts

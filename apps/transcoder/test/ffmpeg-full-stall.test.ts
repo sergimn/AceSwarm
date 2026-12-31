@@ -6,10 +6,10 @@
  * on (see "A full output that stops" in docs/architecture/transcoder.md). The pipeline has to notice that by
  * itself (see `StuckRuns`).
  *
- * Like `ffmpeg-gaps.test.ts`, it only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the
+ * Like `ffmpeg-gaps.test.ts`, it only runs with `FFMPEG_BIN` set to the ffmpeg binary of the
  * transcoder image (the CI job "ffmpeg with timestamp gaps" runs both):
  *
- *   docker create docker.io/mwader/static-ffmpeg:9.0.2   # then docker cp <container>:/ffmpeg .
+ *   docker create "$(scripts/dockerfile-image.sh Dockerfile ffmpeg)"   # then docker cp <container>:/ffmpeg .
  *   FFMPEG_BIN=$PWD/ffmpeg npx vitest run apps/transcoder/test/ffmpeg-full-stall.test.ts
  */
 import { execFileSync, spawn } from "node:child_process";

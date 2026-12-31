@@ -4,7 +4,10 @@
 # The engine image is engine/Dockerfile. Dependencies and the UI build run on the build machine's
 # platform, so a multi-arch build only emulates the small `apk add` of the network gateway.
 
-ARG NODE_IMAGE=docker.io/library/node:26.13.1-alpine3.23@sha256:39d8c143e60e99ae98f014bebea1e72fc96d3c9bdf9504bc3a27af5c05bfa39f
+# The tag names no Alpine version. Node.js releases stop coming for an older Alpine, and Renovate
+# never changes what follows the version in a tag, so it would find no more updates. An update of
+# this image can therefore bring a newer Alpine too.
+ARG NODE_IMAGE=docker.io/library/node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5
 
 FROM docker.io/mwader/static-ffmpeg:9.0.2@sha256:7d9bdaaf887f7e6ce6151f67325c344074b5ff1fb75316011c3376503e449a7b AS ffmpeg
 

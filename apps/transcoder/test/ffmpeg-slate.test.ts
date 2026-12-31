@@ -4,7 +4,7 @@
  * (players built on ffmpeg read on over a discontinuity as if nothing changed), each of which
  * starts with a key frame, with time stamps that run on through the loop.
  *
- * Like `ffmpeg-gaps.test.ts`, it only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the
+ * Like `ffmpeg-gaps.test.ts`, it only runs with `FFMPEG_BIN` set to the ffmpeg binary of the
  * transcoder image (see there for how to take it out):
  *
  *   FFMPEG_BIN=$PWD/ffmpeg npx vitest run apps/transcoder/test/ffmpeg-slate.test.ts
