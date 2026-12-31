@@ -5,10 +5,10 @@
  * video's timestamps" in docs/architecture/transcoder.md), and only when its input comes at a pace; a file read
  * at full speed passes.
  *
- * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image (the CI job
+ * It only runs with `FFMPEG_BIN` set to the ffmpeg binary of the transcoder image (the CI job
  * "ffmpeg with timestamp gaps" takes it out of the image the Dockerfile names):
  *
- *   docker create docker.io/mwader/static-ffmpeg:9.0.2   # then docker cp <container>:/ffmpeg .
+ *   docker create "$(scripts/dockerfile-image.sh Dockerfile ffmpeg)"   # then docker cp <container>:/ffmpeg .
  *   FFMPEG_BIN=$PWD/ffmpeg npx vitest run apps/transcoder/test/ffmpeg-gaps.test.ts
  */
 import { execFileSync, spawn } from "node:child_process";

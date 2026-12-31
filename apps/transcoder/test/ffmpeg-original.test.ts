@@ -5,7 +5,7 @@
  * command line; which tracks ffmpeg then writes, in which order, and what it does with a track
  * the broadcast lists but doesn't send, or one that stops and comes back, only ffmpeg shows.
  *
- * It only runs with `FFMPEG_BIN` set to the ffmpeg 9.0.2 binary of the transcoder image, as
+ * It only runs with `FFMPEG_BIN` set to the ffmpeg binary of the transcoder image, as
  * `ffmpeg-gaps.test.ts` does (see there for how to get it).
  */
 import { spawn, spawnSync } from "node:child_process";

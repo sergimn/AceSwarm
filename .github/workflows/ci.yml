@@ -61,8 +61,7 @@ jobs:
       # The transcoder's own ffmpeg: the image the Dockerfile copies it from.
       - name: Take ffmpeg out of the image the transcoder uses
         run: |
-          image=$(sed -n 's/^FROM \(docker\.io\/mwader\/static-ffmpeg:[^ ]*\) AS ffmpeg$/\1/p' Dockerfile)
-          test -n "$image"
+          image=$(scripts/dockerfile-image.sh Dockerfile ffmpeg)
           container=$(docker create "$image")
           docker cp "$container:/ffmpeg" "$RUNNER_TEMP/ffmpeg"
           docker rm "$container"

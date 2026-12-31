@@ -27,12 +27,12 @@
 set -euo pipefail
 
 BC_DIR="${BC_DIR:-${RUNNER_TEMP:-/tmp}/broadcast}"
-ENGINE_IMAGE="${BROADCAST_ENGINE_IMAGE:-ghcr.io/martinbjeldbak/acestream-http-proxy:3.5.1@sha256:2679f0473013d1b73ca56c77866ab77f4fd8874012d3f7c36b43c5adf6a8bdca}"
-# The same static ffmpeg build the AceSwarm images use (see the Dockerfile).
-FFMPEG_IMAGE="${BROADCAST_FFMPEG_IMAGE:-docker.io/mwader/static-ffmpeg:9.0.2@sha256:7d9bdaaf887f7e6ce6151f67325c344074b5ff1fb75316011c3376503e449a7b}"
+here="$(cd "$(dirname "$0")" && pwd)"
+# The x86_64 engine and the static ffmpeg build that the AceSwarm images are made from.
+ENGINE_IMAGE="${BROADCAST_ENGINE_IMAGE:-$("$here/../scripts/dockerfile-image.sh" "$here/../engine/Dockerfile" engine-amd64)}"
+FFMPEG_IMAGE="${BROADCAST_FFMPEG_IMAGE:-$("$here/../scripts/dockerfile-image.sh" "$here/../Dockerfile" ffmpeg)}"
 SOURCE=aceswarm-broadcast-input
 ENGINE=aceswarm-broadcast
-here="$(cd "$(dirname "$0")" && pwd)"
 
 log() { printf '[broadcast %s] %s\n' "$(date +%T)" "$*" >&2; }
 
