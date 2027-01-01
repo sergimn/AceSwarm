@@ -11,7 +11,7 @@
   "dependencies": {
     "@aceswarm/shared": "0.1.0",
     "@prometheus-io/client": "0.16.1",
-    "maxmind": "5.1.0",
+    "maxmind": "5.1.1",
     "zod": "4.6.7"
   }
 }
